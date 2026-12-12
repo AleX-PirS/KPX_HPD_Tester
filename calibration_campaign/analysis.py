@@ -127,9 +127,15 @@ def reference_features(path, root, db, volts, dst, recompute=False):
         if fields is None:
             fields = {f:np.full(shape,np.nan) for f in FEATURES}
             with Store(ref,read_only=True,frozen=True) as store:
-                for scan,doc in store.scan_docs():
+                docs = dict(store.scan_docs())
+                for scan,doc in docs.items():
+                    if not scan.startswith("full/"):
+                        continue
                     trim = int(scan.split("/")[-1])
                     p = load_profile(store,scan,doc,volts[comp])
+                    extension = f"anchor/{trim:02d}"
+                    if extension in docs:
+                        p = p.combine(load_profile(store,extension,docs[extension],volts[comp]))
                     for k,v in noise_features(p).items():
                         fields[k][:,trim] = v
             tmp = target.with_name(target.stem+".tmp.npz")

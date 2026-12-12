@@ -20,12 +20,14 @@ MODES = ("fast", "full_single", "full_all", "statistical", "neural", "scurves",
 TOLERANCES = (.5, 1., 2., 5.)
 BUDGETS = (2, 3, 4, 6)
 SCHEMA = 1
-SOFTWARE_VERSION = "v02"
+SOFTWARE_VERSION = "v03"
 MEASUREMENT_PROTOCOL = "kpx-v01"
 THRESHOLD_ESTIMATOR = "log-quadratic-v01"
 SCIENTIFIC_METHOD = "campaign-v01"
 RUNTIME_OPTIONS = ("preview_every", "preview_figures", "min_free_mib", "experimental_delta_tiles",
-                   "recompute_profiles")
+                   "recompute_profiles", "enable_live_gui", "gui_progress_update_s",
+                   "gui_matrix_update_s", "gui_analysis_update_s", "gui_low_priority",
+                   "gui_workers", "gui_heavy_analysis")
 
 
 @dataclass(frozen=True)
@@ -50,6 +52,24 @@ class Settings:
     min_free_mib: int = 512
     experimental_delta_tiles: bool = False
     recompute_profiles: bool = False
+    reference_global_code_min: int = 400
+    reference_global_code_max: int = 750
+    reference_global_code_step: int = 1
+    reference_trim_code_min: int = 0
+    reference_trim_code_max: int = 31
+    reference_repeat_policy: str = "adaptive_nonzero"
+    reference_empty_repeats: int = 1
+    reference_nonzero_repeats: int = 2
+    reference_anchor_num: int = 16
+    reference_anchor_expand: bool = True
+    reference_other_trims_expand: bool = False
+    enable_live_gui: bool = True
+    gui_progress_update_s: float = 1.
+    gui_matrix_update_s: float = 3.
+    gui_analysis_update_s: float = 10.
+    gui_low_priority: bool = True
+    gui_workers: int = 2
+    gui_heavy_analysis: bool = False
 
     @classmethod
     def from_user(cls):
@@ -59,6 +79,22 @@ class Settings:
     def validate(self):
         if any(type(n) is not int or n < 0 for n in (self.preview_every, self.min_free_mib)):
             raise ValueError("PREVIEW_EVERY и MIN_FREE_MIB должны быть целыми и неотрицательными")
+        if (any(type(n) is not int for n in (self.reference_global_code_min,self.reference_global_code_max,
+                    self.reference_global_code_step,self.reference_trim_code_min,
+                    self.reference_trim_code_max,self.reference_anchor_num))
+                or not 0 <= self.reference_global_code_min <= self.reference_global_code_max <= 1023
+                or self.reference_global_code_step != 1
+                or not 0 <= self.reference_trim_code_min <= self.reference_anchor_num <= self.reference_trim_code_max <= 31):
+            raise ValueError("Недопустимый диапазон эталона или номинальный NUM")
+        if self.reference_repeat_policy not in ("fixed","adaptive_nonzero"):
+            raise ValueError("REFERENCE_REPEAT_POLICY должен быть fixed или adaptive_nonzero")
+        if (self.reference_empty_repeats,self.reference_nonzero_repeats) != (1,2) or self.reference_other_trims_expand:
+            raise ValueError("Эталон поддерживает условные повторы 1/2 и расширение только номинального NUM")
+        if any(not math.isfinite(n) or not .1 <= n <= 3600 for n in
+               (self.gui_progress_update_s,self.gui_matrix_update_s,self.gui_analysis_update_s)):
+            raise ValueError("Интервалы GUI должны быть в пределах 0,1-3600 с")
+        if type(self.gui_workers) is not int or not 1 <= self.gui_workers <= 2:
+            raise ValueError("GUI_WORKERS должен быть 1 или 2")
         if self.mode not in MODES:
             raise ValueError("Неизвестный режим")
         if self.mode not in ("fast","full_all","allinclusive","analysis") and self.single_comparator not in SPECS:

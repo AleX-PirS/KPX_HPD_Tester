@@ -9,6 +9,7 @@ import numpy as np
 
 from .backend import SATURATED, Frame
 from .settings import SPECS
+from .reference import assess_frame, required_repeat
 
 FEATURES = ("center", "width", "uncertainty", "amplitude", "background", "r2",
             "asymmetry", "points", "usable_points", "repeats", "saturated", "status")
@@ -59,7 +60,7 @@ class Scanner:
         self._last = 0.
 
     def scan(self, name, mode, trim, grid, repeats, *, pixels=None, upper=None, amplitude=None,
-             signal=False, tile=(), settle=None, profile=True):
+             signal=False, tile=(), settle=None, profile=True, adaptive_reference=False):
         grid = tuple(dict.fromkeys(int(k) for k in grid))
         pixels = self.pixels if pixels is None else tuple(pixels)
         p_index = [self.index[p] for p in pixels]
@@ -71,6 +72,9 @@ class Scanner:
                "repeats": repeats, "upper": upper, "window": SPECS[mode[0]].name,
                "amplitude": amplitude, "signal": signal, "tile": tile, "settle": settle,
                "source": self.backend.kind}
+        if adaptive_reference:
+            doc["repeat_policy"] = "adaptive_nonzero"
+            return self.adaptive_scan(name, mode, doc, pixels)
         self.store.scan(name, doc)
         present = self.store.present(name)
         total = len(grid) * repeats
@@ -107,6 +111,68 @@ class Scanner:
                     self._last = now
                 previous = time.monotonic()
         return values
+
+    def adaptive_scan(self, name, mode, doc, pixels):
+        self.store.scan(name, doc)
+        saved = self.store.shot_metadata(name)
+        grid, trim, upper = doc["grid"], doc["trim"], doc["upper"]
+
+        def first_or_second(code, repeat):
+            key = (code, repeat)
+            if key not in saved:
+                def action():
+                    return self.backend.acquire(mode,upper,trim,code,pixels)
+                def assess(frame):
+                    evidence = assess_frame(frame)
+                    if repeat==0:
+                        evidence["reference_second"] = ("required" if required_repeat(
+                            evidence["reference_frame_status"]) else "intentionally_skipped")
+                    else:
+                        evidence["reference_second"] = "recorded"
+                    return evidence
+                frame = self.store.take(name,code,repeat,len(pixels),action,
+                                        self.backend.kind,assess=assess)
+                saved[key] = frame.details
+            evidence = saved[key].get("reference_frame_status")
+            if evidence not in ("zero","positive","incomplete"):
+                raise RuntimeError(f"В эталоне нет решения о повторах {name} G={code} R={repeat}")
+            return evidence
+
+        elapsed = deque(maxlen=32)
+        summary = dict(planned=len(grid),complete=0,first=0,second=0,skipped=0,positive=0,
+                       incomplete=0,samples=0,valid_samples=0,
+                       g_min=grid[0],g_max=grid[-1])
+        for i, code in enumerate(grid,1):
+            start = time.monotonic()
+            before = len(saved)
+            first = first_or_second(code,0)
+            second = first_or_second(code,1) if required_repeat(first) else None
+            if second is None and (code,1) in saved:
+                raise RuntimeError(f"Исключенный повтор уже присутствует: {name} G={code}")
+            complete = first!="incomplete" and second!="incomplete"
+            summary["complete"] += complete
+            summary["incomplete"] += not complete
+            summary["first"] += 1
+            summary["second"] += second is not None
+            summary["skipped"] += second is None
+            summary["positive"] += first=="positive"
+            summary["samples"] += len(pixels)*(1+int(second is not None))
+            summary["valid_samples"] += saved[code,0]["reference_valid_pixels"]
+            if second is not None:
+                summary["valid_samples"] += saved[code,1]["reference_valid_pixels"]
+            now = time.monotonic()
+            if len(saved) != before:
+                elapsed.append((now-start)/(len(saved)-before))
+            if self.progress and (now-self._last >= self.limits.report_interval_s or i==len(grid)):
+                frame_s = sum(elapsed)/len(elapsed) if elapsed else None
+                duration = (len(grid)-i)*(1+summary["second"]/i)*(frame_s or 0.)
+                self.progress(name,mode,code,2 if second is not None else 1,
+                              summary["complete"],len(grid),duration,store=self.store,
+                              scan=dict(doc,reference_progress=dict(summary)),frame_s=frame_s)
+                self._last = now
+        if set(saved) - {(g,r) for g in grid for r in (0,1)}:
+            raise RuntimeError(f"Эталон содержит точки вне плана {name}")
+        return summary
 
     def bounded(self, name, mode, trim, budget, repeats, *,
                 pixels=None, center=None, prior_halfwidth=16., shared=None):
@@ -262,10 +328,13 @@ class Replay:
     """The policy can only request a paid frame from the immutable reference."""
     kind = "replay"
 
-    def __init__(self, reference, prepared, settings, limits):
+    def __init__(self, reference, prepared, settings, limits, *, retrospective=None):
         self.reference, self.prepared, self.settings, self.limits = reference, prepared, settings, limits
         self.index = {p: j for j, p in enumerate(p for p in limits.pixels if p not in prepared["masked"])}
         self._frame = lru_cache(maxsize=256)(reference.frame)
+        self.scans = dict(reference.scan_docs())
+        self.retrospective = retrospective
+        self.unavailable_samples = self.requested_samples = 0
 
     def acquire(self, mode, upper, trim, code, pixels, *, amplitude=None, signal=False,
                 tile=(), settle=None, repeat=0):
@@ -276,16 +345,31 @@ class Replay:
         selection = np.asarray([self.index[p] for p in pixels], dtype=np.intp)
         requested = np.asarray(trim)[selection]
         # Only paid NUM values and the requested global code reach the oracle.
+        unavailable = 0
         for k in np.unique(requested):
-            frame = self._frame(f"full/{k:02d}", code, repeat)
-            if frame is not None:
-                positions = np.flatnonzero(requested == k)
+            name = f"full/{k:02d}"
+            if f"anchor/{k:02d}" in self.scans and code in self.scans[f"anchor/{k:02d}"]["grid"]:
+                name = f"anchor/{k:02d}"
+            frame = None
+            if self.retrospective is not None and not self.retrospective.exposed(name,int(k),code,repeat):
+                pass
+            else:
+                frame = self._frame(name, code, repeat)
+            positions = np.flatnonzero(requested == k)
+            if frame is None:
+                unavailable += len(positions)
+            else:
                 indices = selection[positions]
                 result[:, positions] = frame.count[indices], frame.raw[indices]
                 flags[positions] = frame.flags[indices]
+        self.unavailable_samples += unavailable
+        self.requested_samples += len(pixels)
         return Frame(result[0], result[1], flags, {"counter": SPECS[mode[0]].inferred_counter_key,
                      "simulated_group_exposures": 1, "historical_repeat": repeat,
-                     "historical_unavailable_repeat": int(repeat >= self.settings.full_repeats)})
+                     "historical_unavailable_repeat": int(unavailable > 0),
+                     "historical_unavailable_samples": unavailable,
+                     "historical_observation_status": "available" if not unavailable else
+                     "unavailable" if unavailable==len(pixels) else "partial"})
 
 
 def transition_features(signal, background, center, nominal):

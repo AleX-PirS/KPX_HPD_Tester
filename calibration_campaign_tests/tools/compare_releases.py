@@ -151,6 +151,8 @@ def validate(baseline, root):
         cases[case] = "passed"
     cfg = Settings(results_dir=str(root/"finished_reference"),generate_plots=False,
                    export_analysis_archive=False,single_comparator="CMP_B",reference_policy="require")
+    from calibration_campaign.reference import legacy_settings
+    cfg = legacy_settings(cfg)
     emu = Emulator(prepare(cfg,GRID),cfg,GRID)
     run_full_single(config=cfg,limits=GRID,backend=emu,currents=(300,))
     assert not emu.calls

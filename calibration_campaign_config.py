@@ -65,3 +65,26 @@ EXPERIMENTAL_DELTA_TILES = False
 # True принудительно извлекает параметры профилей из первичных кадров.
 # Удобно для независимой сверки результатов анализа между версиями.
 RECOMPUTE_PROFILES = False
+
+# Эталонная шумовая сетка с включительными границами. Прочие сканы используют
+# штатный физический диапазон. Для прежнего режима задайте 0-1023 и "fixed".
+REFERENCE_GLOBAL_CODE_MIN = 400
+REFERENCE_GLOBAL_CODE_MAX = 750
+REFERENCE_GLOBAL_CODE_STEP = 1
+REFERENCE_TRIM_CODE_MIN = 0
+REFERENCE_TRIM_CODE_MAX = 31
+REFERENCE_REPEAT_POLICY = "adaptive_nonzero"
+REFERENCE_EMPTY_REPEATS = 1
+REFERENCE_NONZERO_REPEATS = 2
+REFERENCE_ANCHOR_NUM = 16
+REFERENCE_ANCHOR_EXPAND = True
+REFERENCE_OTHER_TRIMS_EXPAND = False
+
+# Независимый монитор. Закрытие окна не завершает измерительную кампанию.
+ENABLE_LIVE_GUI = True
+GUI_PROGRESS_UPDATE_S = 1.0
+GUI_MATRIX_UPDATE_S = 3.0
+GUI_ANALYSIS_UPDATE_S = 10.0
+GUI_LOW_PRIORITY = True
+GUI_WORKERS = 2
+GUI_HEAVY_ANALYSIS = False

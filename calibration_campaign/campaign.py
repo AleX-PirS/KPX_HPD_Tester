@@ -3,7 +3,10 @@
 from contextlib import nullcontext, suppress
 from dataclasses import asdict, replace
 from pathlib import Path
+import hashlib
 import math
+import os
+import socket
 import shutil
 import time
 from types import SimpleNamespace
@@ -13,6 +16,7 @@ import numpy as np
 import EO_cfg
 from comparator_characterization.injection import build_injection_groups
 from .backend import backend_context
+from .reference import REFERENCE_OPTIONS, ReferencePlan, legacy_settings, study_anchor
 from .counting import Counts, maj_table, nearest_candidates, pick_target, point_grid, rank
 from .scans import (FEATURES, Replay, Scanner, load_profile, noise_features, spread,
                     transition_features)
@@ -43,7 +47,7 @@ def _lut_hashes(prep):
     return {k: sha256(v.source_path) for k,v in {**prep["thresholds"],**prep["references"]}.items()}
 
 
-def _reference_spec(mode, settings, limits, prep, backend_kind, hashes=None):
+def _physical_reference_spec(mode, settings, limits, prep, backend_kind, hashes=None):
     spec = SPECS[mode[0]]
     fixed = spec.fixed_threshold_codes(prep["upper"][mode[0]])
     defaults = dict(EO_cfg.DEFAULT_FIELD_VALUES)
@@ -68,6 +72,15 @@ def _reference_spec(mode, settings, limits, prep, backend_kind, hashes=None):
                 source=backend_kind)
 
 
+def _reference_spec(mode, settings, limits, prep, backend_kind, hashes=None):
+    spec = _physical_reference_spec(mode,settings,limits,prep,backend_kind,hashes)
+    plan = ReferencePlan.from_settings(settings,limits)
+    spec.update(grid_global=list(plan.codes),grid_local=list(plan.trims),repeats=plan.repeats)
+    if not plan.historical_fixed(limits):
+        spec["reference_protocol"] = plan.signature()
+    return spec
+
+
 class Campaign:
     def __init__(self, path, root, doc, store, backend, prep, settings, limits):
         self.path, self.root, self.doc, self.store = path, root, doc, store
@@ -83,6 +96,7 @@ class Campaign:
         self.progress_stores = {store.path: store}
         self.saved_before_session = store.db.execute("SELECT COUNT(*) FROM shots").fetchone()[0]
         self.reference_points = None
+        self.reference_progress = None
         self.reference_hashes = _lut_hashes(prep)
 
     @property
@@ -160,7 +174,7 @@ class Campaign:
 
     def progress(self, name, mode, code, repeat, done, total, eta, *, store, scan, frame_s):
         from .telemetry import rss_mib
-        from .time_model import PLANS
+        from .time_model import PLANS, estimate_v03
 
         self.check_storage(store.path)
         self.progress_stores[store.path] = store
@@ -172,20 +186,48 @@ class Campaign:
         wal = sum(path.stat().st_size for db in databases
                   if (path := db.path.with_name(db.path.name+"-wal")).is_file())
         reference_eta = None
-        if self.reference_points is not None and frame_s is not None:
-            scan_index = self.limits.trims.index(int(name.rsplit("/",1)[1]))
-            remaining_ref = (len(self.limits.trims)-scan_index-1)*total + total-done
+        ref_progress = scan.get("reference_progress")
+        if self.reference_progress and ref_progress:
+            running = self.reference_progress
+            done_points = running["complete"] + ref_progress["complete"]
+            processed = running["first"] + ref_progress["first"]
+            second = running["second"] + ref_progress["second"]
+            planned_points = running["planned"]
+            if frame_s is not None and processed:
+                reference_eta = max(0,planned_points-processed)*(1+second/processed)*frame_s
+            ref_progress = dict(unique_points_done=done_points,unique_points_total=planned_points,
+                                first=processed,second=second,
+                                skipped=running["skipped"]+ref_progress["skipped"],
+                                complete_exposures=processed+second,
+                                p_positive_observed=(running["positive"]+ref_progress["positive"])/processed,
+                                reference_database=str(store.path.relative_to(self.refs.root)))
+        elif self.reference_points is not None and frame_s is not None:
+            plan = ReferencePlan.from_settings(self.settings,self.limits)
+            scan_index = plan.trims.index(int(name.rsplit("/",1)[1]))
+            remaining_ref = (len(plan.trims)-scan_index-1)*total + total-done
             reference_eta = remaining_ref*frame_s
+            ref_progress = dict(reference_database=str(store.path.relative_to(self.refs.root)))
         macro = sum(v["status"]=="complete" for v in self.doc["stages"].values())
         rate = (total-done)/eta if eta>0 else None
         session_shots = sum(x.shots_saved for x in databases)
         campaign_eta = None
-        if self.backend.kind == "hardware" and session_shots >= 32:
+        if (self.backend.kind == "hardware" and session_shots >= 32
+                and (self.settings.mode in ("fast","verification","scurves")
+                     or self.settings.reference_repeat_policy=="fixed")):
             expected_frames = PLANS[self.settings.mode][0]
             counted = self.saved_before_session + session_shots
             observed_frame_s = sum(x.wall_s for x in databases)/session_shots
             if counted < expected_frames:
                 campaign_eta = max(eta, reference_eta or 0., (expected_frames-counted)*observed_frame_s)
+        elif self.backend.kind == "hardware" and session_shots>=32 and ref_progress:
+            p_positive=ref_progress.get("p_positive_observed")
+            if p_positive is not None:
+                plan=ReferencePlan.from_settings(self.settings,self.limits)
+                expected_frames=estimate_v03(self.settings.mode,p_positive=p_positive,
+                    reference_points=len(plan.codes)*len(plan.trims))["frames"]
+                remaining=max(0,expected_frames-self.saved_before_session-session_shots)
+                observed_frame_s=sum(x.wall_s for x in databases)/session_shots
+                campaign_eta=max(eta,reference_eta or 0.,remaining*observed_frame_s)
         print(f"{mode[0]}/{mode[1]} {name} G={code}, R={repeat}: сохранено "
               f"{done}/{total}, этапов {macro}/{planned.get('n_stages','?')}, "
               f"ошибок в учтенных базах {failures}, ETA скана {eta/60:.1f} мин",flush=True)
@@ -206,6 +248,7 @@ class Campaign:
             transport_responses_session=sum(x.responses for x in databases) if self.backend.kind=="hardware" else None,
             transport_uncertain_session=sum(x.uncertain for x in databases) if self.backend.kind=="hardware" else None,
             recent_frame_s=frame_s, reference_eta_s=reference_eta, campaign_eta_s=campaign_eta,
+            reference=ref_progress,
             campaign_eta_condition="audit_scenario_and_session_frame_average_before_reference_reuse",
             database_bytes=size, wal_bytes=wal, free_disk_bytes=used.free, rss_mib=rss_mib()))
 
@@ -240,32 +283,97 @@ class Campaign:
             self.pilot(mode)
         path.parent.mkdir(parents=True, exist_ok=True)
         self.check_storage(path)
+        plan = ReferencePlan.from_settings(self.settings,self.limits)
+        if not plan.codes or not plan.trims or (plan.adaptive and plan.anchor not in plan.trims):
+            raise ValueError("Сетка эталона пуста или не содержит заданный номинальный NUM")
         with Store(path) as store:
             self.progress_stores[store.path] = store
             self.saved_before_session += store.db.execute("SELECT COUNT(*) FROM shots").fetchone()[0]
-            n_shots = len(self.limits.trims)*len(self.limits.globals)*self.settings.full_repeats
-            if store.get("seal") is None:
-                scan = Scanner(self.backend,store,self.prep,self.settings,self.limits,self.progress)
-                self.reference_points = n_shots
+            sealed = store.get("seal")
+            if sealed is None:
+                scanner = Scanner(self.backend,store,self.prep,self.settings,self.limits,self.progress)
                 try:
-                    for k in self.limits.trims:
-                        scan.scan(f"full/{k:02d}",mode,np.full(len(self.pixels),k),self.limits.globals,
-                                  self.settings.full_repeats,profile=False)
+                    if plan.adaptive:
+                        coverage = self.adaptive_reference(mode,plan,scanner)
+                        n_shots = coverage["first"] + coverage["second"]
+                    else:
+                        coverage = None
+                        expected = {(g,r) for g in plan.codes for r in range(plan.repeats)}
+                        n_shots = len(expected)*len(plan.trims)
+                        self.reference_points = n_shots
+                        for k in plan.trims:
+                            name = f"full/{k:02d}"
+                            scanner.scan(name,mode,np.full(len(self.pixels),k),
+                                         plan.codes,plan.repeats,profile=False)
+                            if store.present(name) != expected:
+                                raise RuntimeError(f"Эталон {mode} неполон на NUM {k}")
                 finally:
-                    self.reference_points = None
-                expected = {(g,r) for g in self.limits.globals for r in range(self.settings.full_repeats)}
-                for k in self.limits.trims:
-                    if store.present(f"full/{k:02d}") != expected:
-                        raise RuntimeError(f"Эталон {mode} неполон на NUM {k}")
+                    self.reference_points = self.reference_progress = None
                 if store.db.execute("PRAGMA quick_check").fetchone()[0] != "ok":
                     raise RuntimeError("Нарушена целостность базы эталона")
-                if store.db.execute("SELECT COUNT(*) FROM shots WHERE sample_count!=?",
-                                    (len(self.pixels),)).fetchone()[0]:
-                    raise RuntimeError("Неполный размер кадра эталона")
-                store.put("seal",dict(compatibility=compatibility,n_shots=n_shots))
+                count = store.db.execute("SELECT COUNT(*) FROM shots WHERE sample_count=?",
+                                         (len(self.pixels),)).fetchone()[0]
+                if count != n_shots or store.db.execute("SELECT COUNT(*) FROM shots").fetchone()[0]!=n_shots:
+                    raise RuntimeError("Нарушен состав подтвержденных кадров эталона")
+                seal = dict(compatibility=compatibility,n_shots=n_shots)
+                if coverage is not None:
+                    seal["coverage"] = coverage
+                store.put("seal",seal)
+            else:
+                if sealed[0]["compatibility"] != compatibility:
+                    raise RuntimeError("Протокол запечатанного эталона не совпадает с текущим")
+                n_shots = sealed[0]["n_shots"]
         previous = self.refs.publish(path,compatibility,n_shots,doc["id"])
-        self.store.put(name,previous)
+        self.store.put(f"reference/{key(mode)}",previous)
         return previous
+
+    def adaptive_reference(self, mode, plan, scanner):
+        db = scanner.store
+        nominal_stage = f"full/{plan.anchor:02d}"
+        initial_points = len(plan.codes)*len(plan.trims)
+        self.reference_progress = dict(planned=initial_points,complete=0,first=0,second=0,
+                                       skipped=0,positive=0,incomplete=0,samples=0,valid_samples=0)
+        totals = self.reference_progress
+        by_scan = {}
+
+        def scan(name, trim, codes):
+            summary = scanner.scan(name,mode,np.full(len(self.pixels),trim),codes,
+                                   plan.repeats,profile=False,adaptive_reference=True)
+            by_scan[name] = summary
+            for field in ("complete","first","second","skipped","positive","incomplete","samples","valid_samples"):
+                totals[field] += summary[field]
+
+        for trim in plan.trims:
+            scan(f"full/{trim:02d}",trim,plan.codes)
+        docs = dict(db.scan_docs())
+        volts = self.prep["voltage"][mode[0]]
+        base = load_profile(db,nominal_stage,docs[nominal_stage],volts)
+        before, _ = study_anchor(base)
+        outside = tuple(g for g in self.limits.globals if g not in set(plan.codes))
+        expanded = bool(plan.expand_anchor and before["valid_without_response"] and outside)
+        db.put("anchor_decision",dict(before=before,expanded=expanded,codes=outside if expanded else ()))
+        if expanded:
+            name = f"anchor/{plan.anchor:02d}"
+            totals["planned"] += len(outside)
+            scan(name,plan.anchor,outside)
+            base = base.combine(load_profile(db,name,dict(db.scan_docs())[name],volts))
+        after,masks = study_anchor(base)
+        warnings = []
+        if before["boundary_response"]:
+            warnings.append("На границе основного диапазона зарегистрирован отклик")
+        if after["valid_without_response"] or after["no_valid_data"]:
+            warnings.append("Есть пиксели без зарегистрированного отклика или пригодных данных на номинальном NUM")
+        if after["with_effective_threshold"] < after["active_pixels"]:
+            warnings.append("Не у всех пикселей доступен эффективный порог на номинальном NUM")
+        coverage = dict(totals,unique_points_base=initial_points,additional_points=len(outside) if expanded else 0,
+                        by_scan=by_scan,anchor_before=before,anchor_after=after,
+                        warnings=warnings,failed_or_uncertain_attempts=db.failure_count())
+        db.put("reference_coverage",coverage,**masks)
+        for warning in warnings:
+            print(f"{key(mode)} NUM={plan.anchor}. {warning}",flush=True)
+        if totals["complete"] != totals["planned"]:
+            raise RuntimeError("Эталон содержит неполные кадры. Сохранена диагностика без публикации эталона.")
+        return coverage
 
     def pilot(self, mode):
         slug = key(mode)
@@ -555,6 +663,7 @@ class Campaign:
                         if status == "live" and not self.store.get(f"map/{slug}/{method}"):
                             self.model_map(mode,method,nominal,existing[1])
                         continue
+                    samples_before = replay.requested_samples,replay.unavailable_samples
                     with Store(":memory:",volatile_frames=True) as temporary:
                         sc = (self.scanner if status == "live" else
                               Scanner(replay,temporary,self.prep,self.settings,self.limits))
@@ -564,6 +673,9 @@ class Campaign:
                         if status == "offline":
                             meta["simulated_exposures"] = temporary.db.execute(
                                 "SELECT COUNT(*) FROM shots").fetchone()[0]
+                            if "reference_protocol" in reference["compatibility"]:
+                                meta["requested_pixel_samples"] = replay.requested_samples-samples_before[0]
+                                meta["unavailable_pixel_samples"] = replay.unavailable_samples-samples_before[1]
                     self.store.put(name,dict(meta,mode=mode,method=method,target=nominal,
                                              tolerance=self.limits.tolerance_mv,status=status),**data)
                     if status == "live":
@@ -787,8 +899,9 @@ def read_campaigns(root):
 
 
 def _config_signature(settings,limits,prep,kind,currents):
-    t = _reference_spec(("CMP_B",600),settings,limits,prep,kind)
+    t = _physical_reference_spec(("CMP_B",600),settings,limits,prep,kind)
     v01 = read_json(ROOT/"calibration_campaign"/"release_v01.json")
+    v03 = read_json(ROOT/"calibration_campaign"/"release_v03.json")
     release = read_json(ROOT/"calibration_campaign"/"release_v02.json")
     native_code = {name:sha256(ROOT/name) for name in v01["native_code"]}
     transport_hash = sha256(ROOT/"mgpd.py")
@@ -803,18 +916,24 @@ def _config_signature(settings,limits,prep,kind,currents):
                            signal_protocol=list(settings.scurve_amplitudes_mv),
                            signal_nominal=prep["nominal_n"]))
     options = asdict(settings)
-    for k in ("results_dir","resume","generate_plots","export_analysis_archive",*RUNTIME_OPTIONS):
+    for k in ("results_dir","resume","generate_plots","export_analysis_archive",*RUNTIME_OPTIONS,*REFERENCE_OPTIONS):
         options.pop(k)
     if settings.mode in ("fast","full_all","allinclusive"):
         options.pop("single_comparator")
     code = {p.relative_to(ROOT).as_posix():sha256(p)
-            for p in (ROOT/"calibration_campaign").rglob("*.py")}
-    model_hash = sha256(ROOT/"MODEL_MANIFEST.csv")
-    if model_hash != v01["model_manifest_sha256"] or any(
+            for p in (ROOT/"calibration_campaign").rglob("*.py")
+            if not p.name.startswith("monitor")}
+    model_hash = v01["model_manifest_sha256"]
+    manifest = (ROOT/"MODEL_MANIFEST.csv").read_bytes()
+    normalized = manifest.replace(b"\r\n",b"\n").replace(b"\n",b"\r\n")
+    if hashlib.sha256(normalized).hexdigest() != model_hash or any(
             sha256(ROOT/name) != expected for name,expected in v01["frozen_weights"].items()):
-        raise ValueError("Контрольные суммы замороженных моделей или манифеста изменились")
-    if (code == release["campaign_code"] and model_hash == v01["model_manifest_sha256"]
-            and not settings.experimental_delta_tiles):
+        raise ValueError("Контрольные суммы замороженных моделей или содержимое манифеста изменились")
+    plan = ReferencePlan.from_settings(settings,limits)
+    legacy_mode = plan.historical_fixed(limits) or settings.mode in ("fast","verification","scurves")
+    if not legacy_mode:
+        options["reference"] = dict(plan.signature(),grid=plan.codes,trims=plan.trims)
+    if legacy_mode and code == v03["campaign_code"] and not settings.experimental_delta_tiles:
         code = v01["campaign_code"]
     return physical,digest(dict(physical=physical,options=options,limits=asdict(limits),
                                 modes=list(currents),code=code,models=model_hash))
@@ -827,6 +946,7 @@ def _new_campaign(root,settings,limits,prep,kind,physical,signature):
     doc = dict(id=name, schema=SCHEMA, software_version=SOFTWARE_VERSION,
                measurement_protocol=MEASUREMENT_PROTOCOL, threshold_estimator=THRESHOLD_ESTIMATOR,
                scientific_method=SCIENTIFIC_METHOD, created=utc(), source=kind, mode=settings.mode,
+               reference_plan=ReferencePlan.from_settings(settings,limits).signature(),
                config=asdict(settings), limits=asdict(limits), signature=signature,
                physical_signature=physical, stages={}, dependencies=DEPENDENCIES,
                acquisition_status="pending", analysis_status="pending", pixels=limits.pixels,
@@ -854,7 +974,7 @@ def _new_campaign(root,settings,limits,prep,kind,physical,signature):
 
 
 def execute(mode, *, config=None, backend=None, limits=None, currents=CURRENTS,
-            source_path=None, resume_from=None):
+            source_path=None, resume_from=None, monitor=None):
     """Run a measurement mode. Tests can pass the actual measurement interface."""
     settings = replace(config or Settings.from_user(),mode=mode)
     limits = limits or Limits()
@@ -880,9 +1000,17 @@ def execute(mode, *, config=None, backend=None, limits=None, currents=CURRENTS,
         raise ValueError("Сокращенные сетки доступны только программному backend")
     kind = backend.kind if backend is not None else "hardware"
     prepared = prepare(settings,limits)
-    physical,signature = _config_signature(settings,limits,prepared,kind,currents)
     with lock(root/".campaign.lock"):
         found = read_campaigns(root)
+        if resume_from:
+            original = next((doc for p,doc in found if p == selected),None)
+            if original is None:
+                raise FileNotFoundError(f"Нет кампании {selected}")
+            if original.get("software_version") in (None,"v01","v02"):
+                settings = legacy_settings(settings)
+            else:
+                settings = replace(settings,**{k:original["config"][k] for k in REFERENCE_OPTIONS})
+        physical,signature = _config_signature(settings,limits,prepared,kind,currents)
         resumed = [(p,d) for p,d in found if d["signature"]==signature and d["analysis_status"]!="complete"]
         if resume_from:
             resumed = [(p,d) for p,d in resumed if p == selected]
@@ -932,7 +1060,16 @@ def execute(mode, *, config=None, backend=None, limits=None, currents=CURRENTS,
         metadata = path/"metadata"/"campaign.json"
         if doc["acquisition_status"] != "complete":
             doc["acquisition_status"] = "running"
+            doc["process_id"] = os.getpid()
+            doc["process_host"] = socket.gethostname()
+            doc["process_started_utc"] = utc()
+            doc["execution_session"] = fresh_id()
             write_json(metadata,doc)
+            if monitor is not None and settings.enable_live_gui:
+                try:
+                    monitor(path,root)
+                except (OSError,ValueError) as error:
+                    print(f"Монитор не открылся: {error}",flush=True)
             try:
                 refs = References(root)
                 references_only = False
@@ -970,6 +1107,8 @@ def execute(mode, *, config=None, backend=None, limits=None, currents=CURRENTS,
             doc.pop("last_error",None)
             write_json(metadata,doc)
         from .analysis import analyze
+        doc["analysis_status"] = "running"
+        write_json(metadata,doc)
         try:
             analyze(path,root,settings,update=False)
         except BaseException as error:

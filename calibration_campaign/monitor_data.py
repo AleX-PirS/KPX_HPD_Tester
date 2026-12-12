@@ -1,0 +1,487 @@
+"""Small bounded read-only snapshots for the detached campaign monitor."""
+
+from collections import OrderedDict, defaultdict
+from contextlib import contextmanager
+import csv
+from datetime import datetime, timezone
+from pathlib import Path
+import io
+import json
+import math
+import socket
+import sqlite3
+
+import numpy as np
+
+from .backend import INVALID_DECODE, READ_ERROR, SATURATED, VALID
+from .settings import CURRENTS, PIXELS, SPECS
+from .storage import Store, read_json
+
+
+LAYERS = {
+    "count": ("Шумовой счет", "событий", None),
+    "response": ("Отклик", "", (0,1)),
+    "threshold": ("Эффективный порог", "мВ", None),
+    "forecast": ("Прогноз порога", "мВ", None),
+    "active_num": ("Текущий NUM", "код", (0,31)),
+    "recommended": ("Рекомендованный NUM", "код", (0,31)),
+    "error": ("Отклонение от цели", "мВ", (-5,5)),
+    "width": ("Шумовая ширина", "мВ", None),
+    "amplitude": ("Шумовой максимум", "событий", None),
+    "fit": ("Качество оценки Q_fit", "", (0,1)),
+    "coverage": ("Полнота Q_data", "", (0,1)),
+    "saturation": ("Насыщение", "", (0,1)),
+    "trim_count": ("Доступные NUM", "кодов", (0,32)),
+    "calibration": ("Качество цели Q_cal", "", (0,1)),
+    "state": ("Диагностика", "", (0,7)),
+    "trim_quality": ("Доступность NUM Q_trim", "", (0,1)),
+    "repeat": ("Воспроизводимость Q_repeat", "", (0,1)),
+}
+PIXEL_INDEX = {p:i for i,p in enumerate(PIXELS)}
+MISSING = np.full(len(PIXELS), np.nan)
+PHASE_CAP = 128
+SOURCE_CAP = 4
+ITEM_CAP = 18
+SCAN_CAP = 768
+STATE_TEXT = {0:"ноль",1:"отклик",2:"насыщение",3:"ошибка чтения",
+              4:"порог доступен",5:"профиль обрезан",6:"калибровка",7:"маска"}
+
+
+def since(value):
+    if not value:
+        return None
+    try:
+        stamp = datetime.fromisoformat(value)
+    except ValueError:
+        return None
+    return (datetime.now(timezone.utc)-stamp).total_seconds()
+
+
+def status(meta, progress):
+    if not meta:
+        return "источник недоступен"
+    state = meta.get("acquisition_status")
+    if state=="complete" and meta.get("analysis_status")=="complete":
+        return "завершено"
+    if state=="complete" and meta.get("analysis_status")=="interrupted":
+        return "ошибка анализа"
+    if state=="complete":
+        return "обработка результатов"
+    if state=="interrupted":
+        return "прервано"
+    if state=="pending":
+        return "запуск"
+    age = since(progress.get("utc"))
+    pid = meta.get("process_id")
+    if pid and meta.get("process_host")==socket.gethostname():
+        import psutil
+        try:
+            process=psutil.Process(pid)
+            launch=datetime.fromisoformat(meta["process_started_utc"]).timestamp()
+            if not process.is_running() or process.create_time()>launch+2:
+                return "процесс завершился"
+        except (psutil.NoSuchProcess,ValueError,KeyError):
+            return "процесс завершился"
+        except psutil.AccessDenied:
+            pass
+    if age is None:
+        return "ожидание данных"
+    if age>45:
+        return "данные устарели"
+    return "выполнение"
+
+
+def campaign_list(root):
+    choices = []
+    for doc in sorted((root/"campaigns").glob("*/metadata/campaign.json"),reverse=True):
+        try:
+            meta = read_json(doc)
+            if meta:
+                choices.append((doc.parent.parent,meta))
+        except (OSError,ValueError):
+            continue
+    return choices
+
+
+@contextmanager
+def readonly(path):
+    if not path.is_file():
+        raise FileNotFoundError(path)
+    conn = sqlite3.connect(path.resolve().as_uri()+"?mode=ro",uri=True,timeout=.035)
+    try:
+        conn.execute("PRAGMA query_only=ON")
+        yield conn
+    finally:
+        conn.close()
+
+
+def safe_reference(path, root, entry):
+    relative = Path(entry["path"])
+    if relative.is_absolute() or ".." in relative.parts:
+        return None
+    for target in (path/"raw"/"refs"/relative,root/"references"/relative):
+        if target.is_file():
+            return target
+    return None
+
+
+def slots(meta, scan):
+    active = meta.get("active_pixels",[])
+    return np.array([PIXEL_INDEX.get(tuple(active[i]),-1) for i in scan.get("pixel_indices",[])],dtype=int)
+
+
+def plot_value(doc, name):
+    return float(doc[name]) if doc.get(name) is not None else math.nan
+
+
+class Reader:
+    def __init__(self):
+        self.items = OrderedDict()
+        self.plan = OrderedDict()
+        self.profiles = OrderedDict()
+        self.reference_features = None
+        self.last_frame = None
+
+    def item(self, db, source, name):
+        row = db.execute("SELECT rowid,metadata FROM items WHERE id=?",(name,)).fetchone()
+        if row is None:
+            return {},{}
+        rowid, doc = row
+        key = source,name,rowid
+        if key in self.items:
+            self.items.move_to_end(key)
+            return self.items[key]
+        payload = db.execute("SELECT arrays FROM items WHERE rowid=?", (rowid,)).fetchone()
+        if payload and payload[0] is not None:
+            with np.load(io.BytesIO(payload[0]),allow_pickle=False) as data:
+                arrays = dict(data)
+        else:
+            arrays = {}
+        value = json.loads(doc),arrays
+        self.items[key] = value
+        while len(self.items)>ITEM_CAP:
+            self.items.popitem(last=False)
+        return value
+
+    def plans(self, db, source):
+        if source not in self.plan:
+            self.plan[source] = [0,{}]
+        self.plan.move_to_end(source)
+        while len(self.plan)>SOURCE_CAP:
+            self.plan.popitem(last=False)
+        cursor,docs = self.plan[source]
+        for rowid,name,meta in db.execute(
+                "SELECT rowid,id,metadata FROM scans WHERE rowid>? ORDER BY rowid LIMIT 384",(cursor,)):
+            cursor = rowid
+            docs[name] = json.loads(meta)
+        while len(docs)>SCAN_CAP:
+            del docs[next(iter(docs))]
+        self.plan[source][0] = cursor
+        return docs
+
+    def read(self, source, root, wanted_mode=None, method=None, pix=None, *, status_only=False,
+             heavy=False, prefer_signal=False):
+        meta = read_json(source/"metadata"/"campaign.json",{})
+        progress = read_json(source/"metadata"/"progress.json",{})
+        state = status(meta,progress)
+        mode = wanted_mode or (progress.get("comparator") or "CMP_B",progress.get("bias_code") or 100)
+        fresh = dict(meta=meta,progress=progress,status=state,mode=mode)
+        if status_only:
+            return fresh
+        slug = f"{mode[0][-1]}{mode[1]}"
+        raw = source/"raw"/"campaign.sqlite"
+        if not raw.is_file():
+            return dict(fresh,warning="Ожидание файла первичных данных")
+        references = {}
+        with readonly(raw) as db:
+            methods = [row[0].rsplit("/",1)[1] for row in db.execute(
+                "SELECT id FROM items WHERE id>=? AND id<? ORDER BY id",
+                (f"map/{slug}/",f"map/{slug}/\uffff"))]
+            selected = method if method in methods else ("initial" if "initial" in methods
+                                                          else methods[0] if methods else None)
+            md,mapped = self.item(db,raw,f"map/{slug}/{selected}") if selected else ({},{})
+            alias,_ = self.item(db,raw,f"verify_map/{slug}/{selected}") if selected else ({},{})
+            signal,_ = self.item(db,raw,f"signal_map/{slug}/{selected}") if selected and prefer_signal else ({},{})
+            pilots={name.split("/")[1] for (name,) in db.execute(
+                "SELECT id FROM items WHERE id>='pilot/' AND id<'pilot0'")}
+            _,fit = self.item(db,raw,alias["ref"]) if alias else ({},{})
+            entry,_ = self.item(db,raw,f"reference/{slug}")
+            pending,_ = self.item(db,raw,f"pending/{slug}")
+            trace_md,trace = self.item(db,raw,f"trace/{slug}/live/{selected}") if selected else ({},{})
+            for name,details in db.execute(
+                    "SELECT id,metadata FROM items WHERE id>= 'reference/' AND id< 'reference0'"):
+                references[name.split("/")[-1]] = str(bool(json.loads(details).get("coverage",{}).get("warnings")))
+        reference = safe_reference(source,root,entry or pending) if entry or pending else None
+        target = reference if reference and not signal and (
+            progress.get("phase","").startswith(("full/","anchor/")) or wanted_mode) else raw
+        voltage = read_json(source/"metadata"/"voltages.json",{}).get(mode[0],{}).get("mv",[])
+        with readonly(target) as db:
+            docs = self.plans(db,target)
+            candidates = [(name,plan) for name,plan in docs.items() if tuple(plan.get("mode",()))==mode]
+            selected_scan = progress.get("phase")
+            if selected_scan and progress.get("comparator")==mode[0] and progress.get("bias_code")==mode[1]:
+                matching = db.execute("SELECT metadata FROM scans WHERE id=?", (selected_scan,)).fetchone()
+                if matching:
+                    docs[selected_scan]=json.loads(matching[0])
+            if selected_scan not in docs or tuple(docs[selected_scan].get("mode",()))!=mode:
+                selected_scan = candidates[-1][0] if candidates else None
+                if selected_scan is None:
+                    for template in (f"verification/{slug}/*/base",f"pilot/{slug}/*/base",f"fast/{slug}/*"):
+                        match = db.execute("SELECT id,metadata FROM scans WHERE id GLOB ? ORDER BY id LIMIT 1",
+                                           (template,)).fetchone()
+                        if match and tuple(json.loads(match[1]).get("mode",()))==mode:
+                            selected_scan=match[0]
+                            docs[selected_scan]=json.loads(match[1])
+                            break
+            if signal and pix in (active := [tuple(p) for p in meta.get("active_pixels",[])]):
+                index=active.index(pix)
+                for name,doc in db.execute("SELECT id,metadata FROM scans WHERE id GLOB ? ORDER BY id",
+                                           (signal["ref"]+"/q*/sig",)):
+                    plan=json.loads(doc)
+                    if index in plan["pixel_indices"]:
+                        docs[name]=plan
+                        selected_scan=name
+                        break
+            if selected_scan:
+                scan = docs[selected_scan]
+                frame = db.execute("SELECT rowid,global_code,repeat,payload,sample_count,metadata FROM shots "
+                                   "WHERE scan=? ORDER BY rowid DESC LIMIT 1",
+                                   (selected_scan,)).fetchone()
+                if progress.get("global_code") is not None and progress.get("phase")==selected_scan:
+                    recent = db.execute("SELECT rowid,global_code,repeat,payload,sample_count,metadata FROM shots "
+                                        "WHERE scan=? AND global_code=? ORDER BY repeat DESC LIMIT 1",
+                                        (selected_scan,progress["global_code"])).fetchone()
+                    if recent:
+                        frame = recent
+                profile = self.profile_rows(db,target,selected_scan,scan,progress)
+            else:
+                scan,frame,profile = {},None,None
+        if reference is not None and not voltage:
+            voltage = []
+        frame_data = None
+        if frame:
+            row,g,r,blob,size,details = frame
+            token = target,row,g,r
+            if self.last_frame is not None and self.last_frame[0]==token:
+                frame_data = self.last_frame[1]
+            else:
+                frame_data = Store._decode(blob,size,details)
+                self.last_frame = token,frame_data
+        table = self.features(source,slug)
+        return dict(fresh,methods=methods,method=selected,map_meta=md,map_arrays=mapped,fit=fit,trace=trace,
+                    frame=frame_data,scan=scan,scan_name=selected_scan,profile=profile,voltage=voltage,
+                    reference=entry,reference_table=table,references=references,pilots=pilots,heavy=heavy,pixel=pix)
+
+    def profile_rows(self, db, target, name, scan, progress):
+        key = target,name
+        if key not in self.profiles:
+            self.profiles[key] = [0,{}]
+        self.profiles.move_to_end(key)
+        while len(self.profiles)>3:
+            self.profiles.popitem(last=False)
+        cursor, rows = self.profiles[key]
+        # Never hold a cursor while decoding or fitting arrays.
+        query = list(db.execute("SELECT rowid,global_code,repeat,payload,sample_count,metadata FROM shots "
+                                "WHERE scan=? AND rowid>? ORDER BY global_code,repeat LIMIT ?",
+                                (name,cursor,PHASE_CAP)))
+        # A scan may visit unsorted global codes. Advancing by max rowid is safe
+        # only for a prefix in insertion order, so fetch in that order.
+        if len(query)==PHASE_CAP:
+            query = list(db.execute("SELECT rowid,global_code,repeat,payload,sample_count,metadata FROM shots "
+                                    "WHERE scan=? AND rowid>? ORDER BY rowid LIMIT ?",
+                                    (name,cursor,PHASE_CAP)))
+        for row,g,r,blob,count,details in query:
+            cursor = max(cursor,row)
+            rows[g,r] = (blob,count,details)
+        self.profiles[key][0] = cursor
+        # A few thousands of compressed frames at most within one named scan.
+        return cursor,tuple(rows.items())
+
+    def features(self, source, slug):
+        path = source/"features"/f"reference_{slug}.npz"
+        if not path.is_file():
+            return {}
+        version = path,path.stat().st_mtime_ns
+        if self.reference_features is None or self.reference_features[0]!=version:
+            with np.load(path,allow_pickle=False) as table:
+                self.reference_features = (version,{k:table[k] for k in ("center","status","width","r2","amplitude") if k in table})
+        return self.reference_features[1]
+
+
+def interpret(data, epsilon, profile_cache):
+    """Project physical pixels, cached profile and independent results onto monitor layers."""
+    if "scan" not in data:
+        return data
+    layers = {name:MISSING.copy() for name in LAYERS}
+    meta, scan = data["meta"],data["scan"]
+    locations = np.array([PIXEL_INDEX[tuple(p)] for p in meta.get("active_pixels",[])],dtype=int)
+    indices = slots(meta,scan)
+    measured = data["frame"]
+    if measured is not None and len(indices)==len(measured.flags):
+        valid = (measured.flags & VALID)!=0
+        saturated = (measured.flags & SATURATED)!=0
+        positive = (measured.count>0) | saturated
+        layers["count"][indices[valid]] = measured.count[valid]
+        layers["response"][indices[valid]] = positive[valid]
+        layers["saturation"][indices[valid]] = saturated[valid]
+        layers["state"][indices] = np.where(valid,np.where(saturated,2,positive),3)
+    trim = np.asarray(scan.get("trim",[]))
+    if len(trim)==len(locations):
+        layers["active_num"][locations] = trim
+    for p in meta.get("masked",[]):
+        layers["state"][PIXEL_INDEX[tuple(p)]] = 7
+    fit = data["fit"]
+    fit_source = "сохраненный независимый контроль" if fit else "N/A"
+    if fit:
+        for layer,key in (("threshold","center"),("width","width"),("amplitude","amplitude"),("fit","r2")):
+            if key in fit:
+                values = np.asarray(fit[key],float)
+                layers[layer][locations] = np.clip(values,0,1) if layer=="fit" else values
+        # OUTSIDE is the established status for unbracketed/under-resolved profiles.
+        layers["state"][locations[np.asarray(fit["status"])==3]] = 5
+        layers["state"][locations[np.isfinite(fit["center"])]] = 4
+    mapped, map_meta = data["map_arrays"],data["map_meta"]
+    target = plot_value(map_meta,"target")
+    chosen = None
+    if mapped:
+        chosen = np.asarray(mapped["codes"],int)
+        layers["recommended"][locations] = np.where(chosen>=0,chosen,np.nan)
+        calibrated = np.isfinite(layers["threshold"][locations]) & (chosen>=0)
+        layers["state"][locations[calibrated]] = 6
+        if np.isfinite(target):
+            layers["error"] = layers["threshold"]-target
+            layers["calibration"] = np.exp(-.5*(layers["error"]/epsilon)**2)
+    trace = data["trace"]
+    predicted = None
+    if trace and trace["forecasts"].size:
+        predicted = trace["forecasts"][-1]
+        decision = chosen if chosen is not None else trace["choices"][-1]
+        good = decision>=0
+        layers["forecast"][locations[good]] = predicted[np.flatnonzero(good),decision[good]]
+    centers = data["reference_table"].get("center")
+    trim_denominator = len(data["reference"].get("compatibility",{}).get("grid_local",[]))
+    if centers is not None and trim_denominator:
+        counts = np.isfinite(centers).sum(axis=1)
+        layers["trim_count"][locations] = counts
+        layers["trim_quality"][locations] = counts/trim_denominator
+        if not fit:
+            current=np.unique(trim)
+            if len(current)==1:
+                k=int(current[0])
+                for field,quantity in (("threshold","center"),("width","width"),
+                                       ("amplitude","amplitude"),("fit","r2")):
+                    if quantity in data["reference_table"]:
+                        vals=data["reference_table"][quantity][:,k]
+                        layers[field][locations]=np.clip(vals,0,1) if field=="fit" else vals
+                fit_source="сохраненный эталон"
+                finite=np.isfinite(layers["threshold"][locations])
+                layers["state"][locations[finite]]=4
+
+    series = []
+    pixel = data["pixel"]
+    selected = PIXEL_INDEX.get(pixel,-1)
+    local = np.flatnonzero(indices==selected)
+    counts, opportunities = None,None
+    profile = data["profile"]
+    if profile is not None and len(indices):
+        counts, opportunities, repeat_quality, series, estimates = profile_values(data, indices, local, profile_cache)
+        layers["coverage"][indices] = np.divide(counts,opportunities,out=np.full(len(indices),np.nan),
+                                                         where=opportunities>0)
+        layers["repeat"][indices] = repeat_quality
+        if estimates is not None and fit_source=="N/A":
+            fit_source="предварительная оценка монитора"
+            for layer,key in (("threshold","center"),("fit","r2"),("width","width"),("amplitude","amplitude")):
+                layers[layer][indices] = estimates[key]
+            if np.isfinite(target):
+                layers["error"] = layers["threshold"]-target
+                layers["calibration"] = np.exp(-.5*(layers["error"]/epsilon)**2)
+    stats = summary(layers,locations)
+    p = int(np.flatnonzero(locations==selected)[0]) if np.any(locations==selected) else None
+    curve = dict(samples=series,measured=centers[p] if centers is not None and p is not None else None,
+                 forecast=predicted[p] if predicted is not None and p is not None else None,target=target,
+                 active_num=layers["active_num"][selected] if selected>=0 else np.nan,
+                 recommended=layers["recommended"][selected] if selected>=0 else np.nan)
+    return dict(data,layers=layers,stats=stats,curve=curve,target=target,trim_denominator=trim_denominator,
+                fit_source=fit_source,
+                samples=int(counts[local[0]]) if counts is not None and local.size else None)
+
+
+def profile_values(data, indices, local, cache):
+    _, rows = data["profile"]
+    scan = data["scan"]
+    key = data["meta"].get("id"),data["scan_name"],data["mode"]
+    if cache.get("key") != key:
+        cache.clear()
+        cache.update(key=key,frames={})
+    frames = cache["frames"]
+    for shot,(payload,n,metadata) in rows:
+        if shot not in frames:
+            frames[shot] = Store._decode(payload,n,metadata)
+    counts = np.zeros(len(indices))
+    opportunities = np.zeros(len(indices))
+    repeats = np.zeros(len(indices))
+    repeat_sum = np.zeros(len(indices))
+    fit_ready = data["heavy"] and len(frames)>=5 and not data["fit"]
+    repeats_n = scan.get("repeats",1)
+    codes = scan.get("grid",[])
+    if fit_ready:
+        from .scans import Profile, noise_features
+        fit_values = np.full((len(codes),repeats_n,len(indices)),np.nan)
+        saturated = np.zeros(fit_values.shape,bool)
+    series = []
+    velocity = data["voltage"]
+    for i, g in enumerate(codes):
+        first = frames.get((g,0))
+        if first is None:
+            continue
+        required = (1 if first.details.get("reference_frame_status")=="zero" else
+                    repeats_n) if scan.get("repeat_policy")=="adaptive_nonzero" else repeats_n
+        opportunities += required
+        for r in range(repeats_n):
+            frame = frames.get((g,r))
+            if frame is None:
+                continue
+            valid = (frame.flags & VALID)!=0
+            counts += valid
+            if local.size and valid[local[0]]:
+                series.append((g,velocity[g] if len(velocity)>g else None,r,int(frame.count[local[0]])))
+            if fit_ready:
+                fit_values[i,r] = frame.mean_input(allow_saturation=True)
+                saturated[i,r] = (frame.flags & SATURATED)!=0
+        second = frames.get((g,1))
+        if second is not None:
+            both = ((first.flags & VALID)!=0) & ((second.flags & VALID)!=0)
+            both &= ((first.flags | second.flags) & SATURATED)==0
+            a,b = first.count[both].astype(float),second.count[both].astype(float)
+            repeat_sum[both] += 1-abs(a-b)/(a+b+1)
+            repeats[both] += 1
+    quality = np.divide(repeat_sum,repeats,out=np.full(len(indices),np.nan),where=repeats>0)
+    estimates = cache.get("fits")
+    if fit_ready and len(velocity) and len(frames) >= max(5,len(codes)):
+        generation = len(frames)
+        if cache.get("fit_generation") != generation:
+            vv = np.array([np.nan if velocity[g] is None else velocity[g] for g in codes])
+            cache["fits"] = noise_features(Profile(np.asarray(codes),vv,fit_values,saturated))
+            cache["fit_generation"] = generation
+        estimates = cache.get("fits")
+    return counts, opportunities, quality, series, estimates
+
+
+def summary(layers, locations):
+    values = layers["threshold"][locations]
+    values = values[np.isfinite(values)]
+    residual = layers["error"][locations]
+    residual = residual[np.isfinite(residual)]
+    width = layers["width"][locations]
+    width = width[np.isfinite(width)]
+    states = layers["state"][locations]
+    return dict(n=len(locations),threshold_n=len(values),error_n=len(residual),width_n=len(width),
+                response=int(np.sum(layers["response"][locations]==1)),
+                saturated=int(np.sum(layers["saturation"][locations]==1)),
+                read_errors=int(np.sum(states==3)),fit_good=int(np.sum(layers["fit"][locations]>=.85)),
+                mean=float(values.mean()) if len(values) else None,
+                median=float(np.median(values)) if len(values) else None,
+                rms=float(np.sqrt(np.mean(values**2))) if len(values) else None,
+                std=float(np.std(values)) if len(values) else None,
+                width=float(np.median(width)) if len(width) else None,
+                tolerances=[int(np.sum(abs(residual)<=e)) for e in (.5,1,2,5)])

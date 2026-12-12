@@ -24,6 +24,7 @@ from calibration_campaign.counting import Counts, maj_table, pick_target
 from calibration_campaign.frozen.core import empty, nn_forecast
 from calibration_campaign.frozen.ranking import proposals
 from calibration_campaign.scans import Scanner
+from calibration_campaign.reference import legacy_settings
 from calibration_campaign.settings import CURRENTS, ROOT, Limits, Settings, full_plan, prepare
 from calibration_campaign.storage import Store, read_json, sha256
 from calibration_campaign.strategies import NEURAL, Coordinate, Models, trajectory
@@ -36,6 +37,7 @@ GRID = Limits(pixels=((16,0),(17,0),(16,4),(17,4)),
 
 
 def run(fn,config,limits=GRID,backend=None,**kwargs):
+    config = legacy_settings(config)
     emu = backend or Emulator(prepare(config,limits),config,limits)
     with redirect_stdout(StringIO()),redirect_stderr(StringIO()):
         path = fn(config=config,limits=limits,backend=emu,**kwargs)
@@ -49,7 +51,9 @@ def folder(path):
 class RegressionTests(TestCase):
     def test_real_plan_and_defaults(self):
         default=Settings.from_user()
-        self.assertEqual(default.mode,"semifull")
+        self.assertEqual(default.mode,"fast")
+        self.assertEqual(default.chip_id,"NO_SENSOR")
+        self.assertEqual(default.reference_repeat_policy,"adaptive_nonzero")
         self.assertEqual(default.single_comparator,"CMP_D")
         self.assertEqual(default.reference_policy,"reuse")
         self.assertTrue(default.resume)

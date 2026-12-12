@@ -1,0 +1,68 @@
+[
+  {
+    "gui": true,
+    "n": 1250,
+    "synthetic_shutter_s": 0.004,
+    "elapsed_s": 6.873300264000022,
+    "p50_ms": 5.1046374999828,
+    "p95_ms": 6.1821203999670615,
+    "p99_ms": 8.612076390051014,
+    "wal_max_bytes": 4136512,
+    "monitor_running": true
+  },
+  {
+    "gui": false,
+    "n": 1250,
+    "synthetic_shutter_s": 0.004,
+    "elapsed_s": 6.790266648000056,
+    "p50_ms": 5.11840850003864,
+    "p95_ms": 5.936260050009422,
+    "p99_ms": 6.702749389944529,
+    "wal_max_bytes": 4136512,
+    "monitor_running": false
+  },
+  {
+    "gui": false,
+    "n": 1250,
+    "synthetic_shutter_s": 0.004,
+    "elapsed_s": 6.877641335000021,
+    "p50_ms": 5.148713999972188,
+    "p95_ms": 6.409846600013224,
+    "p99_ms": 7.880626469972184,
+    "wal_max_bytes": 4124152,
+    "monitor_running": false
+  },
+  {
+    "gui": false,
+    "n": 1250,
+    "synthetic_shutter_s": 0.004,
+    "elapsed_s": 6.842450403999919,
+    "p50_ms": 5.097647999946275,
+    "p95_ms": 6.086600949987541,
+    "p99_ms": 7.426852660103123,
+    "wal_max_bytes": 4124152,
+    "monitor_running": false
+  },
+  {
+    "gui": true,
+    "n": 1250,
+    "synthetic_shutter_s": 0.004,
+    "elapsed_s": 6.7340849940001135,
+    "p50_ms": 5.093287500017141,
+    "p95_ms": 5.964111199989474,
+    "p99_ms": 6.891064329881828,
+    "wal_max_bytes": 4124152,
+    "monitor_running": true
+  },
+  {
+    "gui": true,
+    "n": 1250,
+    "synthetic_shutter_s": 0.004,
+    "elapsed_s": 6.822884719000058,
+    "p50_ms": 5.130944500137957,
+    "p95_ms": 6.207223400019757,
+    "p99_ms": 7.494817910053368,
+    "wal_max_bytes": 4124152,
+    "monitor_running": true
+  }
+]

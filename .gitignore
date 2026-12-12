@@ -8,8 +8,6 @@ EDM_vis.py
 *.so
 
 # Fiels
-*.csv
-!MODEL_MANIFEST.csv
 test.py
 # Distribution / packaging
 .Python

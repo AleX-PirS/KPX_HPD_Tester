@@ -2,16 +2,30 @@
 
 import argparse
 from dataclasses import replace
+import os
+import subprocess
 import sys
+from pathlib import Path
 
 from calibration_campaign import (
     run_allinclusive, run_analysis, run_fast, run_full_all, run_full_single,
     run_neural, run_scurves, run_semifull, run_statistical, run_verification,
 )
-from calibration_campaign.settings import MODES, Settings, full_plan
+from calibration_campaign.settings import Limits, MODES, Settings, full_plan
+from calibration_campaign.reference import ReferencePlan, legacy_settings
 
 RUN = dict(zip(MODES, (run_fast,run_full_single,run_full_all,run_statistical,run_neural,
                       run_scurves,run_verification,run_semifull,run_allinclusive,run_analysis)))
+
+
+def launch_monitor(path, root):
+    script = Path(__file__).with_name("run_campaign_monitor.py").resolve()
+    cmd = [sys.executable,str(script),"--results-dir",str(root),"--campaign",str(path)]
+    options = {"creationflags": subprocess.DETACHED_PROCESS | subprocess.CREATE_NEW_PROCESS_GROUP
+               } if os.name=="nt" else {"start_new_session":True}
+    log = path/"metadata"/"monitor.log"
+    with log.open("ab") as output:
+        return subprocess.Popen(cmd,stdin=subprocess.DEVNULL,stdout=output,stderr=output,**options)
 
 
 def main():
@@ -26,6 +40,8 @@ def main():
     parser.add_argument("--tcp-nodelay",action="store_true",help="Экспериментальный TCP_NODELAY для аппаратного profiling")
     parser.add_argument("--conservative",action="store_true",help="Отключить экспериментальную запись PX")
     parser.add_argument("--recompute-profiles",action="store_true",help="Выполнить подгонку из первичных кадров")
+    parser.add_argument("--strict-reference",action="store_true",help="Эталон G=0-1023 и фиксированные повторы")
+    parser.add_argument("--no-gui",action="store_true",help="Запуск без монитора")
     args = parser.parse_args()
     settings = Settings.from_user()
     if args.results_dir:
@@ -34,11 +50,18 @@ def main():
         settings = replace(settings,recompute_profiles=True)
     if args.conservative:
         settings = replace(settings,experimental_delta_tiles=False)
+    if args.no_gui:
+        settings = replace(settings,enable_live_gui=False)
+    if args.strict_reference:
+        settings = legacy_settings(settings)
     if args.plan:
-        per_mode = 32*1024*settings.full_repeats
+        plan=ReferencePlan.from_settings(settings,Limits())
+        points=len(plan.trims)*len(plan.codes)
+        low=points if plan.adaptive else points*plan.repeats
+        high=points*plan.repeats
         print(" | ".join(f"{c}/{i}" for c,i in full_plan()))
-        print(f"Эталонных групповых экспозиций: {len(full_plan())*per_mode:,}. "
-              f"Индивидуальных отсчетов до применения маски: {len(full_plan())*per_mode*512:,}.")
+        print(f"Уникальных точек на режим: {points:,}. Экспозиций FULL_ALL: "
+              f"{len(full_plan())*low:,}-{len(full_plan())*high:,}, до расширения NUM.")
         return 0
     mode = args.mode or settings.mode
     try:
@@ -53,7 +76,8 @@ def main():
                 raise ValueError("--hardware и --tcp-nodelay действуют только в profiling")
             if args.resume_from and mode == "analysis":
                 raise ValueError("Укажите источник для analysis через --source")
-            path = RUN[mode](config=settings,source_path=args.source,resume_from=args.resume_from)
+            path = RUN[mode](config=settings,source_path=args.source,resume_from=args.resume_from,
+                             monitor=launch_monitor if settings.enable_live_gui else None)
     except KeyboardInterrupt:
         print("Прервано. Для продолжения запустите повторно с той же конфигурацией.",file=sys.stderr)
         return 130

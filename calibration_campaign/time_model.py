@@ -48,6 +48,45 @@ def estimate(mode, *, pixel_ms=.25, other_ms=.25, shot_ms=20., commit_ms=.25,
                 reused_references=reused,terms=terms,total_hours=sum(terms.values())/3600)
 
 
+def estimate_v03(mode, *, p_positive=.35, anchor_extra=0, anchor_p=None, reused=0,
+                 reference_points=11232, gui_overhead=0., **options):
+    n_refs=PLANS[mode][-1]
+    if not 0<=reused<=n_refs:
+        raise ValueError("Недопустимое число переиспользуемых эталонов")
+    if not 0<=p_positive<=1 or not 0<=anchor_extra<=673 or reference_points<1:
+        raise ValueError("Проверьте число точек и долю первых положительных кадров")
+    anchor_p=p_positive if anchor_p is None else anchor_p
+    if not 0<=anchor_p<=1 or gui_overhead<0:
+        raise ValueError("Некорректная поправка расширения или GUI")
+    base=estimate(mode,reused=n_refs,**options)
+    total_new=n_refs-reused
+    frames=(reference_points*(1+p_positive)+anchor_extra*(1+anchor_p))*total_new
+    pixel=frames*512
+    focus=(reference_points+anchor_extra)*total_new
+    extra=3*focus+3*frames+512*32*total_new
+    commits=32*total_new
+    terms=dict(shot_s=frames*options.get("shot_ms",20.)/1000,
+               pixels_s=pixel*options.get("pixel_ms",.25)/1000,
+               other_commands_s=extra*options.get("other_ms",.25)/1000,
+               commits_s=commits*options.get("commit_ms",.25)/1000,
+               settle_s=focus*.001+commits*.010,
+               sqlite_s=frames*options.get("sqlite_ms",.5)/1000,
+               decode_s=pixel*options.get("decode_ms",.002)/1000,
+               profiling_s=frames*options.get("profiling_ms",0.)/1000,
+               modeled_recovery_s=frames*options.get("error_rate",0.)*options.get("recovery_s",1.))
+    base["frames"]+=frames
+    base["pixel_requests"]+=pixel
+    base["other_commands"]+=extra
+    base["px_commits"]+=commits
+    for term,val in terms.items():
+        base["terms"][term]+=val
+    base["terms"]["gui_scenario_s"]=gui_overhead*(sum(base["terms"].values())-base["terms"]["analysis_s"])
+    base.update(total_hours=sum(base["terms"].values())/3600,reused_references=reused,
+                new_references=total_new,reference_exposures=frames,p_positive=p_positive,
+                extra_anchor_points_per_reference=anchor_extra)
+    return base
+
+
 def measured_options(path):
     report = json.loads(path.read_text(encoding="utf-8"))
     if report["backend"] != "hardware":
@@ -76,6 +115,10 @@ def main():
     parser.add_argument("--reuse",type=int,default=0,help="Число готовых эталонов для указанного режима")
     parser.add_argument("--profile",type=Path,help="JSON аппаратного профилирования")
     parser.add_argument("--parameters",type=Path,help="JSON с пользовательскими параметрами модели")
+    parser.add_argument("--protocol",choices=("adaptive","strict"),default="adaptive")
+    parser.add_argument("--positive",type=float,default=.35,help="Доля первых кадров с откликом")
+    parser.add_argument("--anchor-extra",type=int,default=0,help="Число дополнительных кодов G при NUM=16")
+    parser.add_argument("--gui-overhead",type=float,default=0.,help="Относительная надбавка GUI, например 0.01")
     args = parser.parse_args()
     if args.reuse and not args.mode:
         parser.error("--reuse требует --mode")
@@ -83,7 +126,12 @@ def main():
     if args.parameters:
         values.update(json.loads(args.parameters.read_text(encoding="utf-8")))
     modes = (args.mode,) if args.mode else PLANS
-    result = {mode:estimate(mode,reused=args.reuse,**values) for mode in modes}
+    if args.protocol=="strict":
+        result={mode:estimate(mode,reused=args.reuse,**values) for mode in modes}
+    else:
+        result={mode:estimate_v03(mode,reused=args.reuse,p_positive=args.positive,
+                                  anchor_extra=args.anchor_extra,gui_overhead=args.gui_overhead,
+                                  **values) for mode in modes}
     print(json.dumps(result,indent=2))
 
 

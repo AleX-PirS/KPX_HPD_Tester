@@ -201,7 +201,7 @@ class Store:
     def present(self, name):
         return set(self.db.execute("SELECT global_code,repeat FROM shots WHERE scan=?", (name,)))
 
-    def take(self, name, code, repeat, n, action, backend_kind):
+    def take(self, name, code, repeat, n, action, backend_kind, *, assess=None):
         started = time.monotonic()
         profile = self.profiler
         with self.db:
@@ -227,7 +227,8 @@ class Store:
                 payload = b""
             transaction = time.monotonic()
             elapsed = transaction - started
-            details = {**frame.details, "source": backend_kind, "utc": utc(),
+            evidence = assess(frame) if assess else {}
+            details = {**frame.details, **evidence, "source": backend_kind, "utc": utc(),
                        "n_valid": int(np.count_nonzero(frame.flags & VALID)), "n_requested": n,
                        "wall_s": elapsed, "acquire_s": encoding-acquired}
             serialized = canonical(details)
@@ -269,7 +270,11 @@ class Store:
         self.record_transport(details.get("transport"))
         self.requested_pixel_reads += details.get("get_pixel_requests",0)
         self.exposures_known += details.get("upo_acquisition_attempt_count",0)
-        return frame
+        return Frame(frame.count,frame.raw,frame.flags,details) if assess else frame
+
+    def shot_metadata(self, name):
+        return {(g,r):json.loads(meta) for g,r,meta in self.db.execute(
+            "SELECT global_code,repeat,metadata FROM shots WHERE scan=?", (name,))}
 
     def record_transport(self, details):
         if details:
@@ -388,13 +393,19 @@ class References:
         return self.root / chip / name
 
     def publish(self, path, compatibility, n_shots, campaign):
-        with Store(path, read_only=True) as store:
+        wal = path.with_name(path.name+"-wal")
+        if wal.is_file() and wal.stat().st_size:
+            raise RuntimeError("Эталон еще содержит активный WAL. Публикация возможна после завершения чтения.")
+        with Store(path, read_only=True, frozen=True) as store:
             seal = store.get("seal")
-            if seal is None or seal[0] != {"compatibility": compatibility, "n_shots": n_shots}:
+            if seal is None or {key:seal[0].get(key) for key in ("compatibility","n_shots")} != {
+                    "compatibility":compatibility,"n_shots":n_shots}:
                 raise ValueError("Попытка публикации неподтвержденного эталона")
         entry = {"path": path.relative_to(self.root).as_posix(), "sha256": sha256(path),
                  "compatibility": compatibility, "n_shots": n_shots,
                  "origin_campaign": campaign, "published_utc": utc()}
+        if "coverage" in seal[0]:
+            entry["coverage"] = seal[0]["coverage"]
         with lock(self.root / ".index.lock"):
             index = read_json(self.path, {"schema": SCHEMA, "entries": {}})
             key = digest(compatibility)

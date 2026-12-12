@@ -1,0 +1,33 @@
+{
+  "exposures_s": [
+    0.001
+  ],
+  "source": "results.zip",
+  "totals": {
+    "full_fixed_unique_g": 313,
+    "full_fixed_exposures": 626,
+    "full_fixed_positive_pixels": 1024,
+    "full_fixed_matched_maximum_pixels": 1024,
+    "full_fixed_valid_centers": 370,
+    "full_fixed_strict_fit": 188,
+    "band_fixed_unique_g": 263,
+    "band_fixed_exposures": 526,
+    "band_fixed_positive_pixels": 1024,
+    "band_fixed_matched_maximum_pixels": 1024,
+    "band_fixed_valid_centers": 370,
+    "band_fixed_strict_fit": 188,
+    "full_adaptive_unique_g": 313,
+    "full_adaptive_exposures": 515,
+    "full_adaptive_positive_pixels": 1024,
+    "full_adaptive_matched_maximum_pixels": 1024,
+    "full_adaptive_valid_centers": 370,
+    "full_adaptive_strict_fit": 188,
+    "band_adaptive_unique_g": 263,
+    "band_adaptive_exposures": 465,
+    "band_adaptive_positive_pixels": 1024,
+    "band_adaptive_matched_maximum_pixels": 1024,
+    "band_adaptive_valid_centers": 370,
+    "band_adaptive_strict_fit": 188
+  },
+  "anchor": null
+}

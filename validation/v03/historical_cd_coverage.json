@@ -1,0 +1,49 @@
+{
+  "shared_noise_reference": [
+    {
+      "archive": "20260901T113803Z_CD.zip",
+      "source": "20260831T104331Z_CD",
+      "metadata_sha256": "b5778994c868b7bb153c181d75a16bd1e82a6bea77589033c3596ec76f6d74af",
+      "noise_statistics_sha256": "ea34c1a94232fa57b15fc40556e67718c455b86c203fbd9ce3064efa7cc4b2bb"
+    },
+    {
+      "archive": "20260901T121933Z_CD.zip",
+      "source": "20260831T104331Z_CD",
+      "metadata_sha256": "b5778994c868b7bb153c181d75a16bd1e82a6bea77589033c3596ec76f6d74af",
+      "noise_statistics_sha256": "ea34c1a94232fa57b15fc40556e67718c455b86c203fbd9ce3064efa7cc4b2bb"
+    },
+    {
+      "archive": "20260901T141320Z_CD.zip",
+      "source": "20260831T104331Z_CD",
+      "metadata_sha256": "b5778994c868b7bb153c181d75a16bd1e82a6bea77589033c3596ec76f6d74af",
+      "noise_statistics_sha256": "ea34c1a94232fa57b15fc40556e67718c455b86c203fbd9ce3064efa7cc4b2bb"
+    }
+  ],
+  "nominal_trim16_aggregate_examples": [
+    {
+      "lsb_code": 250,
+      "scan_id": "s0005",
+      "available_example_curves": 6,
+      "full_response_examples": 6,
+      "band_response_examples": 6,
+      "maxima_in_band": 6
+    },
+    {
+      "lsb_code": 500,
+      "scan_id": "s0001",
+      "available_example_curves": 6,
+      "full_response_examples": 6,
+      "band_response_examples": 6,
+      "maxima_in_band": 6
+    },
+    {
+      "lsb_code": 750,
+      "scan_id": "s0008",
+      "available_example_curves": 6,
+      "full_response_examples": 6,
+      "band_response_examples": 6,
+      "maxima_in_band": 6
+    }
+  ],
+  "separate_repeats_available_in_export": false
+}
