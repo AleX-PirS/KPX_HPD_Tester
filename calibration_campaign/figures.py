@@ -25,12 +25,21 @@ def build_figures(path,doc,tables):
     path = Path(path)
     output = path/"figures"
     output.mkdir(exist_ok=True)
-    data = {n:pd.DataFrame(rows) for n,rows in tables.items()}
+    data = {n:pd.DataFrame(rows) for n,rows in tables.items() if not isinstance(rows, Path)}
     y = data["features/noise_results.csv"]
     m = data["metrics/accuracy.csv"]
     k = data["features/num_characteristics.csv"]
     r = data["features/reconstruction.csv"]
-    weights = data["features/effective_weights.csv"]
+    weight_file = tables["features/effective_weights.csv"]
+    if isinstance(weight_file, Path):
+        try:
+            with pd.read_csv(weight_file, chunksize=16384) as reader:
+                selected = [chunk[chunk.method.eq("stat_distance") & chunk.budget.eq(6)] for chunk in reader]
+            weights = pd.concat(selected, ignore_index=True) if selected else pd.DataFrame()
+        except pd.errors.EmptyDataError:
+            weights = pd.DataFrame()
+    else:
+        weights = pd.DataFrame(weight_file)
     sig = data["scurves/profile_examples.csv"]
     sc = data["scurves/parameters.csv"]
     gain = data["scurves/gain.csv"]

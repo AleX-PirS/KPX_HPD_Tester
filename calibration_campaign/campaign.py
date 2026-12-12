@@ -1,9 +1,12 @@
 """Orchestration shared by the independent runners and the complete campaign."""
 
+from contextlib import nullcontext, suppress
 from dataclasses import asdict, replace
 from pathlib import Path
 import math
 import shutil
+import time
+from types import SimpleNamespace
 
 import numpy as np
 
@@ -14,7 +17,8 @@ from .counting import Counts, maj_table, nearest_candidates, pick_target, point_
 from .scans import (FEATURES, Replay, Scanner, load_profile, noise_features, spread,
                     transition_features)
 from .settings import (BUDGETS, CURRENTS, FULL, ROOT, SCHEMA, SPECS, Limits, Settings,
-                       full_plan, prepare, result_root)
+                       full_plan, prepare, result_root, MEASUREMENT_PROTOCOL, RUNTIME_OPTIONS,
+                       SOFTWARE_VERSION, SCIENTIFIC_METHOD, THRESHOLD_ESTIMATOR)
 from .storage import References, Store, digest, fresh_id, lock, read_json, sha256, utc, write_json
 from .strategies import (ABLATIONS, NEURAL, STAT_MODELS, Coordinate, Models, Query,
                          estimate_coordinate, trajectory)
@@ -39,7 +43,7 @@ def _lut_hashes(prep):
     return {k: sha256(v.source_path) for k,v in {**prep["thresholds"],**prep["references"]}.items()}
 
 
-def _reference_spec(mode, settings, limits, prep, backend_kind):
+def _reference_spec(mode, settings, limits, prep, backend_kind, hashes=None):
     spec = SPECS[mode[0]]
     fixed = spec.fixed_threshold_codes(prep["upper"][mode[0]])
     defaults = dict(EO_cfg.DEFAULT_FIELD_VALUES)
@@ -47,7 +51,7 @@ def _reference_spec(mode, settings, limits, prep, backend_kind):
         defaults.pop(name,None)
     defaults.update(DAC_CMP_VB5=limits.vb5, DAC_CMP_BIAS_LSB=mode[1],
                     DAC_CMP_BIAS_LSB_TR=limits.bias_tr)
-    hashes = _lut_hashes(prep)
+    hashes = _lut_hashes(prep) if hashes is None else hashes
     return dict(schema=SCHEMA, chip_id=settings.chip_id, comparator=mode[0], window=spec.name,
                 counter=spec.inferred_counter_key, fixed_thresholds=fixed, eo=defaults,
                 pixels=[list(p) for p in limits.pixels], masked=[list(p) for p in prep["masked"]],
@@ -75,6 +79,11 @@ class Campaign:
             raise ValueError("Все пиксели маскированы")
         self.base = np.full(len(self.pixels),16)
         self._models = None
+        self.started = time.monotonic()
+        self.progress_stores = {store.path: store}
+        self.saved_before_session = store.db.execute("SELECT COUNT(*) FROM shots").fetchone()[0]
+        self.reference_points = None
+        self.reference_hashes = _lut_hashes(prep)
 
     @property
     def models(self):
@@ -86,6 +95,11 @@ class Campaign:
         write_json(self.path/"metadata"/"campaign.json",self.doc)
 
     def stage(self, name, function, *args):
+        if self.doc["stages"].get(name, {}).get("status") == "complete":
+            if name.startswith("reference/"):
+                return function(*args)
+            return
+        self.check_storage(self.store.path)
         self.doc["stages"][name] = dict(status="running", utc=utc())
         self.save()
         print(f"[{self.path.name}] {name}",flush=True)
@@ -99,39 +113,104 @@ class Campaign:
         self.save()
         return result
 
+    def check_storage(self, path):
+        if self.settings.min_free_mib and shutil.disk_usage(path.parent).free < self.settings.min_free_mib * 2**20:
+            raise OSError("Недостаточно места для записи. Освободите диск и продолжите кампанию.")
+
+    def save_session_resources(self):
+        databases = tuple(self.progress_stores.values())
+        folder = self.path/"timing"/"sessions"
+        write_json(folder/(fresh_id()+".json"),dict(
+            backend=self.backend.kind,started_elapsed_s=time.monotonic()-self.started,
+            saved_exposures=sum(db.shots_saved for db in databases),
+            saved_pixel_samples=sum(db.samples_saved for db in databases),
+            native_or_emulated_exposures_known=sum(db.exposures_known for db in databases),
+            pixel_read_requests_known=sum(db.requested_pixel_reads for db in databases),
+            complete_group_wall_s_including_commit=sum(db.wall_s for db in databases),
+            transport_sent=sum(db.commands_sent for db in databases) if self.backend.kind=="hardware" else None,
+            transport_responses=sum(db.responses for db in databases) if self.backend.kind=="hardware" else None,
+            transport_uncertain=sum(db.uncertain for db in databases) if self.backend.kind=="hardware" else None))
+
     def checkpoint(self,name):
-        """Publish thematic previews at major phase boundaries."""
+        """Publish bounded work at major phase boundaries."""
         done = self.doc.setdefault("previews",{})
-        if not self.settings.generate_plots or done.get(name,{}).get("status")=="complete":
+        if name in done and done[name].get("status") in ("complete","deferred"):
             return
-        from .analysis import analyze
-        try:
-            analyze(self.path,self.root,replace(self.settings,export_analysis_archive=False))
-        except Exception as error:
-            done[name] = dict(status="interrupted",error=str(error),utc=utc())
-            print(f"Предварительные рисунки {name}: {error}",flush=True)
+        if not self.settings.preview_every:
+            return
+        index = 1 + len(done)
+        if index % self.settings.preview_every:
+            done[name] = dict(status="deferred",utc=utc())
         else:
-            done[name] = dict(status="complete",utc=utc(),path="figures")
-            print(f"Промежуточные результаты {name}: {self.path / 'figures'}",flush=True)
+            path = f"metadata/checkpoints/{name}.json"
+            if self.settings.preview_figures and self.settings.generate_plots:
+                from .analysis import analyze
+                try:
+                    analyze(self.path,self.root,replace(self.settings,export_analysis_archive=False))
+                    path = "figures"
+                except Exception as error:
+                    done[name] = dict(status="interrupted",error=str(error),utc=utc())
+                    print(f"Предварительные рисунки {name}: {error}",flush=True)
+                    self.save()
+                    return
+            done[name] = dict(status="complete",utc=utc(),path=path,stage=name,
+                              completed_stages=sum(d["status"]=="complete" for d in self.doc["stages"].values()))
+            write_json(self.path/f"metadata/checkpoints/{name}.json",done[name])
         self.save()
 
-    def progress(self, name, mode, code, repeat, done, total, eta):
+    def progress(self, name, mode, code, repeat, done, total, eta, *, store, scan, frame_s):
+        from .telemetry import rss_mib
+        from .time_model import PLANS
+
+        self.check_storage(store.path)
+        self.progress_stores[store.path] = store
         planned = self.doc.get("progress_stages",{})
-        failures = self.store.db.execute(
-            "SELECT count(*) FROM attempts WHERE status IN ('failed','uncertain')").fetchone()[0]
+        databases = tuple(self.progress_stores.values())
+        failures = sum(db.failure_count() for db in databases)
+        used = shutil.disk_usage(store.path.parent)
+        size = sum(db.path.stat().st_size for db in databases if db.path.is_file())
+        wal = sum(path.stat().st_size for db in databases
+                  if (path := db.path.with_name(db.path.name+"-wal")).is_file())
+        reference_eta = None
+        if self.reference_points is not None and frame_s is not None:
+            scan_index = self.limits.trims.index(int(name.rsplit("/",1)[1]))
+            remaining_ref = (len(self.limits.trims)-scan_index-1)*total + total-done
+            reference_eta = remaining_ref*frame_s
         macro = sum(v["status"]=="complete" for v in self.doc["stages"].values())
         rate = (total-done)/eta if eta>0 else None
+        session_shots = sum(x.shots_saved for x in databases)
+        campaign_eta = None
+        if self.backend.kind == "hardware" and session_shots >= 32:
+            expected_frames = PLANS[self.settings.mode][0]
+            counted = self.saved_before_session + session_shots
+            observed_frame_s = sum(x.wall_s for x in databases)/session_shots
+            if counted < expected_frames:
+                campaign_eta = max(eta, reference_eta or 0., (expected_frames-counted)*observed_frame_s)
         print(f"{mode[0]}/{mode[1]} {name} G={code}, R={repeat}: сохранено "
               f"{done}/{total}, этапов {macro}/{planned.get('n_stages','?')}, "
-              f"ошибок кампании {failures}, ETA скана {eta/60:.1f} мин",flush=True)
+              f"ошибок в учтенных базах {failures}, ETA скана {eta/60:.1f} мин",flush=True)
         write_json(self.path/"metadata"/"progress.json", dict(
             phase=name, comparator=mode[0], bias_code=mode[1], global_code=code,
             repeat=repeat, committed=done, total=total, remaining=total-done, eta_s=eta,
             group_shots_per_s=rate, saved_stages=macro, planned_stages=planned.get("n_stages"),
-            failed_or_uncertain_campaign=failures, utc=utc(), source=self.backend.kind))
+            failed_or_uncertain_campaign=failures,
+            failure_scope="main_and_reference_stores_opened_in_this_session",
+            utc=utc(), source=self.backend.kind, elapsed_session_s=time.monotonic()-self.started,
+            num=min(scan["trim"]) if min(scan["trim"])==max(scan["trim"]) else None,
+            pixels_current_scan=len(scan["pixel_indices"]),
+            group_shots_session=sum(x.shots_saved for x in databases),
+            pixel_samples_session=sum(x.samples_saved for x in databases),
+            native_or_emulated_exposures_known=sum(x.exposures_known for x in databases),
+            pixel_read_requests_known=sum(x.requested_pixel_reads for x in databases),
+            transport_sent_session=sum(x.commands_sent for x in databases) if self.backend.kind=="hardware" else None,
+            transport_responses_session=sum(x.responses for x in databases) if self.backend.kind=="hardware" else None,
+            transport_uncertain_session=sum(x.uncertain for x in databases) if self.backend.kind=="hardware" else None,
+            recent_frame_s=frame_s, reference_eta_s=reference_eta, campaign_eta_s=campaign_eta,
+            campaign_eta_condition="audit_scenario_and_session_frame_average_before_reference_reuse",
+            database_bytes=size, wal_bytes=wal, free_disk_bytes=used.free, rss_mib=rss_mib()))
 
     def mode_ref(self, mode):
-        return _reference_spec(mode,self.settings,self.limits,self.prep,self.backend.kind)
+        return _reference_spec(mode,self.settings,self.limits,self.prep,self.backend.kind,self.reference_hashes)
 
     def require(self, modes):
         if self.settings.reference_policy != "require":
@@ -145,7 +224,7 @@ class Campaign:
         name = f"reference/{key(mode)}"
         compatibility = self.mode_ref(mode)
         existing = self.store.get(name)
-        if existing and self.refs.valid(existing[0]):
+        if existing and existing[0]["compatibility"] == compatibility and self.refs.valid(existing[0]):
             return existing[0]
         if self.settings.reference_policy in ("reuse","require"):
             previous = self.refs.lookup(compatibility)
@@ -159,13 +238,21 @@ class Campaign:
                        dict(path=path.relative_to(self.refs.root).as_posix(),compatibility=compatibility))
         if self.settings.mode.startswith("full"):
             self.pilot(mode)
+        path.parent.mkdir(parents=True, exist_ok=True)
+        self.check_storage(path)
         with Store(path) as store:
+            self.progress_stores[store.path] = store
+            self.saved_before_session += store.db.execute("SELECT COUNT(*) FROM shots").fetchone()[0]
             n_shots = len(self.limits.trims)*len(self.limits.globals)*self.settings.full_repeats
             if store.get("seal") is None:
                 scan = Scanner(self.backend,store,self.prep,self.settings,self.limits,self.progress)
-                for k in self.limits.trims:
-                    scan.scan(f"full/{k:02d}",mode,np.full(len(self.pixels),k),self.limits.globals,
-                              self.settings.full_repeats,profile=False)
+                self.reference_points = n_shots
+                try:
+                    for k in self.limits.trims:
+                        scan.scan(f"full/{k:02d}",mode,np.full(len(self.pixels),k),self.limits.globals,
+                                  self.settings.full_repeats,profile=False)
+                finally:
+                    self.reference_points = None
                 expected = {(g,r) for g in self.limits.globals for r in range(self.settings.full_repeats)}
                 for k in self.limits.trims:
                     if store.present(f"full/{k:02d}") != expected:
@@ -468,7 +555,7 @@ class Campaign:
                         if status == "live" and not self.store.get(f"map/{slug}/{method}"):
                             self.model_map(mode,method,nominal,existing[1])
                         continue
-                    with Store(":memory:") as temporary:
+                    with Store(":memory:",volatile_frames=True) as temporary:
                         sc = (self.scanner if status == "live" else
                               Scanner(replay,temporary,self.prep,self.settings,self.limits))
                         q = Query(sc,mode,nominal,f"models/{slug}/{status}/{method}",coord)
@@ -499,12 +586,15 @@ class Campaign:
             checksum = digest(codes.tolist())[:16]
             path = f"verification/{slug}/{checksum}"
             self.store.put(alias,dict(mode=mode,method=method,ref=path))
-            if self.store.get(path):
+            if self.store.has_item(path):
                 continue
             usable = self.scanner.bounded(path,mode,codes,self.limits.verify_points,
                                           self.settings.verification_repeats,
                                           center=meta["nominal"],prior_halfwidth=45.)
-            self.store.put(path,dict(mode=mode,map_digest=checksum),**noise_features(usable))
+            frames = [(name,n) for name in (path+"/base", path+"/fine")
+                      if (n := self.store.frame_count(name))]
+            self.store.put(path,dict(mode=mode,map_digest=checksum,
+                threshold_estimator=THRESHOLD_ESTIMATOR,frames=frames),**noise_features(usable))
 
     def signal(self, mode, methods=None):
         comp = mode[0]
@@ -521,7 +611,7 @@ class Campaign:
             checksum = digest(data["installed"].tolist())[:16]
             path = f"signal/{slug}/{checksum}"
             self.store.put(f"signal_map/{slug}/{meta['method']}",dict(ref=path,**meta))
-            if self.store.get(path):
+            if self.store.has_item(path):
                 continue
             trim = data["installed"]
             self.verify_one(mode,meta,trim,checksum)
@@ -606,12 +696,14 @@ class Campaign:
     def import_maps(self, mode, source):
         printed = []
         signature = self.doc["physical_signature"]
-        if not source or not (source/"raw"/"campaign.sqlite").is_file():
+        if source is None:
             return printed
+        if not (source/"raw"/"campaign.sqlite").is_file():
+            raise FileNotFoundError(f"Нет первичных данных карт в {source}")
         origin = read_json(source/"metadata"/"campaign.json")
         if origin is None or origin["physical_signature"] != signature:
             raise ValueError(f"Исходные карты кампании {source.name} несовместимы")
-        with Store(source/"raw"/"campaign.sqlite",read_only=True) as db:
+        with Store(source/"raw"/"campaign.sqlite",read_only=True,frozen=True) as db:
             for name in db.names(f"map/{key(mode)}/"):
                 meta,data = db.get(name)
                 self.store.put(name,dict(meta, origin_campaign=source.name),**data)
@@ -634,6 +726,8 @@ class Campaign:
             return
         if mode in ("verification","scurves"):
             for m in full_plan(comp,currents):
+                if self.doc["stages"].get(f"{mode}/{key(m)}",{}).get("status") == "complete":
+                    continue
                 imported = self.import_maps(m,source)
                 if mode == "verification" and not imported:
                     self.store.put(f"skip/{key(m)}/verification",dict(mode=m,reason="no_saved_map"))
@@ -694,31 +788,45 @@ def read_campaigns(root):
 
 def _config_signature(settings,limits,prep,kind,currents):
     t = _reference_spec(("CMP_B",600),settings,limits,prep,kind)
+    v01 = read_json(ROOT/"calibration_campaign"/"release_v01.json")
+    release = read_json(ROOT/"calibration_campaign"/"release_v02.json")
+    native_code = {name:sha256(ROOT/name) for name in v01["native_code"]}
+    transport_hash = sha256(ROOT/"mgpd.py")
+    if (native_code == release["native_code"] and transport_hash == release["transport_sha256"]
+            and not settings.experimental_delta_tiles):
+        native_code = v01["native_code"]
+    else:
+        native_code["mgpd.py"] = transport_hash
     physical = digest(dict(t, signal_lut=_lut_hashes(prep),
                            all_fixed={c:SPECS[c].fixed_threshold_codes(prep["upper"][c]) for c in SPECS},
-                           native_code={k:sha256(ROOT/k) for k in (
-                               "EO_cfg.py","configuration.py","lfsr_decoder.py","pixel_matrix.py",
-                               "comparator_characterization/hardware.py",
-                               "comparator_characterization/injection.py")},
+                           native_code=native_code,
                            signal_protocol=list(settings.scurve_amplitudes_mv),
                            signal_nominal=prep["nominal_n"]))
     options = asdict(settings)
-    for k in ("results_dir","resume","generate_plots","export_analysis_archive"):
+    for k in ("results_dir","resume","generate_plots","export_analysis_archive",*RUNTIME_OPTIONS):
         options.pop(k)
     if settings.mode in ("fast","full_all","allinclusive"):
         options.pop("single_comparator")
     code = {p.relative_to(ROOT).as_posix():sha256(p)
             for p in (ROOT/"calibration_campaign").rglob("*.py")}
+    model_hash = sha256(ROOT/"MODEL_MANIFEST.csv")
+    if model_hash != v01["model_manifest_sha256"] or any(
+            sha256(ROOT/name) != expected for name,expected in v01["frozen_weights"].items()):
+        raise ValueError("Контрольные суммы замороженных моделей или манифеста изменились")
+    if (code == release["campaign_code"] and model_hash == v01["model_manifest_sha256"]
+            and not settings.experimental_delta_tiles):
+        code = v01["campaign_code"]
     return physical,digest(dict(physical=physical,options=options,limits=asdict(limits),
-                                modes=list(currents),code=code,
-                                models=sha256(ROOT/"MODEL_MANIFEST.csv")))
+                                modes=list(currents),code=code,models=model_hash))
 
 
 def _new_campaign(root,settings,limits,prep,kind,physical,signature):
     name = fresh_id()
     path = root/"campaigns"/name
     (path/"metadata").mkdir(parents=True)
-    doc = dict(id=name, schema=SCHEMA, created=utc(), source=kind, mode=settings.mode,
+    doc = dict(id=name, schema=SCHEMA, software_version=SOFTWARE_VERSION,
+               measurement_protocol=MEASUREMENT_PROTOCOL, threshold_estimator=THRESHOLD_ESTIMATOR,
+               scientific_method=SCIENTIFIC_METHOD, created=utc(), source=kind, mode=settings.mode,
                config=asdict(settings), limits=asdict(limits), signature=signature,
                physical_signature=physical, stages={}, dependencies=DEPENDENCIES,
                acquisition_status="pending", analysis_status="pending", pixels=limits.pixels,
@@ -745,7 +853,8 @@ def _new_campaign(root,settings,limits,prep,kind,physical,signature):
     return path,doc
 
 
-def execute(mode, *, config=None, backend=None, limits=None, currents=CURRENTS, source_path=None):
+def execute(mode, *, config=None, backend=None, limits=None, currents=CURRENTS,
+            source_path=None, resume_from=None):
     """Run a measurement mode. Tests can pass the actual measurement interface."""
     settings = replace(config or Settings.from_user(),mode=mode)
     limits = limits or Limits()
@@ -753,19 +862,18 @@ def execute(mode, *, config=None, backend=None, limits=None, currents=CURRENTS, 
     limits.validate()
     root = result_root(settings)
     if mode == "analysis":
-        from .analysis import analyze
-        campaigns = read_campaigns(root)
+        from .offline import analyze_saved
+        campaigns = read_campaigns(root) if not source_path else []
         paths = [p for p,d in campaigns if not settings.campaign_id or d["id"]==settings.campaign_id]
         selected = Path(source_path) if source_path else paths[0] if paths else None
         if selected is None:
             raise FileNotFoundError("Нет сохраненной кампании для анализа")
-        selected = selected.expanduser().resolve()
-        source_root = selected.parent.parent
-        if selected.parent.name == "campaigns" and (source_root/"references").is_dir():
-            root = source_root
-        with lock(root/".campaign.lock"):
-            analyze(selected,root,settings,update=False)
-        return selected
+        return analyze_saved(selected,root,settings)
+    if resume_from:
+        selected = Path(resume_from).expanduser().resolve()
+        if selected.parent.name != "campaigns":
+            raise ValueError("Для продолжения укажите каталог <RESULTS_DIR>/campaigns/<id>")
+        root = selected.parent.parent
     if mode in ("fast","full_all","semifull","allinclusive"):
         currents = CURRENTS
     if (limits != Limits() or tuple(currents)!=CURRENTS) and backend is None:
@@ -776,8 +884,17 @@ def execute(mode, *, config=None, backend=None, limits=None, currents=CURRENTS, 
     with lock(root/".campaign.lock"):
         found = read_campaigns(root)
         resumed = [(p,d) for p,d in found if d["signature"]==signature and d["analysis_status"]!="complete"]
-        if settings.resume and resumed:
+        if resume_from:
+            resumed = [(p,d) for p,d in resumed if p == selected]
+            if not resumed:
+                raise ValueError("Кампания завершена или параметры, ПО, сетка или модели несовместимы")
+        if (settings.resume or resume_from) and resumed:
             path,doc = resumed[0]
+            if not (path/"raw"/"campaign.sqlite").is_file() and doc["stages"]:
+                raise FileNotFoundError("У прерванной кампании отсутствует исходная SQLite")
+            if doc.get("software_version") is None:
+                doc["software_version"] = "v01"
+            doc["last_runner_version"] = SOFTWARE_VERSION
             print(f"Продолжение {path.name}. Совместимых незавершенных кампаний: {len(resumed)}",flush=True)
         else:
             path,doc = _new_campaign(root,settings,limits,prepared,kind,physical,signature)
@@ -793,34 +910,55 @@ def execute(mode, *, config=None, backend=None, limits=None, currents=CURRENTS, 
                 if has_maps:
                     source = p
                     break
+            pinned = doc.get("map_source")
             if source_path:
-                source = Path(source_path)
-            if settings.campaign_id and source is None:
-                raise FileNotFoundError(f"Нет совместимых карт в {settings.campaign_id}")
-            if doc.get("map_source") and source and doc["map_source"] != source.name:
-                source = root/"campaigns"/doc["map_source"]
+                source = Path(source_path).expanduser().resolve()
+                if pinned and source.name != pinned:
+                    raise ValueError(f"Для продолжения требуется исходный каталог карт {pinned}")
+            elif doc.get("map_source_path"):
+                source = Path(doc["map_source_path"])
+            elif pinned:
+                source = root/"campaigns"/pinned
+            if (settings.campaign_id or pinned) and source is None:
+                raise FileNotFoundError(f"Нет совместимых исходных карт {pinned or settings.campaign_id}")
+            if source is not None:
+                origin = read_json(source/"metadata"/"campaign.json")
+                if origin is None or not (source/"raw"/"campaign.sqlite").is_file():
+                    raise FileNotFoundError(f"Исходный каталог карт недоступен: {source}")
+                if origin["physical_signature"] != physical:
+                    raise ValueError(f"Исходные карты кампании {source.name} несовместимы")
             doc["map_source"] = source.name if source else None
+            doc["map_source_path"] = str(source.resolve()) if source else None
         metadata = path/"metadata"/"campaign.json"
         if doc["acquisition_status"] != "complete":
             doc["acquisition_status"] = "running"
             write_json(metadata,doc)
             try:
-                if settings.reference_policy == "require" and mode in (
-                        "full_single","full_all","statistical","neural"):
-                    target_comp = None if mode == "full_all" else settings.single_comparator
-                    refs = References(root)
-                    missing = [key(m) for m in full_plan(target_comp,currents)
-                               if not refs.lookup(_reference_spec(m,settings,limits,prepared,kind))]
-                    if missing:
-                        raise FileNotFoundError("Нет завершенных совместимых эталонов: "
-                                                + ", ".join(missing) + ". Полный скан по require не запущен.")
-                native_lock = (lock(ROOT/"results"/".calibration-stand.lock") if backend is None
-                               else backend_context(prepared,settings,limits,backend))
-                with native_lock:
-                    with backend_context(prepared,settings,limits,backend) as instrument:
-                        with Store(path/"raw"/"campaign.sqlite") as db:
-                            c = Campaign(path,root,doc,db,instrument,prepared,settings,limits)
+                refs = References(root)
+                references_only = False
+                if mode in ("full_single","full_all","statistical","neural","allinclusive"):
+                    target_comp = None if mode in ("full_all","allinclusive") else settings.single_comparator
+                    if settings.reference_policy in ("reuse","require"):
+                        hashes = _lut_hashes(prepared)
+                        missing = [key(m) for m in full_plan(target_comp,currents)
+                                   if not refs.lookup(_reference_spec(m,settings,limits,prepared,kind,hashes))]
+                        if missing and settings.reference_policy == "require":
+                            raise FileNotFoundError("Нет завершенных совместимых эталонов: "
+                                                    + ", ".join(missing) + ". Полный скан по require не запущен.")
+                        references_only = not missing and mode in ("full_single","full_all")
+                native_lock = (lock(ROOT/"results"/".calibration-stand.lock")
+                               if backend is None and not references_only else nullcontext())
+                instrument_context = (nullcontext(backend or SimpleNamespace(kind=kind)) if references_only
+                                      else backend_context(prepared,settings,limits,backend))
+                with native_lock, instrument_context as instrument:
+                    with Store(path/"raw"/"campaign.sqlite") as db:
+                        c = Campaign(path,root,doc,db,instrument,prepared,settings,limits)
+                        c.refs = refs
+                        try:
                             c.execute(mode,currents,source)
+                        finally:
+                            with suppress(OSError):
+                                c.save_session_resources()
             except BaseException as error:
                 doc["acquisition_status"] = "interrupted"
                 doc["last_error"] = str(error)

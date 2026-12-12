@@ -117,23 +117,23 @@ class Models:
             return nn_forecast(self.nets[name,"standard"],state,tolerance)
         return posterior.forecast()
 
-    def priority(self, method, state, posterior, tolerance, round_id):
-        f = posterior.forecast()
-        ref = score(f, state, tolerance)
-        a = np.arange(len(state.ci))
+    def priority(self, method, state, posterior, tolerance, round_id, prior=None):
+        f = prior if prior is not None else posterior.forecast()
         if method == "stat_distance":
             return distance(f, state), "posterior_distance"
         if method == "stat" or (method in NEURAL and round_id > 3):
-            return ref, "posterior_tolerance_and_gain"
+            return score(f,state,tolerance), "posterior_tolerance_and_gain"
         if method in ABLATIONS:
             h = self.forecast(method,state,posterior,tolerance)
             h.valid_probability = np.ones_like(h.mu)
             return score(h,state,tolerance), "ablation_tolerance_and_gain"
         if method in ("mlp","physics"):
             return score(self.forecast(method,state,posterior,tolerance),state,tolerance), "network_forecast"
-        P = proposals(state,posterior,self,np.arange(len(a)))
-        u = self.rank[method].forward(no_context(P.features))[1] @ WIDTH
+        a = np.arange(len(state.ci))
+        ref = score(f,state,tolerance)
         neural = nn_forecast(self.nets["mlp64_32","standard"],state,tolerance)
+        P = proposals(state,posterior,self,a,neural=neural if tolerance == 2. else None,prior=f)
+        u = self.rank[method].forward(no_context(P.features))[1] @ WIDTH
         u = u+.25*(.5*(ref+score(neural,state,tolerance)))[a[:,None],P.code]
         j = np.where(P.mask,u,-np.inf).argmax(1)
         use = u[a,j]-u[:,0] > self.margin[method]
@@ -189,6 +189,7 @@ def trajectory(models, method, query, mode, nominal, coordinate, tolerance=2.,
     paid = np.full((n,cap),-1,dtype=np.int16)
     forecasts, stds, probabilities, betas, covariances, choices, reasons = [], [], [], [], [], [], []
     seconds = 0.
+    prior = forecast = None
     for k in range(cap):
         start = time.process_time()
         if stop:
@@ -203,7 +204,9 @@ def trajectory(models, method, query, mode, nominal, coordinate, tolerance=2.,
                 code = np.full(n,FIXED[k])
                 reason = "fixed_ablation_anchor"
             else:
-                priorities, reason = models.priority(method,s,p,tolerance,k)
+                if prior is None:
+                    prior = p.forecast()
+                priorities, reason = models.priority(method,s,p,tolerance,k,prior)
                 supported = ~s.paid & candidates[None,:]
                 priorities = np.where(supported, priorities, -np.inf)
                 code = priorities.argmax(1)
@@ -211,7 +214,9 @@ def trajectory(models, method, query, mode, nominal, coordinate, tolerance=2.,
                 # On a reduced emulator grid the structural candidates can be absent.
                 no_proposal = np.all(~np.isfinite(priorities),axis=1)
                 code[no_proposal] = supported[no_proposal].argmax(1)
-            pred = None if k == 0 else coordinate.raw(p.forecast().mu[i,code[i]])
+            if k and prior is None:
+                prior = p.forecast()
+            pred = None if k == 0 else coordinate.raw(prior.mu[i,code[i]])
             seconds += time.process_time()-start
             ans = query(k+1,i,code[i],pred)
             start = time.process_time()
@@ -221,12 +226,15 @@ def trajectory(models, method, query, mode, nominal, coordinate, tolerance=2.,
             s.paid[i,code[i]] = True
             s.unc[i,code[i]] = ans["uncertainty"]
             p.update(i,code[i],s.y[i,code[i]],s.status[i,code[i]],s.unc[i,code[i]])
+            prior = forecast = None
             paid[i,k] = code[i]
             for f, value in ans.items():
                 trace[f][i,k] = value
         reason = reason if i.size else "already_stopped"
         if k+1 in BUDGETS:
-            f = models.forecast(method,s,p,tolerance)
+            if forecast is None:
+                forecast = models.forecast(method,s,p,tolerance)
+            f = forecast
             forecasts.append(coordinate.raw(f.mu))
             stds.append(f.sd)
             probabilities.append(f.valid_probability)

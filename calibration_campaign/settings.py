@@ -20,6 +20,12 @@ MODES = ("fast", "full_single", "full_all", "statistical", "neural", "scurves",
 TOLERANCES = (.5, 1., 2., 5.)
 BUDGETS = (2, 3, 4, 6)
 SCHEMA = 1
+SOFTWARE_VERSION = "v02"
+MEASUREMENT_PROTOCOL = "kpx-v01"
+THRESHOLD_ESTIMATOR = "log-quadratic-v01"
+SCIENTIFIC_METHOD = "campaign-v01"
+RUNTIME_OPTIONS = ("preview_every", "preview_figures", "min_free_mib", "experimental_delta_tiles",
+                   "recompute_profiles")
 
 
 @dataclass(frozen=True)
@@ -39,13 +45,20 @@ class Settings:
     scurve_amplitudes_mv: tuple = (20, 40, 80)
     generate_plots: bool = True
     export_analysis_archive: bool = True
+    preview_every: int = 1
+    preview_figures: bool = False
+    min_free_mib: int = 512
+    experimental_delta_tiles: bool = False
+    recompute_profiles: bool = False
 
     @classmethod
     def from_user(cls):
         import calibration_campaign_config as user
-        return cls(**{f.name: getattr(user, f.name.upper()) for f in fields(cls)})
+        return cls(**{f.name: getattr(user, f.name.upper(), f.default) for f in fields(cls)})
 
     def validate(self):
+        if any(type(n) is not int or n < 0 for n in (self.preview_every, self.min_free_mib)):
+            raise ValueError("PREVIEW_EVERY и MIN_FREE_MIB должны быть целыми и неотрицательными")
         if self.mode not in MODES:
             raise ValueError("Неизвестный режим")
         if self.mode not in ("fast","full_all","allinclusive","analysis") and self.single_comparator not in SPECS:

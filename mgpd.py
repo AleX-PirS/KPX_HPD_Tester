@@ -90,6 +90,10 @@ class MGPDClient:
         reconnect_attempts: int = 3,
         reconnect_backoff_s: float = 0.5,
         trace_callback=None,
+        *,
+        auto_retry_commands=True,
+        command_observer=None,
+        tcp_nodelay=False,
     ):
         self.host = host
         self.port = port
@@ -107,6 +111,10 @@ class MGPDClient:
         self.reconnect_attempts = reconnect_attempts
         self.reconnect_backoff_s = float(reconnect_backoff_s)
         self.trace_callback = trace_callback
+        self.auto_retry_commands = auto_retry_commands
+        self.command_observer = command_observer
+        self.tcp_nodelay = tcp_nodelay
+        self.connection_generation = 0
         self._io_lock = threading.RLock()
         self.last_command_trace = {}
         self._socket: socket.socket | None = None
@@ -129,6 +137,9 @@ class MGPDClient:
 
         try:
             self._socket.connect((self.host, self.port))
+            if self.tcp_nodelay:
+                self._socket.setsockopt(socket.IPPROTO_TCP, socket.TCP_NODELAY, 1)
+            self.connection_generation += 1
             self._connected = True
             logger.info("Connected to %s:%s", self.host, self.port)
 
@@ -209,6 +220,7 @@ class MGPDClient:
         while True:
             if not self._connected or self._socket is None:
                 raise RuntimeError("Not connected. Call connect() first.")
+            sent = False
             try:
                 started = time.monotonic()
                 self.last_command_trace = {
@@ -221,6 +233,7 @@ class MGPDClient:
                         "TX", cmd.decode("ascii", errors="replace").strip()
                     )
                 self._socket.sendall(cmd)
+                sent = True
                 response = self._socket.recv(1024)
                 if not response:
                     raise ConnectionError("MGPDLab closed the TCP connection")
@@ -230,14 +243,19 @@ class MGPDClient:
                     status="reply_received", response=self._decode_response(response),
                     elapsed_s=time.monotonic() - started,
                 )
+                if self.command_observer is not None:
+                    self.command_observer(cmd, time.monotonic() - started, sent, response, retry_count)
                 return response
             except (OSError, TimeoutError, ConnectionError) as error:
                 self.last_command_trace.update(
                     status="transport_error", error=str(error),
                     elapsed_s=time.monotonic() - started,
                 )
+                if self.command_observer is not None:
+                    self.command_observer(cmd, time.monotonic() - started, sent, None, retry_count)
                 if (
-                    not retry_safe
+                    not self.auto_retry_commands
+                    or not retry_safe
                     or self._connect_in_progress
                     or retry_count >= self.reconnect_attempts
                 ):
@@ -254,6 +272,8 @@ class MGPDClient:
                 )
                 self.reconnect()
             except BaseException:
+                if self.command_observer is not None:
+                    self.command_observer(cmd, time.monotonic() - started, sent, None, retry_count)
                 # Cancellation can interrupt recv while UPO still owns a shot.
                 self.disconnect()
                 raise
@@ -696,10 +716,25 @@ class MGPDClient:
 
         The low-level command intentionally supports the complete 32x32 matrix.
         """
-        self._validate_pixel_coordinate(row, col)
+        raw = self.get_pixel_word(row, col)
+        if raw is None:
+            return None
+        return {
+            "row": row,
+            "col": col,
+            "raw": raw,
+            "raw_hex": f"{raw:016X}",
+            "low": raw & 0xFFFF,
+            "mid": (raw >> 16) & 0xFFFF,
+            "high": (raw >> 32) & 0xFFFF,
+            "reserved": (raw >> 48) & 0xFFFF,
+        }
 
+    def get_pixel_word(self, row: int, col: int, *, retry_safe: bool = True,
+                       discard_on_malformed: bool = False) -> int | None:
+        self._validate_pixel_coordinate(row, col)
         cmd = f"GET_PIXEL ROW {row} COL {col}\r\n".encode("ascii")
-        response = self._send_command(cmd)
+        response = self._send_command(cmd) if retry_safe else self._send_command(cmd, retry_safe=False)
 
         if self._check_error(response):
             logger.error(
@@ -714,8 +749,11 @@ class MGPDClient:
         if text.lower().startswith("0x"):
             text = text[2:]
 
-        if not text or len(text) > 16:
+        if not text or len(text) > 16 or any(c not in "0123456789abcdefABCDEF" for c in text):
             logger.error("Unexpected GET_PIXEL response: %r", response)
+            if discard_on_malformed:
+                self.disconnect()
+                raise ConnectionError("GET_PIXEL: некорректный ответ, содержимое кадра потеряно")
             return None
 
         try:
@@ -728,16 +766,7 @@ class MGPDClient:
             logger.error("GET_PIXEL value outside 64-bit range: %r", response)
             return None
 
-        return {
-            "row": row,
-            "col": col,
-            "raw": raw,
-            "raw_hex": f"{raw:016X}",
-            "low": raw & 0xFFFF,
-            "mid": (raw >> 16) & 0xFFFF,
-            "high": (raw >> 32) & 0xFFFF,
-            "reserved": (raw >> 48) & 0xFFFF,
-        }
+        return raw
 
     def set_ctrl(self, state: int | bool) -> bool:
         """

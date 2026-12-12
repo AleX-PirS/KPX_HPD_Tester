@@ -3,6 +3,7 @@
 from contextlib import contextmanager, nullcontext
 from dataclasses import dataclass
 import time
+from collections import Counter
 
 import numpy as np
 
@@ -32,13 +33,15 @@ class Frame:
 class Stand:
     kind = "hardware"
 
-    def __init__(self, native, prep, settings, limits, sleep=time.sleep):
+    def __init__(self, native, prep, settings, limits, sleep=time.sleep, *, compact=False, profiler=None):
         self.native = native
         self.prep, self.settings, self.limits, self.sleep = prep, settings, limits, sleep
         self.pixels = tuple(p for p in limits.pixels if p not in prep["masked"])
         self.mode = self.trim = self.tile = self.threshold = self.pulse = None
         self.window_upper = None
         self.ops = {}
+        self.compact, self.profiler = compact, profiler
+        self.generation = native.client.connection_generation if compact else None
 
     def record(self, name):
         self.ops[name] = self.ops.get(name, 0) + 1
@@ -73,6 +76,26 @@ class Stand:
         self.exposure_dispatched = False
         self.lost_frame = None
         options = dict(amplitude=amplitude,signal=signal,tile=tile,settle=settle)
+        if not self.compact:
+            return self._acquire_with_recovery(mode, upper, trim, code, pixels, options)
+        client = self.native.client
+        before = client.campaign_counters.copy()
+        try:
+            frame = self._acquire_with_recovery(mode, upper, trim, code, pixels, options)
+        except BaseException as error:
+            self.mode = self.window_upper = None
+            self.native._upo_state_uncertain = True
+            if self.lost_frame is not None and not hasattr(error,"campaign_lost_shot"):
+                error.campaign_lost_shot = self.lost_frame
+            error.campaign_transport = dict(client.campaign_counters - before)
+            raise
+        frame.details["transport"] = dict(client.campaign_counters - before)
+        frame.details["connection_generation"] = client.connection_generation
+        return frame
+
+    def _acquire_with_recovery(self, mode, upper, trim, code, pixels, options):
+        if self.compact and self.generation != self.native.client.connection_generation:
+            self.mode = self.window_upper = None
         try:
             return self._acquire(mode,upper,trim,code,pixels,**options)
         except Exception as error:
@@ -80,12 +103,16 @@ class Stand:
             can_retry = ((not self.exposure_dispatched or self.lost_frame is not None)
                          and self.native._contains_transport_error(error))
             if not can_retry:
+                self.mode = self.window_upper = None
+                if self.compact:
+                    self.native._upo_state_uncertain = True
                 raise
             delay = max(self.native.settings.upo_reconnect_backoff_s,
                         self.settings.exposure_s+.1)
             event = dict(error=str(error),delay_s=delay,
                          phase="pixel_readout" if self.lost_frame is not None else "configuration")
             lost = self.lost_frame
+            restore_started = time.perf_counter()
             self.sleep(delay)
             self.mode = self.window_upper = None
             try:
@@ -93,11 +120,16 @@ class Stand:
                 self.native.shot_executor.recover_safe_state(self.native.client)
                 frame = self._acquire(mode,upper,trim,code,pixels,**options)
             except Exception as retry:
+                self.mode = self.window_upper = None
+                if self.compact:
+                    self.native._upo_state_uncertain = True
                 retry.campaign_operations = dict(self.ops)
                 retry.campaign_recovery_events = [event]
                 if lost is not None:
                     retry.campaign_lost_shot = lost
                 raise
+            if self.profiler:
+                self.profiler.interval("recovery_including_retry",time.perf_counter()-restore_started)
             frame.details["adapter_recovery_events"] = [event]
             if lost is not None:
                 frame.details["adapter_lost_shot"] = lost
@@ -110,6 +142,7 @@ class Stand:
     def _acquire(self,mode,upper,trim,code,pixels,*,amplitude,signal,tile,settle):
         from comparator_characterization.hardware import ShotRequest
 
+        config_started = time.perf_counter()
         self.configure(*mode, upper)
         spec = SPECS[mode[0]]
         values = tuple(trim)
@@ -150,7 +183,11 @@ class Stand:
             test_pulses=signal, n_injections=self.prep["nominal_n"] if signal else None,
             pulse_amplitude=None if amplitude is None else self.prep["pulses"][amplitude],
             measurement_fclk_mhz=self.prep["config"].measurement_fclk_mhz)
+        if self.profiler:
+            self.profiler.interval("configuration", time.perf_counter() - config_started)
         self.exposure_dispatched = True
+        if self.compact:
+            return self._read_selected(pixels, request, spec)
         rows, result = self.native.acquire(pixels, request)
         counts, raw = np.zeros((2, len(pixels)), dtype="<u2")
         flags = np.zeros(len(pixels), np.uint8)
@@ -183,8 +220,63 @@ class Stand:
         return Frame(counts, raw, flags, details)
 
 
+    def _read_selected(self, pixels, request, spec):
+        client = self.native.client
+        selected, result = self.native.prepare_readout(pixels, request)
+        generation = client.connection_generation
+        self.generation = generation
+        started = time.perf_counter()
+        decoded_time = 0.0
+        written_time = 0.0
+        counts, raw = np.zeros((2, len(pixels)), dtype="<u2")
+        flags = np.full(len(pixels), READ_ERROR, np.uint8)
+        shift = {"low": 0, "mid": 16, "high": 32}[spec.inferred_counter_key]
+        attempted = 0
+        try:
+            positions = ({p:j for j,p in enumerate(pixels)} if len(selected) != len(pixels) else None)
+            for i, (column, row) in enumerate(selected):
+                j = positions[column,row] if positions is not None else i
+                attempted += 1
+                word = client.get_pixel_word(row, column, retry_safe=False, discard_on_malformed=True)
+                if generation != client.connection_generation:
+                    raise ConnectionError("GET_PIXEL: изменилось поколение TCP внутри кадра")
+                if word is None:
+                    continue
+                stamp = time.perf_counter() if self.profiler else 0.
+                selected_raw = (word >> shift) & 0xFFFF
+                count, valid, saturated = self.native._decode_counter(selected_raw)
+                after_decode = time.perf_counter() if self.profiler else 0.
+                raw[j] = selected_raw
+                flags[j] = RAW_PRESENT | (VALID if valid else INVALID_DECODE)
+                if valid:
+                    counts[j] = count
+                    if saturated:
+                        flags[j] |= SATURATED
+                if self.profiler:
+                    decoded_time += after_decode - stamp
+                    written_time += time.perf_counter() - after_decode
+            if len(pixels) and np.all(flags == READ_ERROR):
+                raise ConnectionError("GET_PIXEL: потеряно чтение всех запрошенных пикселей")
+        except (OSError, ConnectionError):
+            self.lost_frame = dict(result.details, get_pixel_requests=attempted,
+                                   connection_generation=generation)
+            raise
+        finally:
+            if self.profiler:
+                self.profiler.interval("pixel_readout_total", time.perf_counter() - started)
+                self.profiler.interval("counter_decode", decoded_time)
+                self.profiler.interval("counter_arrays", written_time)
+
+        details = dict(result.details)
+        details.update(self.ops, actual_injections=result.actual_injections,
+                       injection_count_source=result.injection_count_source,
+                       counter=spec.inferred_counter_key, nominal_injections=request.n_injections,
+                       get_pixel_requests=attempted, exposure_s=request.shutter_duration_s)
+        return Frame(counts, raw, flags, details)
+
+
 @contextmanager
-def open_stand(prepared, settings, limits):
+def open_stand(prepared, settings, limits, *, profiler=None, tcp_nodelay=False):
     from calibration_comparison.run import _base_pixels
     from comparator_characterization.hardware import MGPDMeasurementBackend, UpoPwmShotExecutor
     from comparator_characterization.models import NoiseScanSettings
@@ -201,14 +293,27 @@ def open_stand(prepared, settings, limits):
         settling_time_s=settings.threshold_settling_s, counter_mode_bits=16,
         decode_lfsr=True, lfsr_direction="left", configure_get_shot_omr=False,
         continue_after_pixel_read_error=True, empty_matrix_repeats_to_skip_remaining=None)
-    with MGPDClient(base.host, base.port, timeout=base.timeout_s) as client:
+    counters = Counter()
+
+    def observed(cmd, seconds, sent, response, retry_count):
+        counters["calls"] += 1
+        counters["sent"] += int(sent)
+        counters["responses"] += int(response is not None)
+        counters["uncertain"] += int(response is None)
+        if profiler:
+            profiler.command(cmd, seconds, sent, response, retry_count)
+
+    with MGPDClient(base.host, base.port, timeout=base.timeout_s, auto_retry_commands=False,
+                    command_observer=observed, tcp_nodelay=tcp_nodelay) as client:
+        client.campaign_counters = counters
         native = SettledBackend(
             client, base_pixel_configs=_base_pixels(base), counter_key="low",
             noise_settings=noise, shot_executor=UpoPwmShotExecutor(prepared["pwm"]),
             bad_pixel_map=prepared["bad_pixel_mask"])
         failure = False
         try:
-            yield Stand(native, prepared, settings, limits)
+            native.differential_tiles = settings.experimental_delta_tiles
+            yield Stand(native, prepared, settings, limits, compact=True, profiler=profiler)
         except BaseException:
             failure = True
             raise

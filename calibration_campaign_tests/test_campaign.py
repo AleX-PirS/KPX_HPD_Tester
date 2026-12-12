@@ -374,9 +374,10 @@ with Store(sys.argv[1]) as db:
         partial,meta=read_campaigns(self.root)[0]
         config=replace(self.cfg,export_analysis_archive=True)
         with mock.patch("calibration_campaign.campaign.backend_context",side_effect=AssertionError):
-            api.run_analysis(config=config,source_path=partial)
+            result = api.run_analysis(config=config,source_path=partial)
+        self.assertNotEqual(result,partial)
         self.assertEqual(read_json(partial/"metadata"/"campaign.json"),meta)
-        with zipfile.ZipFile(partial/"analysis_for_chat.zip") as z:
+        with zipfile.ZipFile(result/"analysis_for_chat.zip") as z:
             self.assertTrue(any(x.startswith("raw/refs/") for x in z.namelist()))
             self.assertIsNone(z.testzip())
 
@@ -494,22 +495,23 @@ class ModeTests(TestCase):
         c=replace(self.settings,generate_plots=True,export_analysis_archive=True)
         with mock.patch("calibration_campaign.campaign.backend_context",side_effect=AssertionError):
             result=api.run_analysis(config=c,source_path=self.semi)
-        self.assertEqual(result,self.semi)
+        self.assertNotEqual(result,self.semi)
+        self.assertEqual(before,(result/"metrics"/"accuracy.csv").read_bytes())
         self.assertEqual(before,(self.semi/"metrics"/"accuracy.csv").read_bytes())
-        names={p.stem for p in (self.semi/"figures").rglob("*.png")}
+        names={p.stem for p in (result/"figures").rglob("*.png")}
         self.assertGreaterEqual(len(names),9)
-        self.assertEqual(names,{p.stem for p in (self.semi/"figures").rglob("*.svg")})
-        self.assertIn("Синтетические",next((self.semi/"figures").rglob("01_individual.svg")).read_text(encoding="utf-8"))
+        self.assertEqual(names,{p.stem for p in (result/"figures").rglob("*.svg")})
+        self.assertIn("Синтетические",next((result/"figures").rglob("01_individual.svg")).read_text(encoding="utf-8"))
         extracted=self.root/"portable"
-        with zipfile.ZipFile(self.semi/"analysis_for_chat.zip") as z:
+        with zipfile.ZipFile(result/"analysis_for_chat.zip") as z:
             self.assertIsNone(z.testzip())
             z.extractall(extracted)
-        with zipfile.ZipFile(self.semi/"analysis_overview.zip") as z:
+        with zipfile.ZipFile(result/"analysis_overview.zip") as z:
             self.assertFalse(any(x.startswith("raw/") for x in z.namelist()))
         with (extracted/"manifests"/"files.csv").open() as manifest:
             for row in csv.DictReader(manifest):
                 self.assertEqual(sha256(extracted/row["path"]),row["sha256"])
         # The path is not inside the original absolute reference directory.
-        api.run_analysis(config=replace(c,results_dir=str(extracted/"elsewhere"),
+        replayed = api.run_analysis(config=replace(c,results_dir=str(extracted/"elsewhere"),
                          generate_plots=False,export_analysis_archive=False),source_path=extracted)
-        self.assertEqual(before,(extracted/"metrics"/"accuracy.csv").read_bytes())
+        self.assertEqual(before,(replayed/"metrics"/"accuracy.csv").read_bytes())

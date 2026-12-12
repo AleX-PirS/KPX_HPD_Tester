@@ -1,6 +1,7 @@
 """Finite scan plans and extraction of noise and signal observables."""
 
-from dataclasses import dataclass
+from collections import deque
+from dataclasses import dataclass, field
 import time
 from functools import lru_cache
 
@@ -26,7 +27,11 @@ class Profile:
     counts: np.ndarray
     saturated: np.ndarray
 
+    _aggregates: dict = field(default_factory=dict, init=False, repr=False)
+
     def aggregate(self, allow_saturation=False):
+        if allow_saturation in self._aggregates:
+            return self._aggregates[allow_saturation]
         usable = np.isfinite(self.counts)
         if not allow_saturation:
             usable &= ~self.saturated
@@ -36,7 +41,8 @@ class Profile:
         dif = np.where(usable, self.counts - mean[:, None, :], 0)
         sem = np.sqrt(np.divide((dif**2).sum(1), n * (n-1),
                                 out=np.full(n.shape, np.nan), where=n > 1))
-        return mean, sem, n
+        self._aggregates[allow_saturation] = (mean, sem, n)
+        return self._aggregates[allow_saturation]
 
     def combine(self, other):
         return Profile(np.r_[self.codes, other.codes], np.r_[self.voltage, other.voltage],
@@ -68,9 +74,16 @@ class Scanner:
         self.store.scan(name, doc)
         present = self.store.present(name)
         total = len(grid) * repeats
+        voltage = self.prepared["voltage"][mode[0]]
+        values = profile_buffer(doc, voltage) if profile else None
+        positions = {g: index for index, g in enumerate(grid)} if profile else None
+        if profile and present:
+            for g, r, frame in self.store.frames(name):
+                set_sample(values, positions[g], r, frame)
         resumed = len(present)
         done = resumed
-        timer = time.monotonic()
+        recent = deque(maxlen=32)
+        previous = time.monotonic()
         for code in grid:
             for repeat in range(repeats):
                 if (code, repeat) in present:
@@ -78,18 +91,22 @@ class Scanner:
                 args = dict(amplitude=amplitude, signal=signal, tile=tile, settle=settle)
                 if self.backend.kind == "replay":
                     args["repeat"] = repeat
-                self.store.take(name, code, repeat, len(pixels),
+                frame = self.store.take(name, code, repeat, len(pixels),
                                 lambda: self.backend.acquire(mode, upper, trim, code, pixels, **args),
                                 self.backend.kind)
+                if profile:
+                    set_sample(values, positions[code], repeat, frame)
                 done += 1
                 now = time.monotonic()
+                recent.append(now-previous)
                 if self.progress and (now-self._last >= self.limits.report_interval_s):
-                    dt = now - timer
-                    eta = dt * (total-done) / max(done-resumed, 1)
-                    self.progress(name, mode, code, repeat+1, done, total, eta)
+                    frame_s = sum(recent)/len(recent)
+                    eta = frame_s*(total-done)
+                    self.progress(name, mode, code, repeat+1, done, total, eta,
+                                  store=self.store,scan=doc,frame_s=frame_s)
                     self._last = now
-        if profile:
-            return load_profile(self.store, name, doc, self.prepared["voltage"][mode[0]])
+                previous = time.monotonic()
+        return values
 
     def bounded(self, name, mode, trim, budget, repeats, *,
                 pixels=None, center=None, prior_halfwidth=16., shared=None):
@@ -129,8 +146,9 @@ class Scanner:
         fine = self.scan(name + "/fine", mode, trim, sorted(chosen), shared, pixels=pixels)
         if coarse.counts.shape[1] != fine.counts.shape[1]:
             pad = ((0, 0), (0, repeats - shared), (0, 0))
-            fine.counts = np.pad(fine.counts, pad, constant_values=np.nan)
-            fine.saturated = np.pad(fine.saturated, pad, constant_values=False)
+            fine = Profile(fine.codes, fine.voltage,
+                           np.pad(fine.counts, pad, constant_values=np.nan),
+                           np.pad(fine.saturated, pad, constant_values=False))
         return coarse.combine(fine)
 
 
@@ -141,16 +159,23 @@ def spread(codes, limit):
     return tuple(int(k) for k in np.asarray(codes)[index])
 
 
-def load_profile(store, name, doc, voltage):
+def profile_buffer(doc, voltage):
     codes = np.asarray(doc["grid"], int)
-    repeats = int(doc["repeats"])
-    shape = (len(codes), repeats, len(doc["pixel_indices"]))
-    values, saturated = np.full(shape, np.nan), np.zeros(shape, bool)
-    index = {k: j for j, k in enumerate(codes)}
+    shape = (len(codes), int(doc["repeats"]), len(doc["pixel_indices"]))
+    return Profile(codes, np.asarray(voltage)[codes], np.full(shape, np.nan), np.zeros(shape, bool))
+
+
+def set_sample(profile, index, repeat, frame):
+    profile.counts[index, repeat] = frame.mean_input(allow_saturation=True)
+    profile.saturated[index, repeat] = (frame.flags & SATURATED) != 0
+
+
+def load_profile(store, name, doc, voltage):
+    profile = profile_buffer(doc, voltage)
+    index = {k: j for j, k in enumerate(profile.codes)}
     for code, repeat, frame in store.frames(name):
-        values[index[code], repeat] = frame.mean_input(allow_saturation=True)
-        saturated[index[code], repeat] = (frame.flags & SATURATED) != 0
-    return Profile(codes, np.asarray(voltage)[codes], values, saturated)
+        set_sample(profile, index[code], repeat, frame)
+    return profile
 
 
 def _collapse_voltage(volts, count):
@@ -248,15 +273,16 @@ class Replay:
             raise ValueError("В полном шумовом эталоне нет этого режима измерения")
         result = np.zeros((2, len(pixels)), "<u2")
         flags = np.zeros(len(pixels), "u1")
-        for j, p in enumerate(pixels):
-            i = self.index[p]
-            k = trim[i]
-            # Indexed read of only the purchased frame. No full hidden trim
-            # characteristic enters state or memory of the decision policy.
+        selection = np.asarray([self.index[p] for p in pixels], dtype=np.intp)
+        requested = np.asarray(trim)[selection]
+        # Only paid NUM values and the requested global code reach the oracle.
+        for k in np.unique(requested):
             frame = self._frame(f"full/{k:02d}", code, repeat)
             if frame is not None:
-                result[:, j] = frame.count[i], frame.raw[i]
-                flags[j] = frame.flags[i]
+                positions = np.flatnonzero(requested == k)
+                indices = selection[positions]
+                result[:, positions] = frame.count[indices], frame.raw[indices]
+                flags[positions] = frame.flags[indices]
         return Frame(result[0], result[1], flags, {"counter": SPECS[mode[0]].inferred_counter_key,
                      "simulated_group_exposures": 1, "historical_repeat": repeat,
                      "historical_unavailable_repeat": int(repeat >= self.settings.full_repeats)})

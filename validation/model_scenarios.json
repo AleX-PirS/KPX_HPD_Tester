@@ -1,0 +1,462 @@
+{
+  "fast": {
+    "0": {
+      "frames": 79965,
+      "pixel_requests": 40466397,
+      "other_commands": 752845,
+      "px_commits": 793,
+      "reused_references": 0,
+      "terms": {
+        "shot_s": 1599.3,
+        "pixels_s": 10116.59925,
+        "other_commands_s": 188.21125,
+        "commits_s": 0.19825,
+        "settle_s": 43.9,
+        "sqlite_s": 39.9825,
+        "decode_s": 80.932794,
+        "analysis_s": 22.27,
+        "profiling_s": 0.0,
+        "modeled_recovery_s": 0.0
+      },
+      "total_hours": 3.3587205677777776
+    }
+  },
+  "full_single": {
+    "0": {
+      "frames": 395664,
+      "pixel_requests": 202580000,
+      "other_commands": 1884138,
+      "px_commits": 198,
+      "reused_references": 0,
+      "terms": {
+        "shot_s": 7913.28,
+        "pixels_s": 50645.0,
+        "other_commands_s": 471.0345,
+        "commits_s": 0.0495,
+        "settle_s": 201.9,
+        "sqlite_s": 197.832,
+        "decode_s": 405.16,
+        "analysis_s": 0.0,
+        "profiling_s": 0.0,
+        "modeled_recovery_s": 0.0
+      },
+      "total_hours": 16.620626666666666
+    },
+    "3": {
+      "frames": 199056,
+      "pixel_requests": 101916704,
+      "other_commands": 950250,
+      "px_commits": 102,
+      "reused_references": 3,
+      "terms": {
+        "shot_s": 3981.12,
+        "pixels_s": 25479.176,
+        "other_commands_s": 237.5625,
+        "commits_s": 0.0255,
+        "settle_s": 102.636,
+        "sqlite_s": 99.528,
+        "decode_s": 203.833408,
+        "analysis_s": 0.0,
+        "profiling_s": 0.0,
+        "modeled_recovery_s": 0.0
+      },
+      "total_hours": 8.36218928
+    },
+    "6": {
+      "frames": 2448,
+      "pixel_requests": 1253408,
+      "other_commands": 16362,
+      "px_commits": 6,
+      "reused_references": 6,
+      "terms": {
+        "shot_s": 48.96,
+        "pixels_s": 313.352,
+        "other_commands_s": 4.0905,
+        "commits_s": 0.0015,
+        "settle_s": 3.3719999999999857,
+        "sqlite_s": 1.224,
+        "decode_s": 2.506816,
+        "analysis_s": 0.0,
+        "profiling_s": 0.0,
+        "modeled_recovery_s": 0.0
+      },
+      "total_hours": 0.10375189333333332
+    }
+  },
+  "full_all": {
+    "0": {
+      "frames": 1186992,
+      "pixel_requests": 607740000,
+      "other_commands": 5662414,
+      "px_commits": 594,
+      "reused_references": 0,
+      "terms": {
+        "shot_s": 23739.84,
+        "pixels_s": 151935.0,
+        "other_commands_s": 1415.6035,
+        "commits_s": 0.1485,
+        "settle_s": 605.7,
+        "sqlite_s": 593.496,
+        "decode_s": 1215.48,
+        "analysis_s": 0.0,
+        "profiling_s": 0.0,
+        "modeled_recovery_s": 0.0
+      },
+      "total_hours": 49.86257444444445
+    },
+    "9": {
+      "frames": 597168,
+      "pixel_requests": 305750112,
+      "other_commands": 2860750,
+      "px_commits": 306,
+      "reused_references": 9,
+      "terms": {
+        "shot_s": 11943.36,
+        "pixels_s": 76437.528,
+        "other_commands_s": 715.1875,
+        "commits_s": 0.0765,
+        "settle_s": 307.908,
+        "sqlite_s": 298.584,
+        "decode_s": 611.500224,
+        "analysis_s": 0.0,
+        "profiling_s": 0.0,
+        "modeled_recovery_s": 0.0
+      },
+      "total_hours": 25.087262284444446
+    },
+    "18": {
+      "frames": 7344,
+      "pixel_requests": 3760224,
+      "other_commands": 59086,
+      "px_commits": 18,
+      "reused_references": 18,
+      "terms": {
+        "shot_s": 146.88,
+        "pixels_s": 940.056,
+        "other_commands_s": 14.7715,
+        "commits_s": 0.0045,
+        "settle_s": 10.115999999999985,
+        "sqlite_s": 3.672,
+        "decode_s": 7.520448,
+        "analysis_s": 0.0,
+        "profiling_s": 0.0,
+        "modeled_recovery_s": 0.0
+      },
+      "total_hours": 0.3119501244444444
+    }
+  },
+  "statistical": {
+    "0": {
+      "frames": 447648,
+      "pixel_requests": 212260000,
+      "other_commands": 2161962,
+      "px_commits": 390,
+      "reused_references": 0,
+      "terms": {
+        "shot_s": 8952.96,
+        "pixels_s": 53065.0,
+        "other_commands_s": 540.4905,
+        "commits_s": 0.0975,
+        "settle_s": 222.2,
+        "sqlite_s": 223.824,
+        "decode_s": 424.52,
+        "analysis_s": 0.0,
+        "profiling_s": 0.0,
+        "modeled_recovery_s": 0.0
+      },
+      "total_hours": 17.61919222222222
+    },
+    "3": {
+      "frames": 251040,
+      "pixel_requests": 111596704,
+      "other_commands": 1228074,
+      "px_commits": 294,
+      "reused_references": 3,
+      "terms": {
+        "shot_s": 5020.8,
+        "pixels_s": 27899.176,
+        "other_commands_s": 307.0185,
+        "commits_s": 0.0735,
+        "settle_s": 122.93599999999998,
+        "sqlite_s": 125.52,
+        "decode_s": 223.193408,
+        "analysis_s": 0.0,
+        "profiling_s": 0.0,
+        "modeled_recovery_s": 0.0
+      },
+      "total_hours": 9.360754835555555
+    },
+    "6": {
+      "frames": 54432,
+      "pixel_requests": 10933408,
+      "other_commands": 294186,
+      "px_commits": 198,
+      "reused_references": 6,
+      "terms": {
+        "shot_s": 1088.64,
+        "pixels_s": 2733.352,
+        "other_commands_s": 73.5465,
+        "commits_s": 0.0495,
+        "settle_s": 23.67199999999997,
+        "sqlite_s": 27.216,
+        "decode_s": 21.866816,
+        "analysis_s": 0.0,
+        "profiling_s": 0.0,
+        "modeled_recovery_s": 0.0
+      },
+      "total_hours": 1.102317448888889
+    }
+  },
+  "neural": {
+    "0": {
+      "frames": 490848,
+      "pixel_requests": 217450000,
+      "other_commands": 2358618,
+      "px_commits": 534,
+      "reused_references": 0,
+      "terms": {
+        "shot_s": 9816.96,
+        "pixels_s": 54362.5,
+        "other_commands_s": 589.6545,
+        "commits_s": 0.1335,
+        "settle_s": 238.1,
+        "sqlite_s": 245.424,
+        "decode_s": 434.9,
+        "analysis_s": 0.0,
+        "profiling_s": 0.0,
+        "modeled_recovery_s": 0.0
+      },
+      "total_hours": 18.24657555555556
+    },
+    "3": {
+      "frames": 294240,
+      "pixel_requests": 116786704,
+      "other_commands": 1424730,
+      "px_commits": 438,
+      "reused_references": 3,
+      "terms": {
+        "shot_s": 5884.8,
+        "pixels_s": 29196.676,
+        "other_commands_s": 356.1825,
+        "commits_s": 0.1095,
+        "settle_s": 138.83599999999998,
+        "sqlite_s": 147.12,
+        "decode_s": 233.573408,
+        "analysis_s": 0.0,
+        "profiling_s": 0.0,
+        "modeled_recovery_s": 0.0
+      },
+      "total_hours": 9.988138168888888
+    },
+    "6": {
+      "frames": 97632,
+      "pixel_requests": 16123408,
+      "other_commands": 490842,
+      "px_commits": 342,
+      "reused_references": 6,
+      "terms": {
+        "shot_s": 1952.64,
+        "pixels_s": 4030.852,
+        "other_commands_s": 122.7105,
+        "commits_s": 0.0855,
+        "settle_s": 39.571999999999974,
+        "sqlite_s": 48.816,
+        "decode_s": 32.246815999999995,
+        "analysis_s": 0.0,
+        "profiling_s": 0.0,
+        "modeled_recovery_s": 0.0
+      },
+      "total_hours": 1.7297007822222223
+    }
+  },
+  "verification": {
+    "0": {
+      "frames": 14844,
+      "pixel_requests": 7600000,
+      "other_commands": 85099,
+      "px_commits": 57,
+      "reused_references": 0,
+      "terms": {
+        "shot_s": 296.88,
+        "pixels_s": 1900.0,
+        "other_commands_s": 21.27475,
+        "commits_s": 0.01425,
+        "settle_s": 6.1,
+        "sqlite_s": 7.422,
+        "decode_s": 15.2,
+        "analysis_s": 0.0,
+        "profiling_s": 0.0,
+        "modeled_recovery_s": 0.0
+      },
+      "total_hours": 0.6241363888888889
+    }
+  },
+  "scurves": {
+    "0": {
+      "frames": 140484,
+      "pixel_requests": 5470000,
+      "other_commands": 699407,
+      "px_commits": 109,
+      "reused_references": 0,
+      "terms": {
+        "shot_s": 2809.68,
+        "pixels_s": 1367.5,
+        "other_commands_s": 174.85175,
+        "commits_s": 0.02725,
+        "settle_s": 81.3,
+        "sqlite_s": 70.242,
+        "decode_s": 10.94,
+        "analysis_s": 0.0,
+        "profiling_s": 0.0,
+        "modeled_recovery_s": 0.0
+      },
+      "total_hours": 1.2540391666666668
+    }
+  },
+  "semifull": {
+    "0": {
+      "frames": 704285,
+      "pixel_requests": 127300000,
+      "other_commands": 3784422,
+      "px_commits": 1293,
+      "reused_references": 0,
+      "terms": {
+        "shot_s": 14085.7,
+        "pixels_s": 31825.0,
+        "other_commands_s": 946.1055,
+        "commits_s": 0.32325,
+        "settle_s": 387.7,
+        "sqlite_s": 352.1425,
+        "decode_s": 254.6,
+        "analysis_s": 0.0,
+        "profiling_s": 0.0,
+        "modeled_recovery_s": 0.0
+      },
+      "total_hours": 13.292103125
+    },
+    "1": {
+      "frames": 638749,
+      "pixel_requests": 93745568,
+      "other_commands": 3473126,
+      "px_commits": 1261,
+      "reused_references": 1,
+      "terms": {
+        "shot_s": 12774.98,
+        "pixels_s": 23436.392,
+        "other_commands_s": 868.2815,
+        "commits_s": 0.31525,
+        "settle_s": 354.61199999999997,
+        "sqlite_s": 319.3745,
+        "decode_s": 187.491136,
+        "analysis_s": 0.0,
+        "profiling_s": 0.0,
+        "modeled_recovery_s": 0.0
+      },
+      "total_hours": 10.539290662777777
+    },
+    "2": {
+      "frames": 573213,
+      "pixel_requests": 60191136,
+      "other_commands": 3161830,
+      "px_commits": 1229,
+      "reused_references": 2,
+      "terms": {
+        "shot_s": 11464.26,
+        "pixels_s": 15047.784,
+        "other_commands_s": 790.4575,
+        "commits_s": 0.30725,
+        "settle_s": 321.524,
+        "sqlite_s": 286.6065,
+        "decode_s": 120.382272,
+        "analysis_s": 0.0,
+        "profiling_s": 0.0,
+        "modeled_recovery_s": 0.0
+      },
+      "total_hours": 7.786478200555555
+    }
+  },
+  "allinclusive": {
+    "0": {
+      "frames": 4037373,
+      "pixel_requests": 768790000,
+      "other_commands": 19948504,
+      "px_commits": 4123,
+      "reused_references": 0,
+      "terms": {
+        "shot_s": 80747.46,
+        "pixels_s": 192197.5,
+        "other_commands_s": 4987.126,
+        "commits_s": 1.03075,
+        "settle_s": 2181.7,
+        "sqlite_s": 2018.6865,
+        "decode_s": 1537.58,
+        "analysis_s": 0.0,
+        "profiling_s": 0.0,
+        "modeled_recovery_s": 0.0
+      },
+      "total_hours": 78.79752312500001
+    },
+    "9": {
+      "frames": 3447549,
+      "pixel_requests": 466800112,
+      "other_commands": 17146840,
+      "px_commits": 3835,
+      "reused_references": 9,
+      "terms": {
+        "shot_s": 68950.98,
+        "pixels_s": 116700.028,
+        "other_commands_s": 4286.71,
+        "commits_s": 0.95875,
+        "settle_s": 1883.908,
+        "sqlite_s": 1723.7745,
+        "decode_s": 933.600224,
+        "analysis_s": 0.0,
+        "profiling_s": 0.0,
+        "modeled_recovery_s": 0.0
+      },
+      "total_hours": 54.022210965
+    },
+    "18": {
+      "frames": 2857725,
+      "pixel_requests": 164810224,
+      "other_commands": 14345176,
+      "px_commits": 3547,
+      "reused_references": 18,
+      "terms": {
+        "shot_s": 57154.5,
+        "pixels_s": 41202.556,
+        "other_commands_s": 3586.294,
+        "commits_s": 0.88675,
+        "settle_s": 1586.1159999999998,
+        "sqlite_s": 1428.8625,
+        "decode_s": 329.620448,
+        "analysis_s": 0.0,
+        "profiling_s": 0.0,
+        "modeled_recovery_s": 0.0
+      },
+      "total_hours": 29.246898804999997
+    }
+  },
+  "analysis": {
+    "0": {
+      "frames": 0,
+      "pixel_requests": 0,
+      "other_commands": 0,
+      "px_commits": 0,
+      "reused_references": 0,
+      "terms": {
+        "shot_s": 0.0,
+        "pixels_s": 0.0,
+        "other_commands_s": 0.0,
+        "commits_s": 0.0,
+        "settle_s": 0,
+        "sqlite_s": 0.0,
+        "decode_s": 0.0,
+        "analysis_s": 22.27,
+        "profiling_s": 0.0,
+        "modeled_recovery_s": 0.0
+      },
+      "total_hours": 0.006186111111111111
+    }
+  }
+}

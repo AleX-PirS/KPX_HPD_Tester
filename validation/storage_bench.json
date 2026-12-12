@@ -1,0 +1,17 @@
+{
+  "raw_bytes": 101961728,
+  "zip": {
+    "deflated": {
+      "seconds": 0.7054123779998918,
+      "bytes": 9573483
+    },
+    "stored": {
+      "seconds": 0.36240603700002794,
+      "bytes": 101961864
+    }
+  },
+  "mean_frame_ms": {
+    "without_profile": 0.8349311819999912,
+    "with_profile": 0.7771620866666732
+  }
+}

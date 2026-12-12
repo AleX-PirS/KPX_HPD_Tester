@@ -1,0 +1,41 @@
+{
+  "native_code": {
+    "EO_cfg.py": "2c094bc8a4f499e86a5260558f68e02bfe021f190b2e498c5b39762b53eba773",
+    "configuration.py": "a34cc27bb64ee3d78be93c50a2cf68a46ee68e5c2558938cfa95a0bf01b6b1b8",
+    "lfsr_decoder.py": "c2bbf4c0dfe2e4c828e3d9fed6be503e7174bbe57771b309248a030d165d5ead",
+    "pixel_matrix.py": "f6ff7c390a1eaf99a17560379a5c2b9b3fed7eccec2076a751a660c901ca1d18",
+    "comparator_characterization/hardware.py": "9d95d9dc57df5de367a43ac09eeaec66a1809f5e76032d508faf29f4e97a293a",
+    "comparator_characterization/injection.py": "01261d7f7a7408343c1bff2e509f9bf7c9040af9f91c3ff2cfe0417fa7a4283b"
+  },
+  "campaign_code": {
+    "calibration_campaign/__init__.py": "fda2a3984cab009e2cc63d919b5dcbf002feb5be0c82175af25f262d7ed820ad",
+    "calibration_campaign/analysis.py": "4c3279bb2f9726304d43f0628ddc26624528473e576667bb1062f40dd9c532f3",
+    "calibration_campaign/backend.py": "42578cbc7031dffb6644bfeea29f1ede8c1eb2aacb3543006c92e94090a85a9e",
+    "calibration_campaign/campaign.py": "2931b1cae100ad4db0cd7f4ca0fdf649e5b3937df6ba588b2a1e4880bec599b6",
+    "calibration_campaign/counting.py": "956eda21df9d4ab3914fcb42c5ee9fe614712ee9a6bbd637296964c340872b53",
+    "calibration_campaign/figures.py": "794832b9227b155543d5d58607eef0ba29d40a7a3321377c5bd5f3bc5ce481a0",
+    "calibration_campaign/frozen/__init__.py": "970f4b5f31092a6c9ae85e05465a1b8ebe724939ffa2839dee5769b1c17dd344",
+    "calibration_campaign/frozen/core.py": "98442507cf7e5e0662b99d67375ce10b97a292df5d2b5121a43662b215eddcd6",
+    "calibration_campaign/frozen/heads.py": "9f8eb921a2943fa6d9843a09bf80ffffd5e0d985aef5f95607f5a4e4bf849cc7",
+    "calibration_campaign/frozen/models.py": "f8ff86394f9c4dfd1d0662fda14dc25b269915b569132973d188f0d190214cb2",
+    "calibration_campaign/frozen/networks.py": "b7a01e5bef5f22fe1ca362d92e6b33a301a0c3776c5993306ece8ef91e33d6eb",
+    "calibration_campaign/frozen/policy.py": "328faa0a1c9bc5da9820af835625730ef94410931a996bf2e4ecbe0bc9917d29",
+    "calibration_campaign/frozen/query.py": "38680dda1b1e5ad931e90e628ec5fd67ff1711a9dd49c4467c655b816419d164",
+    "calibration_campaign/frozen/ranking.py": "eba1559275c52c545cd0c54b5391eec053ab603ddce1076eb6ac77849fbc35a9",
+    "calibration_campaign/frozen/special.py": "de006e41359e558fe4a584e45a1f1df13e940cc8dd010724278a20d5097cbaf1",
+    "calibration_campaign/frozen/weight_model.py": "442f386ee096afe50516c007d2dfa5204aed8fe565a7c22f45c1f8799cc868e8",
+    "calibration_campaign/scans.py": "21ab587bbcec4ef4fb877f6148d9d3d9b9b93af0d1ffb1766dab6328bc25de98",
+    "calibration_campaign/settings.py": "1532b9148f206aea62ff3b791abfc5c10160de22d94118abb58c441477d26c39",
+    "calibration_campaign/storage.py": "f8e1fc6144fe59413575b77c51978477d740bb0ec724e0b0949d08373599b8cd",
+    "calibration_campaign/strategies.py": "3535a5bb21d704f9b3bce79dddae7f9f08eeaf6f282405730cd8427466449b8b"
+  },
+  "model_manifest_sha256": "fcd432d241a312fd367e833b871adf6cbcbd24c2fb5140ad88e1d7bbada3f3ec",
+  "frozen_weights": {
+    "calibration_campaign/frozen/mlp64_32_standard.npz": "4897eaa633b99d4dda8058086a6772486b709a65a14d67c4bddf8dc53f11019a",
+    "calibration_campaign/frozen/physics_res_standard.npz": "70db31fd2fe7f27fb5e419f4642461633cf00b02bd4b1da2d5ca5941db503948",
+    "calibration_campaign/frozen/priors.npz": "a6899a8330daa55edc8ef9dd8dc4418713f6d37fc318f0fb87826c6faff99378",
+    "calibration_campaign/frozen/rank_direct.npz": "56a51389a3b70e3bd56beb50ad9fd13e4097ecac2ee8d99d56a9e73bcc53db6d",
+    "calibration_campaign/frozen/rank_pair.npz": "3004a0d1a72f3368ed1a77d159d72e9bb29de5f4f9680cfcdd49d8a0f976605a",
+    "calibration_campaign/frozen/validity.npz": "13ff5820d7688a1f57204398f397477ffb9e5bc6dadc3ac724048c7c11ba187d"
+  }
+}

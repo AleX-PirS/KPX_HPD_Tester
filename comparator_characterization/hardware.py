@@ -1292,6 +1292,8 @@ class MGPDMeasurementBackend:
         for (row, column), raw in staged.items():
             self._current_pixel_configs[(column, row)] = raw
 
+    differential_tiles = False
+
     def program_scurve_pixel_configuration(
         self,
         pixels: Sequence[tuple[int, int]],
@@ -1344,7 +1346,8 @@ class MGPDMeasurementBackend:
                 }
             )
             raw = self._masked_pixel_word(coordinate, PIXEL_CODEC.pack(fields))
-            staged[(row, column)] = raw
+            if not self.differential_tiles or raw != self._current_pixel_configs[coordinate]:
+                staged[(row, column)] = raw
             rows.append(
                 {
                     "column": column,
@@ -1378,7 +1381,9 @@ class MGPDMeasurementBackend:
             fields = PIXEL_CODEC.unpack(self._current_pixel_configs[coordinate])
             fields.update(PX_TST_EN=0, PX_MASK=int(coordinate not in self.bad_pixels),
                           PX_SH_EN=0, PX_BUF_NEN=1, PX_SHT=2)
-            configs[coordinate] = PIXEL_CODEC.pack(fields)
+            word = self._masked_pixel_word(coordinate, PIXEL_CODEC.pack(fields))
+            if not self.differential_tiles or word != self._current_pixel_configs[coordinate]:
+                configs[coordinate] = word
         self.restore_pixel_configs(
             configs,
             commit=commit,
@@ -1665,11 +1670,11 @@ class MGPDMeasurementBackend:
             and not bool(getattr(self.shot_executor, "ctrl_pwm_active", False))
         )
 
-    def acquire(
+    def prepare_readout(
         self,
         pixels: Sequence[tuple[int, int]],
         request: ShotRequest,
-    ) -> tuple[list[dict[str, Any]], ShotExecutionResult]:
+    ) -> tuple[Sequence[tuple[int, int]], ShotExecutionResult]:
         pixels = self.active_pixels(pixels)
         self.validate_pixels(pixels)
         executor_result, recovery_events, clock_details = (
@@ -1722,6 +1727,14 @@ class MGPDMeasurementBackend:
                     f"{shot_result.injections_for_analysis} for analysis"
                 )
 
+        return pixels, shot_result
+
+    def acquire(
+        self,
+        pixels: Sequence[tuple[int, int]],
+        request: ShotRequest,
+    ) -> tuple[list[dict[str, Any]], ShotExecutionResult]:
+        pixels, shot_result = self.prepare_readout(pixels, request)
         samples: list[dict[str, Any]] = []
         for column, row in pixels:
             error_text = ""
@@ -1767,14 +1780,15 @@ class MGPDMeasurementBackend:
                 continue
 
             selected_raw = int(result[self.counter_key])
-            selected_count, decode_valid = self._decode_selected_counter(selected_raw)
             low_count, low_valid, low_saturated = self._decode_counter(int(result["low"]))
             mid_count, mid_valid, mid_saturated = self._decode_counter(int(result["mid"]))
             high_count, high_valid, high_saturated = self._decode_counter(int(result["high"]))
             maximum_decoded_count = (1 << self.settings.counter_mode_bits) - 2
-            counter_saturated = bool(
-                decode_valid and selected_count == maximum_decoded_count
-            )
+            selected_count, decode_valid, counter_saturated = {
+                "low": (low_count, low_valid, low_saturated),
+                "mid": (mid_count, mid_valid, mid_saturated),
+                "high": (high_count, high_valid, high_saturated),
+            }[self.counter_key]
             samples.append(
                 {
                     "column": column,

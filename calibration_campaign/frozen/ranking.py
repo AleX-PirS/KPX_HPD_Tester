@@ -66,10 +66,10 @@ class Proposal:
     shift: np.ndarray
 
 
-def proposals(s,p,ctx,groups):
-    ns=nn_forecast(ctx.nets["mlp64_32","standard"],s)
+def proposals(s,p,ctx,groups,*,neural=None,prior=None):
+    ns=neural if neural is not None else nn_forecast(ctx.nets["mlp64_32","standard"],s)
     ph=nn_forecast(ctx.nets["physics_res","standard"],s)
-    sf=p.forecast()
+    sf=prior if prior is not None else p.forecast()
     stat=distance(sf,s)
     # Explicit argmax tie convention agrees with the local statistical baseline.
     arg=lambda sc: np.argmax(np.where(s.paid,-np.inf,sc),axis=1)
@@ -80,7 +80,10 @@ def proposals(s,p,ctx,groups):
     unique=~np.any(match&np.tril(np.ones((K,K),bool),k=-1),axis=2)
     i=np.arange(len(a))[:,None]
     x=candidate_features(s,p,sf,ns)[i,a]
-    c,z=contextual(s,p,groups)
+    if np.array_equal(groups, np.arange(len(a))):
+        c,z=np.zeros((len(a),8)),np.zeros((len(a),32))
+    else:
+        c,z=contextual(s,p,groups)
     signed=np.clip(np.nan_to_num(s.y[:,16]-s.targets,nan=0.)/25,-3,3)
     x=np.concatenate((x,np.broadcast_to(np.c_[(s.ci+1)/6,signed,np.isfinite(s.y[:,16])][:,None,:],(*a.shape,3)),
        np.broadcast_to(c[:,None,:],(*a.shape,8)),match),axis=2).astype("float32")

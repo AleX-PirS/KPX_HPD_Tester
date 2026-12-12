@@ -1,0 +1,28 @@
+{
+  "seconds": 22.274033194000026,
+  "max_rss_native": 530252,
+  "count": {
+    "control_npz": 150
+  },
+  "hashes": {
+    "metrics/accuracy.csv": "16c7f8e4336e4585930fd3e3fdedc2dbde34ac6ea81407d5165fdf0772c502a1",
+    "metrics/paired.csv": "f0eb92c9d4665ba7b67ffdbc2974cee93f4dbd06562c50b2520641b7aa155fc8",
+    "metrics/first_hits.csv": "01ba4719c80b6fe911b091a7c05124b64eeece964e09c058ef8f9805daca546b",
+    "features/noise_results.csv": "7d961a67e7e0a034c4fa86a6eb003cc0be1db98b46e4830d98f9c68f42e19758",
+    "features/num_characteristics.csv": "01ba4719c80b6fe911b091a7c05124b64eeece964e09c058ef8f9805daca546b",
+    "features/neighbor_steps.csv": "01ba4719c80b6fe911b091a7c05124b64eeece964e09c058ef8f9805daca546b",
+    "features/noise_profile_examples.csv": "122b3d08d4c76a0ab4644769aac34178096a5274102d02c24f65cc0adffce9be",
+    "features/forecasts_index.csv": "01ba4719c80b6fe911b091a7c05124b64eeece964e09c058ef8f9805daca546b",
+    "features/effective_weights.csv": "01ba4719c80b6fe911b091a7c05124b64eeece964e09c058ef8f9805daca546b",
+    "features/reconstruction.csv": "01ba4719c80b6fe911b091a7c05124b64eeece964e09c058ef8f9805daca546b",
+    "maps/trim_maps.csv": "183834eaf1a23c6e8d1c7ef0844c948d99ceb1fdb9a5de3d7f30804ef88182f8",
+    "scurves/parameters.csv": "01ba4719c80b6fe911b091a7c05124b64eeece964e09c058ef8f9805daca546b",
+    "scurves/gain.csv": "01ba4719c80b6fe911b091a7c05124b64eeece964e09c058ef8f9805daca546b",
+    "scurves/profile_examples.csv": "01ba4719c80b6fe911b091a7c05124b64eeece964e09c058ef8f9805daca546b",
+    "timing/operation_totals.csv": "ca43e4f74096bc6e7000cb80b8021ce4fe509ceca2a9e336604f98dc33c02eb3",
+    "timing/standalone_costs.csv": "5012e1edbd6c5e069167ff05ea35f30f3fbe9ca0f0f2c02d565070c4e4f9e7a6",
+    "timing/trajectory_actions.csv": "01ba4719c80b6fe911b091a7c05124b64eeece964e09c058ef8f9805daca546b",
+    "diagnostics/maj_targets.csv": "f9abe306a4f70390cf447d8577b81082727e5b3b3a28e690484fba87f3a2fcf6",
+    "diagnostics/decisions.csv": "e2117595bbefe2278d7042a01e64c3197022e080d5df51219ced0b6c9ded8ea0"
+  }
+}

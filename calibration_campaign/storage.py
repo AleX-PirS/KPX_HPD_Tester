@@ -8,6 +8,8 @@ import io
 import json
 import os
 import sqlite3
+import shutil
+import tempfile
 import time
 import uuid
 import zlib
@@ -104,16 +106,44 @@ CREATE INDEX IF NOT EXISTS failed_attempts ON attempts(status)
 
 
 class Store:
-    def __init__(self, path, read_only=False):
+    def __init__(self, path, read_only=False, *, frozen=False, profiler=None, volatile_frames=False):
         self.path = Path(path)
         memory = str(path) == ":memory:"
         self.read_only = read_only
+        self._snapshot = None
+        if volatile_frames and not memory:
+            raise ValueError("Кадры в памяти поддерживаются только при автономном replay")
+        self.volatile_frames = {} if volatile_frames else None
+        self.profiler = profiler
+        self.shots_saved = self.samples_saved = self.commands_sent = self.wall_s = 0
+        self.responses = self.uncertain = 0
+        self.requested_pixel_reads = self.exposures_known = 0
+        self.closed_failures = None
         if memory:
             self.db = sqlite3.connect(":memory:")
             self.db.executescript(SCHEMA_SQL)
         elif read_only:
-            uri = self.path.resolve().as_uri() + "?mode=ro"
-            self.db = sqlite3.connect(uri, uri=True)
+            database = self.path.resolve()
+            wal = database.with_name(database.name + "-wal")
+            has_wal = wal.is_file() and wal.stat().st_size != 0
+            if frozen and has_wal:
+                self._snapshot = tempfile.TemporaryDirectory(prefix="kpx-read-")
+                copy = Path(self._snapshot.name)/database.name
+                try:
+                    names = (database,wal)
+                    before = self._file_state(names)
+                    shutil.copyfile(database,copy)
+                    shutil.copyfile(wal,copy.with_name(wal.name))
+                    if before != self._file_state(names):
+                        raise RuntimeError(f"Исходная SQLite меняется. Нужна остановленная копия: {database}")
+                    self.db = sqlite3.connect(copy)
+                    self.db.execute("PRAGMA query_only=ON")
+                except BaseException:
+                    self._snapshot.cleanup()
+                    raise
+            else:
+                uri = database.as_uri() + ("?mode=ro&immutable=1" if frozen else "?mode=ro")
+                self.db = sqlite3.connect(uri, uri=True)
         else:
             self.path.parent.mkdir(parents=True, exist_ok=True)
             self.db = sqlite3.connect(self.path)
@@ -124,16 +154,33 @@ class Store:
             with self.db:
                 self.db.execute("UPDATE attempts SET status='uncertain' WHERE status='started'")
 
+    @staticmethod
+    def _file_state(paths):
+        state = [p.stat() for p in paths]
+        return [(st.st_size,st.st_mtime_ns,st.st_ctime_ns) for st in state]
+
     def __enter__(self):
         return self
 
     def close(self):
         if not self.read_only and self.path.name != ":memory:":
-            self.db.execute("PRAGMA wal_checkpoint(TRUNCATE)").fetchall()
-        self.db.close()
+            try:
+                self.closed_failures = self.failure_count()
+                self.db.execute("PRAGMA wal_checkpoint(TRUNCATE)").fetchall()
+            finally:
+                self.db.close()
+        else:
+            self.db.close()
+        if self._snapshot is not None:
+            self._snapshot.cleanup()
 
     def __exit__(self, *_):
         self.close()
+
+    def failure_count(self):
+        if self.closed_failures is not None:
+            return self.closed_failures
+        return self.db.execute("SELECT COUNT(*) FROM attempts WHERE status IN ('failed','uncertain')").fetchone()[0]
 
     def scan(self, name, metadata):
         value = canonical(metadata)
@@ -148,34 +195,57 @@ class Store:
         return [(name, json.loads(meta)) for name, meta in self.db.execute(
             "SELECT id,metadata FROM scans ORDER BY rowid")]
 
+    def frame_count(self, name):
+        return self.db.execute("SELECT COUNT(*) FROM shots WHERE scan=?", (name,)).fetchone()[0]
+
     def present(self, name):
         return set(self.db.execute("SELECT global_code,repeat FROM shots WHERE scan=?", (name,)))
 
     def take(self, name, code, repeat, n, action, backend_kind):
+        started = time.monotonic()
+        profile = self.profiler
         with self.db:
             row = self.db.execute("INSERT INTO attempts(scan,global_code,repeat,status,utc,metadata) "
                                   "VALUES (?,?,?,'started',?,?)",
                                   (name, code, repeat, utc(), canonical({"source": backend_kind})))
             attempt = row.lastrowid
-        started = time.monotonic()
+        acquired = time.monotonic()
+        if profile:
+            profile.interval("sqlite_started", acquired-started)
         try:
             frame = action()
             if any(np.shape(x) != (n,) for x in (frame.count, frame.raw, frame.flags)):
                 raise ValueError(f"Неверный формат измерения {name}")
             if np.any(np.asarray(frame.count) > 65535) or np.any(np.asarray(frame.count) < 0):
                 raise ValueError("Счет вне формата 16 бит")
-            elapsed = time.monotonic() - started
+            encoding = time.monotonic()
+            if self.volatile_frames is None:
+                payload = zlib.compress(np.asarray(frame.count, "<u2").tobytes() +
+                                        np.asarray(frame.raw, "<u2").tobytes() +
+                                        np.asarray(frame.flags, "u1").tobytes(), level=1)
+            else:
+                payload = b""
+            transaction = time.monotonic()
+            elapsed = transaction - started
             details = {**frame.details, "source": backend_kind, "utc": utc(),
                        "n_valid": int(np.count_nonzero(frame.flags & VALID)), "n_requested": n,
-                       "wall_s": elapsed}
-            payload = zlib.compress(np.asarray(frame.count, "<u2").tobytes() +
-                                    np.asarray(frame.raw, "<u2").tobytes() +
-                                    np.asarray(frame.flags, "u1").tobytes(), level=1)
+                       "wall_s": elapsed, "acquire_s": encoding-acquired}
+            serialized = canonical(details)
             with self.db:
                 self.db.execute("INSERT INTO shots VALUES (?,?,?,?,?,?)",
-                                (name, code, repeat, payload, n, canonical(details)))
+                                (name, code, repeat, payload, n, serialized))
                 self.db.execute("UPDATE attempts SET status='complete',seconds=?,metadata=? WHERE id=?",
-                                (elapsed, canonical(details), attempt))
+                                (elapsed, serialized, attempt))
+                before_commit = time.monotonic()
+            finished = time.monotonic()
+            if self.volatile_frames is not None:
+                self.volatile_frames[name,code,repeat] = frame
+            if profile:
+                profile.interval("acquire", encoding-acquired)
+                profile.interval("blob_compress", transaction-encoding)
+                profile.interval("sqlite_write", before_commit-transaction)
+                profile.interval("sqlite_commit", finished-before_commit)
+                profile.interval("group_total", finished-started)
         except BaseException as error:
             elapsed = time.monotonic() - started
             with self.db:
@@ -184,10 +254,28 @@ class Store:
                                  canonical({"error": str(error), "source": backend_kind,
                                             "physical_outcome": "unknown",
                                             "known_operations": getattr(error,"campaign_operations",{}),
+                                            "transport": getattr(error,"campaign_transport",None),
                                             "adapter_recovery_events": getattr(error,"campaign_recovery_events",[]),
                                             "adapter_lost_shot": getattr(error,"campaign_lost_shot",None)}),
                                  attempt))
+            self.record_transport(getattr(error,"campaign_transport",None))
+            lost = getattr(error,"campaign_lost_shot",None) or {}
+            self.requested_pixel_reads += lost.get("get_pixel_requests",0)
+            self.exposures_known += lost.get("upo_acquisition_attempt_count",0)
             raise
+        self.shots_saved += 1
+        self.samples_saved += n
+        self.wall_s += finished-started
+        self.record_transport(details.get("transport"))
+        self.requested_pixel_reads += details.get("get_pixel_requests",0)
+        self.exposures_known += details.get("upo_acquisition_attempt_count",0)
+        return frame
+
+    def record_transport(self, details):
+        if details:
+            self.commands_sent += details.get("sent",0)
+            self.responses += details.get("responses",0)
+            self.uncertain += details.get("uncertain",0)
 
     @staticmethod
     def _decode(payload, n, details):
@@ -198,6 +286,8 @@ class Store:
                      np.frombuffer(raw, "u1", n, n * 4), json.loads(details))
 
     def frame(self, name, code, repeat):
+        if self.volatile_frames is not None:
+            return self.volatile_frames.get((name,code,repeat))
         row = self.db.execute("SELECT payload,sample_count,metadata FROM shots WHERE scan=? "
                               "AND global_code=? AND repeat=?", (name,code,repeat)).fetchone()
         return self._decode(*row) if row is not None else None
@@ -206,7 +296,9 @@ class Store:
         for code, repeat, payload, n, details in self.db.execute(
                 "SELECT global_code,repeat,payload,sample_count,metadata FROM shots "
                 "WHERE scan=? ORDER BY global_code,repeat", (name,)):
-            yield code, repeat, self._decode(payload,n,details)
+            frame = (self._decode(payload,n,details) if self.volatile_frames is None else
+                     self.volatile_frames[name,code,repeat])
+            yield code, repeat, frame
 
     def put(self, name, metadata, **arrays):
         payload = None
@@ -217,6 +309,9 @@ class Store:
         with self.db:
             self.db.execute("INSERT OR REPLACE INTO items VALUES (?,?,?)",
                             (name, canonical(metadata), payload))
+
+    def has_item(self, name):
+        return self.db.execute("SELECT 1 FROM items WHERE id=?", (name,)).fetchone() is not None
 
     def get(self, name):
         row = self.db.execute("SELECT metadata,arrays FROM items WHERE id=?", (name,)).fetchone()
@@ -248,6 +343,11 @@ class References:
         self.path = self.root / "reference_index.json"
         self.checked = set()
 
+    @staticmethod
+    def _identity(path, checksum):
+        st = path.stat()
+        return path,checksum,st.st_size,st.st_mtime_ns,st.st_ctime_ns
+
     def lookup(self, compatibility):
         index = read_json(self.path, {"schema": SCHEMA, "entries": {}})
         entry = index["entries"].get(digest(compatibility))
@@ -264,17 +364,23 @@ class References:
     def valid(self, entry):
         path = self.path_for(entry)
         checksum = entry["sha256"]
-        if (path, checksum) in self.checked:
-            return True
-        if not path.is_file() or sha256(path) != checksum:
+        if not path.is_file():
             return False
-        with Store(path, read_only=True) as store:
+        wal = path.with_name(path.name+"-wal")
+        if wal.is_file() and wal.stat().st_size:
+            return False
+        identity = self._identity(path,checksum)
+        if identity in self.checked:
+            return True
+        if sha256(path) != checksum:
+            return False
+        with Store(path, read_only=True, frozen=True) as store:
             sealed = store.get("seal")
             if sealed is None or sealed[0]["compatibility"] != entry["compatibility"]:
                 return False
             if sealed[0]["n_shots"] != entry["n_shots"]:
                 return False
-        self.checked.add((path, checksum))
+        self.checked.add(identity)
         return True
 
     def candidate(self, mode, chip, campaign, compatibility):
@@ -297,7 +403,7 @@ class References:
                 return old
             index["entries"][key] = entry
             write_json(self.path, index)
-        self.checked.add((path, entry["sha256"]))
+        self.checked.add(self._identity(path,entry["sha256"]))
         return entry
 
 

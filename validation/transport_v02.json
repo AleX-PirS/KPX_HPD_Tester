@@ -1,0 +1,200 @@
+{
+  "conservative": {
+    "initial": {
+      "commands": {
+        "SET_FCLK": 3,
+        "WRITE_BYTE": 70,
+        "READ_BYTE": 78,
+        "SET_PIXEL_CFG ROW": 1536,
+        "SET_PIXEL_CFG COMMIT": 1,
+        "SET_CTRL_PIN": 1,
+        "GET_SHOT": 1,
+        "GET_PIXEL": 512
+      },
+      "total": 2202,
+      "median_ms": 41.57293599996592,
+      "n": 1
+    },
+    "same_g_num": {
+      "commands": {
+        "SET_FCLK": 2,
+        "SET_CTRL_PIN": 1,
+        "GET_SHOT": 1,
+        "GET_PIXEL": 512
+      },
+      "total": 516,
+      "median_ms": 2.7331095000135974,
+      "n": 70
+    },
+    "different_g": {
+      "commands": {
+        "SET_FCLK": 2,
+        "WRITE_BYTE": 1,
+        "READ_BYTE": 2,
+        "SET_CTRL_PIN": 1,
+        "GET_SHOT": 1,
+        "GET_PIXEL": 512
+      },
+      "total": 519,
+      "median_ms": 2.899943999864263,
+      "n": 1
+    },
+    "different_current": {
+      "commands": {
+        "SET_FCLK": 3,
+        "WRITE_BYTE": 70,
+        "READ_BYTE": 78,
+        "SET_PIXEL_CFG ROW": 1536,
+        "SET_PIXEL_CFG COMMIT": 1,
+        "SET_CTRL_PIN": 1,
+        "GET_SHOT": 1,
+        "GET_PIXEL": 512
+      },
+      "total": 2202,
+      "median_ms": 9.8875759999828,
+      "n": 1
+    },
+    "different_comparator": {
+      "commands": {
+        "SET_FCLK": 3,
+        "WRITE_BYTE": 70,
+        "READ_BYTE": 78,
+        "SET_PIXEL_CFG ROW": 1536,
+        "SET_PIXEL_CFG COMMIT": 1,
+        "SET_CTRL_PIN": 1,
+        "GET_SHOT": 1,
+        "GET_PIXEL": 512
+      },
+      "total": 2202,
+      "median_ms": 9.6562209998865,
+      "n": 1
+    },
+    "tile_0": {
+      "commands": {
+        "SET_FCLK": 2,
+        "WRITE_BYTE": 4,
+        "READ_BYTE": 4,
+        "SET_PIXEL_CFG ROW": 512,
+        "SET_PIXEL_CFG COMMIT": 1,
+        "SET_CTRL_PIN": 2,
+        "GET_SHOT": 1,
+        "GET_PIXEL": 32
+      },
+      "total": 558,
+      "median_ms": 6.215348000068843,
+      "n": 1
+    },
+    "tile_1": {
+      "commands": {
+        "SET_FCLK": 2,
+        "SET_PIXEL_CFG ROW": 512,
+        "SET_PIXEL_CFG COMMIT": 1,
+        "SET_CTRL_PIN": 2,
+        "GET_SHOT": 1,
+        "GET_PIXEL": 32
+      },
+      "total": 550,
+      "median_ms": 5.312279000008857,
+      "n": 1
+    }
+  },
+  "differential_tiles": {
+    "initial": {
+      "commands": {
+        "SET_FCLK": 3,
+        "WRITE_BYTE": 70,
+        "READ_BYTE": 78,
+        "SET_PIXEL_CFG ROW": 1536,
+        "SET_PIXEL_CFG COMMIT": 1,
+        "SET_CTRL_PIN": 1,
+        "GET_SHOT": 1,
+        "GET_PIXEL": 512
+      },
+      "total": 2202,
+      "median_ms": 9.905101999947874,
+      "n": 1
+    },
+    "same_g_num": {
+      "commands": {
+        "SET_FCLK": 2,
+        "SET_CTRL_PIN": 1,
+        "GET_SHOT": 1,
+        "GET_PIXEL": 512
+      },
+      "total": 516,
+      "median_ms": 2.7806004999320066,
+      "n": 70
+    },
+    "different_g": {
+      "commands": {
+        "SET_FCLK": 2,
+        "WRITE_BYTE": 1,
+        "READ_BYTE": 2,
+        "SET_CTRL_PIN": 1,
+        "GET_SHOT": 1,
+        "GET_PIXEL": 512
+      },
+      "total": 519,
+      "median_ms": 2.873635000014474,
+      "n": 1
+    },
+    "different_current": {
+      "commands": {
+        "SET_FCLK": 3,
+        "WRITE_BYTE": 70,
+        "READ_BYTE": 78,
+        "SET_PIXEL_CFG ROW": 1536,
+        "SET_PIXEL_CFG COMMIT": 1,
+        "SET_CTRL_PIN": 1,
+        "GET_SHOT": 1,
+        "GET_PIXEL": 512
+      },
+      "total": 2202,
+      "median_ms": 10.101444999918385,
+      "n": 1
+    },
+    "different_comparator": {
+      "commands": {
+        "SET_FCLK": 3,
+        "WRITE_BYTE": 70,
+        "READ_BYTE": 78,
+        "SET_PIXEL_CFG ROW": 1536,
+        "SET_PIXEL_CFG COMMIT": 1,
+        "SET_CTRL_PIN": 1,
+        "GET_SHOT": 1,
+        "GET_PIXEL": 512
+      },
+      "total": 2202,
+      "median_ms": 10.975491999943188,
+      "n": 1
+    },
+    "tile_0": {
+      "commands": {
+        "SET_FCLK": 2,
+        "WRITE_BYTE": 4,
+        "READ_BYTE": 4,
+        "SET_PIXEL_CFG ROW": 512,
+        "SET_PIXEL_CFG COMMIT": 1,
+        "SET_CTRL_PIN": 2,
+        "GET_SHOT": 1,
+        "GET_PIXEL": 32
+      },
+      "total": 558,
+      "median_ms": 6.253174999983457,
+      "n": 1
+    },
+    "tile_1": {
+      "commands": {
+        "SET_FCLK": 2,
+        "SET_PIXEL_CFG ROW": 64,
+        "SET_PIXEL_CFG COMMIT": 1,
+        "SET_CTRL_PIN": 2,
+        "GET_SHOT": 1,
+        "GET_PIXEL": 32
+      },
+      "total": 102,
+      "median_ms": 3.5930500000631582,
+      "n": 1
+    }
+  }
+}

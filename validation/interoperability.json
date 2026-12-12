@@ -1,0 +1,15 @@
+{
+  "finished_fast": "passed",
+  "before_scan": "passed",
+  "inside_repeats": "passed",
+  "after_map": "passed",
+  "inside_control": "passed",
+  "between_stages": "passed",
+  "partial_reference": "passed",
+  "finished_reference": "passed",
+  "neural": "passed",
+  "signal": "passed",
+  "require_v01": "passed",
+  "import_v01_maps": "passed",
+  "scurves_with_v01_maps": "passed"
+}

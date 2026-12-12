@@ -1,26 +1,50 @@
 """Offline summaries. The analyzer never creates a stand connection."""
 
+from collections import Counter
 from pathlib import Path
 import hashlib
 import json
 import tempfile
+import time
 import zipfile
 
 import numpy as np
 import pandas as pd
 
 from .scans import FEATURES, FIT_OK, STATUS_LABELS, load_profile, noise_features
-from .settings import TOLERANCES
+from .settings import THRESHOLD_ESTIMATOR, TOLERANCES
 from .storage import Store, read_json, sha256, write_json
+
+def with_bias_label(table):
+    if "bias_code" in table:
+        table.insert(list(table.columns).index("bias_code")+1,"bias_nominal_na",table["bias_code"])
+    return table
+
 
 def csv(path, data, columns=None):
     path.parent.mkdir(parents=True,exist_ok=True)
-    table = pd.DataFrame(data,columns=columns)
-    if "bias_code" in table:
-        table.insert(list(table.columns).index("bias_code")+1,"bias_nominal_na",table["bias_code"])
     temp = path.with_name(path.name+".tmp")
-    table.to_csv(temp,index=False,float_format="%.11g")
+    with_bias_label(pd.DataFrame(data, columns=columns)).to_csv(temp,index=False,float_format="%.11g")
     temp.replace(path)
+
+
+class CsvBatches:
+    def __init__(self, path):
+        self.path = path
+        self.empty = True
+
+    def append(self, data):
+        table = with_bias_label(pd.DataFrame(data))
+        if not table.empty:
+            table.to_csv(self.path, mode="a", index=False, header=self.empty, float_format="%.11g")
+            self.empty = False
+
+    def publish(self, target):
+        if self.empty:
+            csv(target, [])
+        else:
+            target.parent.mkdir(parents=True, exist_ok=True)
+            self.path.replace(target)
 
 
 def key(mode):
@@ -76,7 +100,7 @@ def reference_path(path, root, entry):
     return local if local.is_file() else root/"references"/relative
 
 
-def reference_features(path, root, db, volts, dst):
+def reference_features(path, root, db, volts, dst, recompute=False):
     data = {}
     refs = []
     for name in db.names("reference/"):
@@ -91,8 +115,8 @@ def reference_features(path, root, db, volts, dst):
         shape = (len(entry["compatibility"]["pixels"])-len(entry["compatibility"]["masked"]),32)
         target = dst/"features"/f"reference_{slug}.npz"
         target.parent.mkdir(parents=True,exist_ok=True)
-        signature = hashlib.sha256((entry["sha256"]+sha256(Path(__file__).with_name("scans.py"))).encode()).hexdigest()
-        if target.is_file():
+        signature = hashlib.sha256((entry["sha256"]+THRESHOLD_ESTIMATOR).encode()).hexdigest()
+        if target.is_file() and not recompute:
             with np.load(target,allow_pickle=False) as read:
                 if str(read["signature"]) == signature:
                     fields = {k: read[k] for k in FEATURES}
@@ -102,7 +126,7 @@ def reference_features(path, root, db, volts, dst):
             fields = None
         if fields is None:
             fields = {f:np.full(shape,np.nan) for f in FEATURES}
-            with Store(ref,read_only=True) as store:
+            with Store(ref,read_only=True,frozen=True) as store:
                 for scan,doc in store.scan_docs():
                     trim = int(scan.split("/")[-1])
                     p = load_profile(store,scan,doc,volts[comp])
@@ -132,7 +156,7 @@ def extract_profile(db,scan_docs,path,volts):
     return out
 
 
-def operation_rows(db, phase_prefix=None):
+def operation_rows(db, phase_prefix=None, resource=None):
     docs = dict(db.scan_docs())
     row = {}
     for name,g,r,status,utc,elapsed,details in db.attempt_rows():
@@ -148,6 +172,24 @@ def operation_rows(db, phase_prefix=None):
             window_configurations=0,mode_initializations=0,pixel_reads=0,
             accepted_readouts=0,unknown_action_costs=0))
         bucket["journal_entries"] += 1
+        if resource is not None:
+            data = resource.setdefault((phase,mode,source),dict(attempts=0, uncertain_attempts=0,
+                attempts_with_transport=0, sent=0, wire_responses=0, uncertain_commands=0,
+                adapter_recovery_count=0, logical_operations=Counter()))
+            data["attempts"] += 1
+            data["uncertain_attempts"] += int(status != "complete")
+            transport = details.get("transport")
+            if transport is not None:
+                data["attempts_with_transport"] += 1
+                data["sent"] += transport.get("sent",0)
+                data["wire_responses"] += transport.get("responses",0)
+                data["uncertain_commands"] += transport.get("uncertain",0)
+            data["adapter_recovery_count"] += len(details.get("adapter_recovery_events",[]))
+            for label in ("threshold_write","trim_map_commit","injection_map_commit",
+                          "ref_write_pair","window_configuration","mode_initialization"):
+                known = details if status=="complete" else details.get("known_operations",{})
+                if label in known:
+                    data["logical_operations"][label] += known[label]
         if status != "complete":
             bucket["failed_unknown"] += 1
             bucket["unknown_action_costs"] += 1
@@ -205,14 +247,30 @@ def ci_pairs(a,b,threshold,blocks):
     return d0,d1,r0,r1
 
 
-def analyze(path, root, settings, update=False):
+def common_support_rows(predictions, source):
+    rows = []
+    for (mode,scope,budget), group in predictions.items():
+        support = np.logical_and.reduce([np.isfinite(g) for g in group.values()])
+        for method,error in group.items():
+            rows.append(dict(comparator=mode[0],bias_code=mode[1],method=method,
+                             trajectory=scope,source=source,budget=budget,
+                             criterion="common_unqueried",n=int(support.sum()),
+                             rmse_mv=rmse(error[support])))
+    return rows
+
+
+def analyze(path, root, settings, update=False, *, destination=None, profiler=None):
     """Regenerate tables from raw scans and trajectories, without changing acquisition state."""
     path,root = Path(path),Path(root)
-    meta = read_json(path/"metadata"/"campaign.json")
-    voltage_doc = read_json(path/"metadata"/"voltages.json")
+    origin = path
+    recompute = update or getattr(settings,"recompute_profiles",False)
+    path = Path(destination) if destination is not None else origin
+    path.mkdir(parents=True, exist_ok=True)
+    meta = read_json(origin/"metadata"/"campaign.json")
+    voltage_doc = read_json(origin/"metadata"/"voltages.json")
     if meta is None or voltage_doc is None:
         raise FileNotFoundError("Нет метаданных исходной кампании")
-    if not (path/"raw"/"campaign.sqlite").is_file():
+    if not (origin/"raw"/"campaign.sqlite").is_file():
         raise FileNotFoundError("В выбранной кампании еще нет измерительных блоков")
     volts = {k:np.asarray(v["mv"],dtype=float) for k,v in voltage_doc.items()}
     active = np.array(meta["active_pixels"])
@@ -222,29 +280,35 @@ def analyze(path, root, settings, update=False):
     n = len(all_px)
     src = meta["source"]
     metrics, individual, maps, comparisons, reconstruction, characteristics = [],[],[],[],[],[]
-    traces, costs, predictions, weights, flags, diagnostics, rates = [],[],[],[],[],[],[]
+    costs, predictions, diagnostics, rates = [],[],[],[]
     references, phase_costs, profiles = [],[],[]
     rows_by_mode = {}
-    raw_sql = path/"raw"/"campaign.sqlite"
+    measured_resources = {}
+    stat_reserve = []
+    raw_sql = origin/"raw"/"campaign.sqlite"
 
-    with Store(raw_sql,read_only=True) as db:
-        oracle,refs = reference_features(path,root,db,volts,path)
+    with tempfile.TemporaryDirectory(prefix="analysis_", dir=path) as spool, \
+            Store(raw_sql,read_only=True,frozen=destination is not None) as db:
+        traces = CsvBatches(Path(spool)/"traces")
+        weights = CsvBatches(Path(spool)/"weights")
+        steps = CsvBatches(Path(spool)/"neighbor_steps")
+        oracle,refs = reference_features(origin,root,db,volts,path,recompute)
         scan_docs = collect_scans(db)
-        costs.extend(operation_rows(db))
+        costs.extend(operation_rows(db, resource=measured_resources))
         for ref,entry in refs:
             if entry["origin_campaign"] == meta["id"]:
-                with Store(ref,read_only=True) as saved:
-                    costs.extend(operation_rows(saved,"full"))
+                with Store(ref,read_only=True,frozen=True) as saved:
+                    costs.extend(operation_rows(saved,"full",measured_resources))
             references.append(dict(entry,reused=entry["origin_campaign"]!=meta["id"]))
         archived_pending = []
         completed_path = {r["path"] for r in references}
         for item in db.names("pending/"):
             entry = db.get(item)[0]
             if entry["path"] not in completed_path:
-                partial = reference_path(path,root,entry)
+                partial = reference_path(origin,root,entry)
                 if partial.is_file():
-                    with Store(partial,read_only=True) as raw:
-                        costs.extend(operation_rows(raw,"full_partial"))
+                    with Store(partial,read_only=True,frozen=destination is not None) as raw:
+                        costs.extend(operation_rows(raw,"full_partial",measured_resources))
                     archived_pending.append((partial,entry))
         for name in db.names("count_ranking/"):
             d,_ = db.get(name)
@@ -255,21 +319,35 @@ def analyze(path, root, settings, update=False):
             for name in db.names(prefix):
                 d,_ = db.get(name)
                 diagnostics.append(dict(record=name, metadata=json.dumps(d,ensure_ascii=False,sort_keys=True)))
-        verify = {}
+        verify, completed_controls = {}, {}
         for name in db.names("map/"):
             md,a = db.get(name)
             mode = tuple(md["mode"])
             method = md["method"]
             source = dict(comparator=mode[0],bias_code=mode[1],method=method,source=src)
             chosen = a["codes"]
+            if method == "count_stat_reserve":
+                stat_reserve.append(dict(comparator=mode[0],bias_code=mode[1],
+                                         effective_queries=md.get("effective_queries")))
             path_alias = db.get(f"verify_map/{key(mode)}/{method}")
             fit = {k:np.full(len(active),np.nan) for k in FEATURES}
+            control_complete = False
             if path_alias:
                 prefix = path_alias[0]["ref"]
+                if prefix not in completed_controls:
+                    completed_controls[prefix] = db.has_item(prefix)
+                control_complete = completed_controls[prefix]
                 if prefix not in verify:
-                    profile = extract_profile(db,scan_docs,prefix,volts)
-                    if profile is not None:
-                        verify[prefix] = noise_features(profile)
+                    saved = db.get(prefix) if control_complete and not recompute else None
+                    if saved and saved[0].get("threshold_estimator") == THRESHOLD_ESTIMATOR:
+                        plans = [(name, db.frame_count(name)) for name in (prefix+"/base", prefix+"/fine")
+                                 if name in scan_docs]
+                        if saved[0].get("frames") == [list(pair) for pair in plans]:
+                            verify[prefix] = saved[1]
+                    if prefix not in verify:
+                        profile = extract_profile(db,scan_docs,prefix,volts)
+                        if profile is not None:
+                            verify[prefix] = noise_features(profile)
                 if prefix in verify:
                     fit = verify[prefix]
             allow = np.ones(len(chosen),bool)
@@ -281,7 +359,7 @@ def analyze(path, root, settings, update=False):
             maps.extend(dict(source,column=int(p[0]),row=int(p[1]),selected_num=int(chosen[j]),
                              installed_num=int(a["installed"][j]),in_evaluation=bool(allow[j]),
                              control_acquired=path_alias is not None,
-                         control_complete=bool(path_alias and db.get(path_alias[0]["ref"])))
+                         control_complete=control_complete)
                         for j,p in enumerate(active))
             maps.extend(dict(source,column=int(p[0]),row=int(p[1]),selected_num=-1,
                              installed_num=None,in_evaluation=bool(eval_phys[pixel_pos[tuple(p)]]),
@@ -301,7 +379,7 @@ def analyze(path, root, settings, update=False):
                 selected_scope = chosen[allow]
                 d = dict(source,goal=name_goal,target_mv=target,evaluation="independent_control",
                          control_acquired=path_alias is not None,
-                         control_complete=bool(path_alias and db.get(path_alias[0]["ref"])))
+                         control_complete=control_complete)
                 row = measure(y[allow],target,population,selected_scope,fit["width"][allow],fit["saturated"][allow])
                 row["control_points_per_px"] = float(np.nanmean(fit["points"][allow])) if np.isfinite(fit["points"]).any() else np.nan
                 if path_alias and path_alias[0]["ref"] in verify:
@@ -326,11 +404,17 @@ def analyze(path, root, settings, update=False):
                 control_scan=path_alias[0]["ref"] if path_alias else None))
         trace_targets = {}
         prediction_sets = {}
+        common_reconstruction = []
+        previous_mode = None
         for name in db.names("trace/"):
             md,a = db.get(name)
             mode = tuple(md["mode"])
             if "status" not in md:
                 continue
+            if mode != previous_mode:
+                common_reconstruction.extend(common_support_rows(prediction_sets,src))
+                prediction_sets.clear()
+                previous_mode = mode
             src_status = md["status"]
             table = oracle.get(mode)
             paid,y = a["paid"],a["center"]
@@ -373,21 +457,18 @@ def analyze(path, root, settings, update=False):
                     prediction_sets.setdefault((mode,src_status,b),{})[md["method"]] = pred_err
                     reconstruction.append(dict(source,budget=b,criterion="unmeasured_own",
                                                n=int(np.isfinite(pred_err).sum()),rmse_mv=rmse(pred_err)))
-                forecasts = a["forecasts"][j]
                 predictions.append(dict(source,budget=b,target_mv=target, file=f"features/trace_{key(mode)}_{src_status}_{md['method']}.npz"))
-                for i,p in enumerate(active):
-                    for step in np.flatnonzero(paid[i,:b]>=0):
-                        if j != len(md["budgets"])-1:
-                            continue
-                        traces.append(dict(source,column=int(p[0]),row=int(p[1]),action=step+1,
-                            num=int(paid[i,step]),target_mv=target,fit_mv=y[i,step],
-                            sigma_mv=a["width"][i,step],u_mv=a["uncertainty"][i,step],
-                            status=a["status"][i,step],points=a["points"][i,step],
-                            repeats=a["repeats"][i,step],reason=md["reason_by_round"][step],
-                            stop_reason=a["stop_reason"][i],
-                            first_hit=None if first_hit[i]==100 else int(first_hit[i])))
-                    weights.append(dict(source,budget=b,column=int(p[0]),row=int(p[1]),
-                                        **{f"posterior_b{k}_mv":a["beta"][j,i,k] for k in range(6)}))
+                if j == len(md["budgets"])-1:
+                    pixel, step = np.nonzero(paid[:,:b]>=0)
+                    traces.append(dict(source,column=active[pixel,0],row=active[pixel,1],
+                        action=step+1,num=paid[pixel,step],target_mv=target,fit_mv=y[pixel,step],
+                        sigma_mv=a["width"][pixel,step],u_mv=a["uncertainty"][pixel,step],
+                        status=a["status"][pixel,step],points=a["points"][pixel,step],
+                        repeats=a["repeats"][pixel,step],reason=np.asarray(md["reason_by_round"])[step],
+                        stop_reason=a["stop_reason"][pixel],
+                        first_hit=np.where(first_hit[pixel]==100,np.nan,first_hit[pixel])))
+                weights.append(dict(source,budget=b,column=active[:,0],row=active[:,1],
+                                    **{f"posterior_b{k}_mv":a["beta"][j,:,k] for k in range(6)}))
             nominal_name = path/"features"/f"trace_{key(mode)}_{src_status}_{md['method']}.npz"
             nominal_name.parent.mkdir(exist_ok=True,parents=True)
             np.savez_compressed(nominal_name,**a)
@@ -395,12 +476,8 @@ def analyze(path, root, settings, update=False):
                 effective_queries=int((paid>=0).sum()),compute_cpu_seconds=md["compute_s"],
                 simulated_group_exposures=md.get("simulated_exposures"),
                 failed_queries=int(np.sum((paid>=0)&~np.isfinite(y)))))
-        for (mode,scope,b),group in prediction_sets.items():
-            support = np.logical_and.reduce([np.isfinite(g) for g in group.values()])
-            for method,d in group.items():
-                reconstruction.append(dict(comparator=mode[0],bias_code=mode[1],method=method,
-                    trajectory=scope,source=src,budget=b,criterion="common_unqueried",
-                    n=int(support.sum()),rmse_mv=rmse(d[support])))
+        reconstruction.extend(common_reconstruction)
+        reconstruction.extend(common_support_rows(prediction_sets,src))
         for mode,table in oracle.items():
             a = table["center"]
             targets = {trace_targets.get(mode), *[d["target"] for d,_,_ in
@@ -434,11 +511,11 @@ def analyze(path, root, settings, update=False):
                     median_neighbor_step_mv=float(np.median(abs(d[finite]))) if finite.any() else np.nan,
                     reversals=int(np.sum(nz[1:]!=nz[:-1])),
                     basis_residual_rmse_mv=basis_rmse))
-            for j in range(31):
-                for i,p in enumerate(active):
-                    if np.isfinite(a[i,j:j+2]).all():
-                        flags.append(dict(comparator=mode[0],bias_code=mode[1],column=p[0],row=p[1],
-                                          num=j,step_mv=a[i,j+1]-a[i,j]))
+            changes = np.diff(a,axis=1).T
+            valid = np.isfinite(a[:,:-1]) & np.isfinite(a[:,1:])
+            code,pixel = np.nonzero(valid.T)
+            steps.append(dict(comparator=mode[0],bias_code=mode[1],column=active[pixel,0],
+                              row=active[pixel,1],num=code,step_mv=changes[code,pixel]))
         tiles = ((all_px[:,0]-16)//4)*32 + all_px[:,1]//4
         blocks = [np.flatnonzero(tiles==k) for k in np.unique(tiles)]
         for mode,group in rows_by_mode.items():
@@ -466,25 +543,45 @@ def analyze(path, root, settings, update=False):
         tables = {
             "metrics/accuracy.csv":metrics,"metrics/paired.csv":comparisons,
             "metrics/first_hits.csv":rates,"features/noise_results.csv":individual,
-            "features/num_characteristics.csv":characteristics,"features/neighbor_steps.csv":flags,
+            "features/num_characteristics.csv":characteristics,"features/neighbor_steps.csv":steps,
             "features/noise_profile_examples.csv":noise_rows,"features/forecasts_index.csv":predictions,
             "features/effective_weights.csv":weights,"features/reconstruction.csv":reconstruction,
             "maps/trim_maps.csv":maps,"scurves/parameters.csv":signal_rows,"scurves/gain.csv":gain,
             "scurves/profile_examples.csv":signal_meta,"timing/operation_totals.csv":costs,
             "timing/standalone_costs.csv":phase_costs,"timing/trajectory_actions.csv":traces,
             "diagnostics/maj_targets.csv":profiles,"diagnostics/decisions.csv":diagnostics}
+        figure_tables = {}
         for filename, rows in tables.items():
-            csv(path/filename,rows)
+            if isinstance(rows, CsvBatches):
+                rows.publish(path/filename)
+                figure_tables[filename] = path/filename
+            else:
+                csv(path/filename,rows)
+                figure_tables[filename] = rows
         write_json(path/"metadata"/"analysis_summary.json",
             dict(source=src,acquisition_status=meta["acquisition_status"], references=references,
                  open_references=[r for _,r in archived_pending],n_modes=len(rows_by_mode),
                  files=list(tables),first_hit="observed_prefix; 2 mV stopping tolerance",
                  approximate_current_labels=True))
+        coverage = []
+        for (stage,mode,source), entry in measured_resources.items():
+            if not entry["attempts_with_transport"]:
+                entry.update(sent=None,wire_responses=None,uncertain_commands=None)
+            coverage.append(dict(stage=stage,comparator=mode[0],bias_code=mode[1],source=source,**entry))
+        write_json(path/"timing"/"resource_coverage.json",dict(coverage=coverage,
+            stat_reserve=stat_reserve,counts_are_observed_subset=True,
+            timing_scope="v01 attempts.seconds to encoding; v02 through encoding before final commit"))
         if settings.generate_plots:
             from .figures import build_figures
-            build_figures(path,meta,tables)
+            started = time.perf_counter()
+            build_figures(path,meta,figure_tables)
+            if profiler:
+                profiler.interval("figures",time.perf_counter()-started)
         if settings.export_analysis_archive:
-            build_exports(path,db,refs,archived_pending)
+            started = time.perf_counter()
+            build_exports(path,db,refs,archived_pending,frozen=destination is not None)
+            if profiler:
+                profiler.interval("export",time.perf_counter()-started)
     return tables
 
 
@@ -564,7 +661,7 @@ def collect_example_profiles(db,scan_docs,volts,active,meta):
     return rows
 
 
-def build_exports(path,db,refs,pending):
+def build_exports(path,db,refs,pending,*,frozen=False,raw_compression=zipfile.ZIP_DEFLATED):
     full, light = path/"analysis_for_chat.zip",path/"analysis_overview.zip"
     all_files = {}
     keep = ("metadata","features","maps","metrics","scurves","timing","diagnostics","figures")
@@ -579,18 +676,32 @@ def build_exports(path,db,refs,pending):
         for file,entry in refs:
             raw[f"raw/refs/{entry['path']}"] = file
         for j,(file,entry) in enumerate(pending):
-            with Store(file,read_only=True) as pending_db:
+            with Store(file,read_only=True,frozen=frozen) as pending_db:
                 target = temp/f"partial_{j}.sqlite"
                 pending_db.copy_database(target)
                 raw[f"raw/refs/{entry['path']}"] = target
+        verified = {f"raw/refs/{entry['path']}": entry["sha256"] for _,entry in refs}
         for destination, tables in ((full,{**all_files,**raw}),
                                     (light,{k:v for k,v in all_files.items() if not k.endswith(".npz")})):
             records = []
             tmp = destination.with_suffix(".tmp.zip")
             with zipfile.ZipFile(tmp,"w",compression=zipfile.ZIP_DEFLATED,compresslevel=3,allowZip64=True) as z:
                 for name, file in tables.items():
-                    z.write(file,name)
-                    records.append((name,sha256(file),file.stat().st_size))
+                    digest = hashlib.sha256()
+                    info = zipfile.ZipInfo.from_file(file,name)
+                    info.compress_type = raw_compression if name.startswith("raw/") else zipfile.ZIP_DEFLATED
+                    info._compresslevel = 3
+                    expected_size = info.file_size
+                    size = 0
+                    with file.open("rb") as source, z.open(info,"w",force_zip64=True) as packed:
+                        for chunk in iter(lambda:source.read(1024*1024),b""):
+                            digest.update(chunk)
+                            packed.write(chunk)
+                            size += len(chunk)
+                    checksum = digest.hexdigest()
+                    if size != expected_size or (name in verified and checksum != verified[name]):
+                        raise RuntimeError(f"Файл изменился при экспорте: {name}")
+                    records.append((name,checksum,size))
                 payload = "path,sha256,bytes\n"+"\n".join(f"{n},{s},{b}" for n,s,b in records)+"\n"
                 z.writestr("manifests/files.csv",payload)
             with zipfile.ZipFile(tmp) as z:
