@@ -1,0 +1,845 @@
+"""Orchestration shared by the independent runners and the complete campaign."""
+
+from dataclasses import asdict, replace
+from pathlib import Path
+import math
+import shutil
+
+import numpy as np
+
+import EO_cfg
+from comparator_characterization.injection import build_injection_groups
+from .backend import backend_context
+from .counting import Counts, maj_table, nearest_candidates, pick_target, point_grid, rank
+from .scans import (FEATURES, Replay, Scanner, load_profile, noise_features, spread,
+                    transition_features)
+from .settings import (BUDGETS, CURRENTS, FULL, ROOT, SCHEMA, SPECS, Limits, Settings,
+                       full_plan, prepare, result_root)
+from .storage import References, Store, digest, fresh_id, lock, read_json, sha256, utc, write_json
+from .strategies import (ABLATIONS, NEURAL, STAT_MODELS, Coordinate, Models, Query,
+                         estimate_coordinate, trajectory)
+
+DEPENDENCIES = {
+    "pilot": [], "fast": ["pilot"], "current_selection": ["fast"],
+    "reference": [], "statistical": ["pilot", "reference"],
+    "neural": ["statistical"], "verification": ["maps"],
+    "scurves": ["maps"], "analysis": ["saved_data"],
+}
+
+
+def key(mode):
+    return mode[0][-1] + str(mode[1])
+
+
+def _finite(x):
+    return float(x) if math.isfinite(float(x)) else None
+
+
+def _lut_hashes(prep):
+    return {k: sha256(v.source_path) for k,v in {**prep["thresholds"],**prep["references"]}.items()}
+
+
+def _reference_spec(mode, settings, limits, prep, backend_kind):
+    spec = SPECS[mode[0]]
+    fixed = spec.fixed_threshold_codes(prep["upper"][mode[0]])
+    defaults = dict(EO_cfg.DEFAULT_FIELD_VALUES)
+    for name in ("DAC_CMP_A","DAC_CMP_B","DAC_CMP_C","DAC_CMP_D"):
+        defaults.pop(name,None)
+    defaults.update(DAC_CMP_VB5=limits.vb5, DAC_CMP_BIAS_LSB=mode[1],
+                    DAC_CMP_BIAS_LSB_TR=limits.bias_tr)
+    hashes = _lut_hashes(prep)
+    return dict(schema=SCHEMA, chip_id=settings.chip_id, comparator=mode[0], window=spec.name,
+                counter=spec.inferred_counter_key, fixed_thresholds=fixed, eo=defaults,
+                pixels=[list(p) for p in limits.pixels], masked=[list(p) for p in prep["masked"]],
+                grid_global=list(limits.globals), grid_local=list(limits.trims),
+                repeats=settings.full_repeats, exposure_s=settings.exposure_s,
+                settling_s=settings.threshold_settling_s, injection="disabled",
+                measurement_fclk_mhz=prep["config"].measurement_fclk_mhz,
+                main_fclk_mhz=prep["config"].main_fclk_mhz, pixel_gain=limits.gain,
+                pixel_preset=prep["document"]["pixel_preset"],
+                decoder="native/LFSR16/left/stops_at_maximum",
+                decoder_hash=sha256(ROOT/"lfsr_decoder.py"),
+                lut={k: v for k,v in hashes.items() if k.startswith("DAC_CMP_")},
+                bad_pixel_file=sha256(prep["bad_pixel_mask"]) if prep["bad_pixel_mask"] else None,
+                source=backend_kind)
+
+
+class Campaign:
+    def __init__(self, path, root, doc, store, backend, prep, settings, limits):
+        self.path, self.root, self.doc, self.store = path, root, doc, store
+        self.settings, self.limits, self.prep, self.backend = settings, limits, prep, backend
+        self.refs = References(root)
+        self.scanner = Scanner(backend,store,prep,settings,limits,self.progress)
+        self.pixels = self.scanner.pixels
+        if not self.pixels:
+            raise ValueError("Все пиксели маскированы")
+        self.base = np.full(len(self.pixels),16)
+        self._models = None
+
+    @property
+    def models(self):
+        if self._models is None:
+            self._models = Models()
+        return self._models
+
+    def save(self):
+        write_json(self.path/"metadata"/"campaign.json",self.doc)
+
+    def stage(self, name, function, *args):
+        self.doc["stages"][name] = dict(status="running", utc=utc())
+        self.save()
+        print(f"[{self.path.name}] {name}",flush=True)
+        try:
+            result = function(*args)
+        except BaseException as error:
+            self.doc["stages"][name] = dict(status="interrupted",utc=utc(),error=str(error))
+            self.save()
+            raise
+        self.doc["stages"][name] = dict(status="complete",utc=utc())
+        self.save()
+        return result
+
+    def checkpoint(self,name):
+        """Publish thematic previews at major phase boundaries."""
+        done = self.doc.setdefault("previews",{})
+        if not self.settings.generate_plots or done.get(name,{}).get("status")=="complete":
+            return
+        from .analysis import analyze
+        try:
+            analyze(self.path,self.root,replace(self.settings,export_analysis_archive=False))
+        except Exception as error:
+            done[name] = dict(status="interrupted",error=str(error),utc=utc())
+            print(f"Предварительные рисунки {name}: {error}",flush=True)
+        else:
+            done[name] = dict(status="complete",utc=utc(),path="figures")
+            print(f"Промежуточные результаты {name}: {self.path / 'figures'}",flush=True)
+        self.save()
+
+    def progress(self, name, mode, code, repeat, done, total, eta):
+        planned = self.doc.get("progress_stages",{})
+        failures = self.store.db.execute(
+            "SELECT count(*) FROM attempts WHERE status IN ('failed','uncertain')").fetchone()[0]
+        macro = sum(v["status"]=="complete" for v in self.doc["stages"].values())
+        rate = (total-done)/eta if eta>0 else None
+        print(f"{mode[0]}/{mode[1]} {name} G={code}, R={repeat}: сохранено "
+              f"{done}/{total}, этапов {macro}/{planned.get('n_stages','?')}, "
+              f"ошибок кампании {failures}, ETA скана {eta/60:.1f} мин",flush=True)
+        write_json(self.path/"metadata"/"progress.json", dict(
+            phase=name, comparator=mode[0], bias_code=mode[1], global_code=code,
+            repeat=repeat, committed=done, total=total, remaining=total-done, eta_s=eta,
+            group_shots_per_s=rate, saved_stages=macro, planned_stages=planned.get("n_stages"),
+            failed_or_uncertain_campaign=failures, utc=utc(), source=self.backend.kind))
+
+    def mode_ref(self, mode):
+        return _reference_spec(mode,self.settings,self.limits,self.prep,self.backend.kind)
+
+    def require(self, modes):
+        if self.settings.reference_policy != "require":
+            return
+        missing = [key(m) for m in modes if not self.refs.lookup(self.mode_ref(m))]
+        if missing:
+            raise FileNotFoundError("Нет завершенных совместимых эталонов: "
+                                    + ", ".join(missing) + ". Полный скан по require не запущен.")
+
+    def full(self, mode):
+        name = f"reference/{key(mode)}"
+        compatibility = self.mode_ref(mode)
+        existing = self.store.get(name)
+        if existing and self.refs.valid(existing[0]):
+            return existing[0]
+        if self.settings.reference_policy in ("reuse","require"):
+            previous = self.refs.lookup(compatibility)
+            if previous:
+                self.store.put(name, previous)
+                return previous
+        self.require((mode,))
+        doc = self.doc
+        path = self.refs.candidate(mode,self.settings.chip_id,doc["id"],compatibility)
+        self.store.put(f"pending/{key(mode)}",
+                       dict(path=path.relative_to(self.refs.root).as_posix(),compatibility=compatibility))
+        if self.settings.mode.startswith("full"):
+            self.pilot(mode)
+        with Store(path) as store:
+            n_shots = len(self.limits.trims)*len(self.limits.globals)*self.settings.full_repeats
+            if store.get("seal") is None:
+                scan = Scanner(self.backend,store,self.prep,self.settings,self.limits,self.progress)
+                for k in self.limits.trims:
+                    scan.scan(f"full/{k:02d}",mode,np.full(len(self.pixels),k),self.limits.globals,
+                              self.settings.full_repeats,profile=False)
+                expected = {(g,r) for g in self.limits.globals for r in range(self.settings.full_repeats)}
+                for k in self.limits.trims:
+                    if store.present(f"full/{k:02d}") != expected:
+                        raise RuntimeError(f"Эталон {mode} неполон на NUM {k}")
+                if store.db.execute("PRAGMA quick_check").fetchone()[0] != "ok":
+                    raise RuntimeError("Нарушена целостность базы эталона")
+                if store.db.execute("SELECT COUNT(*) FROM shots WHERE sample_count!=?",
+                                    (len(self.pixels),)).fetchone()[0]:
+                    raise RuntimeError("Неполный размер кадра эталона")
+                store.put("seal",dict(compatibility=compatibility,n_shots=n_shots))
+        previous = self.refs.publish(path,compatibility,n_shots,doc["id"])
+        self.store.put(name,previous)
+        return previous
+
+    def pilot(self, mode):
+        slug = key(mode)
+        saved = self.store.get(f"pilot/{slug}")
+        if saved:
+            return saved
+        p = self.scanner.bounded(f"pilot/{slug}/noise16",mode,self.base,
+                                 self.limits.pilot_points,self.settings.fast_repeats)
+        f = noise_features(p)
+        means, _, _ = p.aggregate()
+        g = np.where(np.isfinite(means),means,-1.)
+        k = np.argmax(g,axis=0)
+        peaks = p.voltage[k]
+        strict = np.isfinite(f["center"])
+        positive = g.max(0)>0
+        centers = f["center"][strict] if np.any(strict) else peaks[positive]
+        median = np.median(centers) if len(centers) else np.nan
+        volts = self.prep["voltage"][mode[0]]
+        metadata = dict(mode=mode, positive=int(positive.sum()), resolved=int(strict.sum()),
+                        typical_center=_finite(median), fallback_peak_only=not strict.any(),
+                        source=self.backend.kind)
+        if math.isfinite(median):
+            grid = nearest_candidates(volts,self.limits.globals,median,3)
+            metadata["functional"] = self.check_window(mode,self.base,grid,f"pilot/{slug}/window")
+            p1 = self.scanner.scan(f"pilot/{slug}/settling_1",mode,self.base,grid,2)
+            p2 = self.scanner.scan(f"pilot/{slug}/settling_control",mode,self.base,grid,2,
+                                   settle=self.limits.control_delay_s)
+            metadata["settling"] = self.compare_counts(p1,p2,kind="1ms_vs_control")
+            defects = [label for label in ("functional","settling")
+                       if metadata[label]["status"] != "consistent_at_sampled_points"]
+            if defects:
+                print(f"{mode[0]}/{mode[1]}: пилот требует проверки ({', '.join(defects)})",flush=True)
+        else:
+            metadata.update(functional={"status":"unresolved_no_positive_counts"},
+                            settling={"status":"no_tested_signal"})
+        self.store.put(f"pilot/{slug}",metadata,**f)
+        return metadata,f
+
+    def check_window(self, mode, trim, grid, name, *, pixels=None, amplitude=None, tile=()):
+        spec = SPECS[mode[0]]
+        endpoint = self.prep["upper"][mode[0]]
+        lut = self.prep["thresholds"][spec.upper_threshold_dac]
+        target = lut.lookup(endpoint).voltage - self.limits.upper_probe_mv/1000
+        alt = lut.voltage_to_nearest_dac_code(target)
+        if alt == endpoint:
+            return {"status":"no_alternate_lut_endpoint", "counter":spec.inferred_counter_key}
+        a = dict(pixels=pixels, amplitude=amplitude, tile=tile, signal=amplitude is not None)
+        first = self.scanner.scan(name+"/upper",mode,trim,grid,2,**a)
+        second = self.scanner.scan(name+"/alternate",mode,trim,grid,2,upper=alt,**a)
+        return dict(self.compare_counts(first,second,kind="functional_window"),
+                    upper=endpoint, alternate=alt, counter=spec.inferred_counter_key)
+
+    def compare_counts(self, first, second, *, kind):
+        a,se_a,_ = first.aggregate()
+        b,se_b,_ = second.aggregate()
+        valid = np.isfinite(a)&np.isfinite(b)&(np.maximum(a,b)>0)
+        if not valid.any():
+            return dict(status="unresolved_no_positive_pairs",kind=kind,n_pairs=0)
+        delta = np.abs(a-b)
+        se = np.nan_to_num(np.hypot(se_a,se_b))
+        unstable = delta > np.maximum(3*se+2, self.limits.upper_tolerance_relative*np.maximum(a,b))
+        proportion = float(unstable[valid].mean())
+        return dict(kind=kind, status="inspect_instability" if proportion > .15 else "consistent_at_sampled_points",
+                    n_pairs=int(valid.sum()), fraction_unstable=proportion,
+                    median_abs_count_delta=float(np.median(delta[valid])))
+
+    def target(self, comp):
+        saved = self.store.get(f"target/{comp}")
+        if saved:
+            return saved[0]["nominal"]
+        meta,_ = self.pilot((comp,600))
+        typical = meta["typical_center"]
+        nominal = None
+        g = None
+        if typical is not None:
+            v = self.prep["voltage"][comp]
+            g = nearest_candidates(v,self.limits.globals,typical,1)[0]
+            nominal = float(v[g])
+        self.store.put(f"target/{comp}",dict(nominal=nominal,reference_bias=600,global_code=g,
+                                           source="paid_NUM16_pilot_fixed_across_currents"))
+        return nominal
+
+    def store_map(self, mode, method, codes, target, nominal, **extra):
+        codes = np.asarray(codes,np.int16)
+        if (codes.shape != self.base.shape or np.any((codes<-1)|(codes>31))):
+            raise ValueError("Некорректная карта NUM")
+        metadata = dict(mode=mode,method=method,target=float(target),nominal=float(nominal),**extra)
+        self.store.put(f"map/{key(mode)}/{method}",metadata,codes=codes,
+                       installed=np.where(codes<0,16,codes))
+
+    def fast(self, mode):
+        slug = key(mode)
+        if self.store.get(f"fast_done/{slug}"):
+            return
+        nominal = self.target(mode[0])
+        self.pilot(mode)
+        if nominal is None:
+            self.store.put(f"fast_done/{slug}",dict(status="no_paid_nominal_target",mode=mode))
+            return
+        self.store_map(mode,"initial",self.base,nominal,nominal)
+        volts = self.prep["voltage"][mode[0]]
+        grid = nearest_candidates(volts,self.limits.globals,nominal,self.limits.candidate_points)
+        fixed = min(grid,key=lambda i: abs(volts[i]-nominal))
+        means = np.full((len(self.pixels),32,len(grid)),np.nan)
+        sem = means.copy()
+        sat = np.zeros_like(means,dtype=int)
+        for t in self.limits.trims:
+            p = self.scanner.scan(f"fast/{slug}/counts/{t:02d}",mode,np.full(len(self.pixels),t),
+                                  grid,self.settings.fast_repeats)
+            mu, se, _ = p.aggregate(allow_saturation=True)
+            means[:,t],sem[:,t],sat[:,t] = mu.T,se.T,p.saturated.sum(axis=1).T
+        count = Counts(means,sat,sem)
+        ranks,votes,positive,ambiguous,orders,saturated = maj_table(count,grid,volts[list(grid)],nominal)
+        f = grid.index(fixed)
+        self.store_map(mode,"maj_original",votes[:,f],nominal,nominal,
+                       count_points=1, global_grid=[fixed])
+        abstain = np.where(positive[:,f],votes[:,f],-1)
+        self.store_map(mode,"maj_abstain",abstain,nominal,nominal,count_points=1,global_grid=[fixed])
+        chosen = pick_target(ranks,self.limits.auto_limit_mv)
+        if chosen is not None:
+            j = grid.index(chosen)
+            self.store_map(mode,"maj_auto",np.where(positive[:,j],votes[:,j],-1),volts[chosen],
+                           nominal,count_points=len(grid),global_grid=grid)
+        development = np.array([((c-16)//4+r//4)%2 == 0 for c,r in self.pixels])
+        if development.any() and (~development).any():
+            subset = Counts(*(z[development] for z in (means,sat,sem)))
+            rows,*_ = maj_table(subset,grid,volts[list(grid)],nominal)
+            split = pick_target(rows,self.limits.auto_limit_mv)
+            if split is not None:
+                j = grid.index(split)
+                self.store_map(mode,"maj_auto_holdout",np.where(positive[:,j],votes[:,j],-1),
+                               volts[split],nominal,count_points=len(grid),global_grid=grid,
+                               evaluation_px=np.flatnonzero(~development).tolist())
+        self.store.put(f"count_ranking/{slug}",dict(mode=mode,nominal=nominal,chosen=chosen,rows=ranks),
+                       votes=votes,positive=positive,ambiguous=ambiguous,saturated=saturated)
+        representative = "maj_abstain"
+        for n,names in ((2,("sum","peak","center","balance")),
+                        (3,("center","local_peak")),(5,("center","local_peak"))):
+            where = point_grid(volts,grid,nominal,n)
+            if where is None:
+                continue
+            which = [grid[j] for j in where]
+            q = Counts(means[:,:,where],sat[:,:,where],sem[:,:,where])
+            for scoring in names:
+                order,support,amb = rank(q,volts[which],nominal,scoring,.10)
+                method = f"count{n}_{scoring}"
+                self.store_map(mode,method,order[:,0],nominal,nominal,count_points=n,
+                               global_grid=which)
+                self.store.put(f"count_flags/{slug}/{method}",dict(mode=mode),order=order,
+                               support=support,ambiguous=amb)
+                if method == "count2_center":
+                    representative = method
+        candidates = orders[:,:,f].copy()
+        candidates[~positive[:,f],0] = 16
+        selected = ~positive[:,f] | ambiguous[:,f] | saturated[:,f]
+        self.refine(mode,"maj_refined",abstain,candidates,selected,nominal,minimum=self.limits.rescue_candidates)
+        map_name = f"map/{slug}/{representative}"
+        md,data = self.store.get(map_name)
+        use,_ = self.refine(mode,"count2_reserve16",data["codes"],None,data["codes"]<0,nominal,minimum=1)
+        if np.any(data["codes"]<0):
+            self.stat_reserve(mode,representative,data["codes"],use,nominal)
+        pilot_trim = self.store.get(f"map/{slug}/count2_reserve16")[1]["installed"]
+        pilot = self.scanner.bounded(f"current_pilot/{slug}",mode,pilot_trim,self.limits.verify_points,
+                                    self.settings.fast_repeats,center=nominal,prior_halfwidth=35.)
+        self.store.put(f"current_pilot/{slug}",dict(mode=mode,target=nominal,method="count2_reserve16"),
+                       **noise_features(pilot))
+        self.store.put(f"fast_done/{slug}",dict(status="complete",mode=mode))
+
+    def refine(self, mode, method, provisional, candidates, selected, target, *, minimum):
+        q = Query(self.scanner,mode,target,f"fast/{key(mode)}/{method}",Coordinate(target,1))
+        codes = np.array(provisional,dtype=int)
+        purchased = np.zeros(len(codes),int)
+        best = np.full(len(codes),np.inf)
+        results = np.full((len(codes),minimum),np.nan)
+        attempted = np.full((len(codes),minimum),-1)
+        active = selected.copy()
+        for round_id in range(minimum):
+            i = np.flatnonzero(active)
+            if not len(i):
+                break
+            c = np.full(len(i),16) if candidates is None else candidates[i,round_id]
+            # Do not retry NUM 16 when it is also the next ranked code.
+            if round_id:
+                keep = c != attempted[i,0]
+                i,c = i[keep],c[keep]
+            if not len(i):
+                break
+            res = q(round_id+1,i,c)
+            results[i,round_id] = res["center"]
+            attempted[i,round_id] = c
+            purchased[i] += 1
+            err = abs(res["center"]-target)
+            good = np.isfinite(err) & (err<best[i])
+            best[i[good]],codes[i[good]] = err[good],c[good]
+            active[i] &= best[i]>self.limits.tolerance_mv
+        # A count-only provisional code remains a legitimate, unconfirmed
+        # decision. A pixel with neither a positive count nor a fit abstains.
+        self.store_map(mode,method,codes,target,target,preparation="shared_count_scan",
+                       effective_queries=int(purchased.sum()))
+        self.store.put(f"refinement/{key(mode)}/{method}",dict(mode=mode),paid=attempted,
+                       threshold=results,stop=np.where(best<=self.limits.tolerance_mv,
+                                                      "tolerance","budget_or_no_reliable_fit"))
+        return codes,purchased
+
+    def coordinate(self, mode, nominal):
+        name = f"coordinate/{key(mode)}"
+        saved = self.store.get(name)
+        if saved:
+            docs = saved[0]
+        else:
+            _, docs = estimate_coordinate(self.scanner,mode,nominal,self.models,
+                                          f"pilot/{key(mode)}")
+            self.store.put(name,dict(mode=mode,**docs))
+        return Coordinate(docs["origin_mv"],docs["sign"]) if docs["status"]=="compatible" else None
+
+    def stat_reserve(self, mode, basis, original, reserve, nominal):
+        coord = self.coordinate(mode,nominal)
+        if coord is None:
+            self.store.put(f"skip/{key(mode)}/count_stat_reserve",
+                           dict(reason="incompatible_coordinate",mode=mode))
+            return
+        q = Query(self.scanner,mode,nominal,f"fast/{key(mode)}/count_stat_reserve",coord)
+        meta,data = trajectory(self.models,"stat_distance",q,mode,nominal,coord,
+                               self.limits.tolerance_mv,selected_pixels=np.flatnonzero(original<0))
+        c = reserve.copy()
+        if len(data["choices"]):
+            observed = data["choices"][-1]
+            c[observed>=0] = observed[observed>=0]
+        self.store_map(mode,"count_stat_reserve",c,nominal,nominal,preparation=basis,
+                       effective_queries=int((data["paid"]>=0).sum()))
+        self.store.put(f"trace/{key(mode)}/live/count_stat_reserve",
+                       dict(meta,mode=mode,method="count_stat_reserve",target=nominal,
+                            comparison="count_abstention_only"),**data)
+
+    def optimal_current(self, comp):
+        saved = self.store.get(f"selected_current/{comp}")
+        if saved:
+            return saved[0]["bias_code"]
+        ranked = []
+        for current in CURRENTS:
+            entry = self.store.get(f"current_pilot/{key((comp,current))}")
+            if not entry:
+                continue
+            meta, f = entry
+            trim = self.store.get(f"map/{key((comp,current))}/count2_reserve16")[1]["codes"]
+            error = np.where(trim>=0,abs(f["center"]-meta["target"]),np.nan)
+            usable = np.isfinite(error)
+            if not usable.any():
+                continue
+            n = len(self.limits.pixels)
+            count = np.count_nonzero(error<=self.limits.tolerance_mv)
+            missing = n-int(usable.sum())
+            rmse = float(np.sqrt(np.mean(error[usable]**2)))
+            width = float(np.median(f["width"][usable]))
+            edge = int(np.count_nonzero((trim==0)|(trim==31)))
+            sat = int(np.sum(f["saturated"]))
+            ranked.append(dict(bias_code=current, target=meta["target"], algorithm=meta["method"],
+                               hits_2=int(count), missing=missing, rmse_mv=rmse, width_mv=width,
+                               n_edge=edge, n_saturated=sat, population=n))
+        ranked.sort(key=lambda r:(-r["hits_2"],r["missing"],r["rmse_mv"],r["n_edge"],
+                                  r["n_saturated"],r["width_mv"],r["bias_code"]))
+        selection = ranked[0]["bias_code"] if ranked else 600
+        self.store.put(f"selected_current/{comp}",dict(bias_code=selection, rows=ranked,
+                       status="paid_fixed_target_pilot" if ranked else "no_eligible_pilot_nominal_only"))
+        return selection
+
+    def compare_models(self, mode, methods, reference):
+        slug = key(mode)
+        nominal = self.target(mode[0])
+        if nominal is None:
+            self.store.put(f"skip/{slug}/models",dict(reason="no_paid_nominal_target",mode=mode))
+            return
+        coord = self.coordinate(mode,nominal)
+        if coord is None:
+            self.store.put(f"skip/{slug}/models",dict(reason="incompatible_coordinate",mode=mode))
+            return
+        self.store_map(mode,"initial",self.base,nominal,nominal)
+        with Store(self.refs.path_for(reference),read_only=True) as raw:
+            replay = Replay(raw,self.prep,self.settings,self.limits)
+            for status in ("live","offline"):
+                controls = (tuple(dict.fromkeys((*methods,*ABLATIONS)))
+                            if status == "offline" and "stat_distance" in methods else methods)
+                for method in controls:
+                    name = f"trace/{slug}/{status}/{method}"
+                    existing = self.store.get(name)
+                    if existing:
+                        if status == "live" and not self.store.get(f"map/{slug}/{method}"):
+                            self.model_map(mode,method,nominal,existing[1])
+                        continue
+                    with Store(":memory:") as temporary:
+                        sc = (self.scanner if status == "live" else
+                              Scanner(replay,temporary,self.prep,self.settings,self.limits))
+                        q = Query(sc,mode,nominal,f"models/{slug}/{status}/{method}",coord)
+                        meta,data = trajectory(self.models,method,q,mode,nominal,coord,
+                                               self.limits.tolerance_mv,stop=method not in ABLATIONS)
+                        if status == "offline":
+                            meta["simulated_exposures"] = temporary.db.execute(
+                                "SELECT COUNT(*) FROM shots").fetchone()[0]
+                    self.store.put(name,dict(meta,mode=mode,method=method,target=nominal,
+                                             tolerance=self.limits.tolerance_mv,status=status),**data)
+                    if status == "live":
+                        self.model_map(mode,method,nominal,data)
+
+    def model_map(self,mode,method,nominal,data):
+        if len(data["choices"]):
+            self.store_map(mode,method,data["choices"][-1],nominal,nominal,
+                           effective_queries=int((data["paid"]>=0).sum()))
+
+    def maps(self, mode):
+        return [self.store.get(x) for x in self.store.names(f"map/{key(mode)}/")]
+
+    def verify(self, mode):
+        for meta, array in self.maps(mode):
+            slug = key(mode)
+            method = meta["method"]
+            alias = f"verify_map/{slug}/{method}"
+            codes = array["installed"]
+            checksum = digest(codes.tolist())[:16]
+            path = f"verification/{slug}/{checksum}"
+            self.store.put(alias,dict(mode=mode,method=method,ref=path))
+            if self.store.get(path):
+                continue
+            usable = self.scanner.bounded(path,mode,codes,self.limits.verify_points,
+                                          self.settings.verification_repeats,
+                                          center=meta["nominal"],prior_halfwidth=45.)
+            self.store.put(path,dict(mode=mode,map_digest=checksum),**noise_features(usable))
+
+    def signal(self, mode, methods=None):
+        comp = mode[0]
+        slug = key(mode)
+        if not self.maps(mode):
+            baseline = self.target(comp)
+            if baseline is not None:
+                self.store_map(mode,"initial",self.base,baseline,baseline)
+        groups = build_injection_groups(self.pixels,self.limits.tile_pattern)
+        lookup = self.prep["voltage"][comp]
+        for meta,data in self.maps(mode):
+            if methods is not None and meta["method"] not in methods:
+                continue
+            checksum = digest(data["installed"].tolist())[:16]
+            path = f"signal/{slug}/{checksum}"
+            self.store.put(f"signal_map/{slug}/{meta['method']}",dict(ref=path,**meta))
+            if self.store.get(path):
+                continue
+            trim = data["installed"]
+            self.verify_one(mode,meta,trim,checksum)
+            fitted = self.store.get(f"verification/{slug}/{checksum}")[1]["center"]
+            features, window = [], []
+            for group in groups:
+                pix = group.active_pixels
+                ix = np.array([self.scanner.index[p] for p in pix])
+                center = fitted[ix]
+                for a,pulse in enumerate(self.prep["pulses"]):
+                    g = self.signal_grid(mode,lookup,meta["nominal"],center)
+                    if not g:
+                        continue
+                    name = f"{path}/q{a}/{group.group_id}"
+                    common = dict(pixels=pix,amplitude=a,tile=pix)
+                    bg, sig = self.signal_profile(name,mode,trim,g,common,lookup,center)
+                    # Compare near the observed transition and plateau on one
+                    # representative injection phase at each amplitude.
+                    if group == groups[0]:
+                        avg,_,_ = sig.aggregate()
+                        value = np.max(np.where(np.isfinite(avg),avg,-1),axis=1)
+                        j = np.argsort(abs(value-.5*max(0,value.max())),kind="stable")[:3]
+                        d = self.check_window(mode,trim,tuple(sig.codes[j]),name+"/window",**common)
+                        window.append(dict(amplitude=a,**d))
+                    fit = transition_features(sig,bg,center,self.prep["nominal_n"])
+                    for j,side,half,width,plateau,ratio,points,status in fit:
+                        features.append((int(ix[j]),a,side,half,width,plateau,ratio,points,
+                                         0 if status=="ok" else 1 if status=="unresolved_crossing" else 2))
+            self.store.put(path,dict(mode=mode, window=window, pulses=list(self.prep["pulses"]),
+                                     nominal_n=self.prep["nominal_n"], exposure_s=self.settings.exposure_s,
+                                     frequency_khz=self.prep["config"].pwm_frequency_khz,
+                                     high_time_ns=self.prep["config"].pwm_high_time_ns),
+                           results=np.asarray(features,dtype=float).reshape(-1,9))
+
+    def verify_one(self,mode,meta,trim,checksum):
+        path = f"verification/{key(mode)}/{checksum}"
+        if self.store.get(path):
+            return
+        p = self.scanner.bounded(path,mode,trim,self.limits.verify_points,
+                                 self.settings.verification_repeats,center=meta["nominal"],
+                                 prior_halfwidth=45.)
+        self.store.put(path,dict(mode=mode,map_digest=checksum),**noise_features(p))
+
+    def signal_grid(self,mode,lookup,nominal,center):
+        valid = center[np.isfinite(center)]
+        mid = np.median(valid) if valid.size else nominal
+        available = np.array(self.limits.globals)
+        codes = available[np.isfinite(lookup[available]) & (abs(lookup[available]-mid)<90)]
+        return tuple(sorted(codes,key=lambda g:(lookup[g],g)))
+
+    def signal_profile(self,name,mode,trim,grid,common,volts,center):
+        limit = self.limits.signal_points
+        r = self.limits.signal_repeats
+        g = spread(grid,max(3,limit//2))
+        bg = self.scanner.scan(name+"/bg",mode,trim,g,r,**common)
+        sig = self.scanner.scan(name+"/sig",mode,trim,g,r,signal=True,**common)
+        preserve = limit-len(g)
+        other = np.array([k for k in grid if k not in g])
+        known,_,_ = sig.aggregate()
+        base,_,_ = bg.aggregate()
+        potential = []
+        for j,c in enumerate(center):
+            for side in (-1,1):
+                accept = ((sig.voltage-c)*side > 0) & np.isfinite(known[:,j]) & np.isfinite(base[:,j])
+                selected = np.flatnonzero(accept)
+                if selected.size >= 2:
+                    v = known[selected,j]-base[selected,j]
+                    peak = max(0.,max(v))
+                    if peak > 25:
+                        crossings = np.flatnonzero((v[:-1]-.5*peak)*(v[1:]-.5*peak)<0)
+                        potential.extend(.5*(sig.voltage[selected[crossings]]+sig.voltage[selected[crossings+1]]))
+        if len(other) and preserve:
+            if potential:
+                distance = abs(volts[other,None]-np.asarray(potential)).min(1)
+                fine = other[np.argsort(distance,kind="stable")[:preserve]]
+            else:
+                fine = spread(other,preserve)
+            bg = bg.combine(self.scanner.scan(name+"/bg_fine",mode,trim,fine,r,**common))
+            sig = sig.combine(self.scanner.scan(name+"/sig_fine",mode,trim,fine,r,signal=True,**common))
+        return bg,sig
+
+    def import_maps(self, mode, source):
+        printed = []
+        signature = self.doc["physical_signature"]
+        if not source or not (source/"raw"/"campaign.sqlite").is_file():
+            return printed
+        origin = read_json(source/"metadata"/"campaign.json")
+        if origin is None or origin["physical_signature"] != signature:
+            raise ValueError(f"Исходные карты кампании {source.name} несовместимы")
+        with Store(source/"raw"/"campaign.sqlite",read_only=True) as db:
+            for name in db.names(f"map/{key(mode)}/"):
+                meta,data = db.get(name)
+                self.store.put(name,dict(meta, origin_campaign=source.name),**data)
+                printed.append(meta["method"])
+        return printed
+
+    def execute(self, mode, currents, source=None):
+        comp = self.settings.single_comparator
+        n_single = len(currents)
+        totals = {"fast":39,"full_single":n_single,"full_all":18,
+                  "verification":n_single,"scurves":n_single,"semifull":None,
+                  "allinclusive":93,"statistical":3*n_single,"neural":3*n_single}
+        self.doc["progress_stages"] = dict(n_stages=totals[mode])
+        if mode in ("full_single","full_all"):
+            modes = full_plan(comp if mode == "full_single" else None,currents)
+            self.require(modes)
+            for m in modes:
+                self.stage(f"reference/{key(m)}",self.full,m)
+            self.checkpoint("reference")
+            return
+        if mode in ("verification","scurves"):
+            for m in full_plan(comp,currents):
+                imported = self.import_maps(m,source)
+                if mode == "verification" and not imported:
+                    self.store.put(f"skip/{key(m)}/verification",dict(mode=m,reason="no_saved_map"))
+                    continue
+                self.stage(f"{mode}/{key(m)}",self.verify if mode == "verification" else self.signal,m)
+            if mode == "verification" and not self.store.names("map/"):
+                raise FileNotFoundError("Нет карт выбранного компаратора. Сначала выполните fast или укажите кампанию с картами.")
+            return
+        if mode in ("fast","semifull","allinclusive"):
+            for m in FULL:
+                self.stage(f"fast/{key(m)}",self.fast,m)
+            for c in SPECS:
+                self.stage(f"current_selection/{c}",self.optimal_current,c)
+            self.doc["verification_mode"] = "common_nominal_center_bounded_independent_repeats"
+            self.checkpoint("fast_and_current_pilot")
+            if mode == "fast":
+                for m in FULL:
+                    self.stage(f"verification/{key(m)}",self.verify,m)
+                return
+        if mode == "semifull":
+            optimum = self.optimal_current(comp)
+            modes = tuple(dict.fromkeys([(comp,600),(comp,optimum)]))
+            self.doc["semifull_reference_plan"] = dict(modes=modes, optimum=optimum,
+                                                       deduplicated=optimum==600)
+            signal_keep = ("initial","maj_original","maj_auto","count2_reserve16",*STAT_MODELS,*NEURAL)
+            signal_modes = tuple(dict.fromkeys([*((c,self.optimal_current(c)) for c in SPECS),*modes]))
+            self.doc["progress_stages"] = dict(n_stages=39+2*len(modes)+len(signal_modes))
+        elif mode == "allinclusive":
+            modes, signal_modes = FULL,FULL
+            signal_keep = ("initial","maj_original","maj_auto","count2_reserve16",*STAT_MODELS,*NEURAL)
+        else:
+            modes = full_plan(comp,currents)
+            signal_modes,signal_keep = (),()
+        self.doc["measurement_plan"] = dict(reference_modes=modes, signal_modes=signal_modes,
+                                            signal_algorithms=signal_keep)
+        self.save()
+        self.require(modes)
+        for m in modes:
+            self.stage(f"reference/{key(m)}",self.full,m)
+        self.checkpoint("reference")
+        methods = STAT_MODELS + (NEURAL if mode != "statistical" else ())
+        for m in modes:
+            entry = self.store.get(f"reference/{key(m)}")[0]
+            self.stage(f"models/{key(m)}",self.compare_models,m,methods,entry)
+        self.checkpoint("models")
+        for m in FULL if mode in ("allinclusive","semifull") else modes:
+            self.stage(f"verification/{key(m)}",self.verify,m)
+        if signal_modes:
+            self.checkpoint("verification")
+        for m in signal_modes:
+            self.stage(f"scurves/{key(m)}",self.signal,m,signal_keep)
+
+
+def read_campaigns(root):
+    paths = sorted((root/"campaigns").glob("*/metadata/campaign.json"),reverse=True)
+    return [(p.parent.parent,read_json(p)) for p in paths]
+
+
+def _config_signature(settings,limits,prep,kind,currents):
+    t = _reference_spec(("CMP_B",600),settings,limits,prep,kind)
+    physical = digest(dict(t, signal_lut=_lut_hashes(prep),
+                           all_fixed={c:SPECS[c].fixed_threshold_codes(prep["upper"][c]) for c in SPECS},
+                           native_code={k:sha256(ROOT/k) for k in (
+                               "EO_cfg.py","configuration.py","lfsr_decoder.py","pixel_matrix.py",
+                               "comparator_characterization/hardware.py",
+                               "comparator_characterization/injection.py")},
+                           signal_protocol=list(settings.scurve_amplitudes_mv),
+                           signal_nominal=prep["nominal_n"]))
+    options = asdict(settings)
+    for k in ("results_dir","resume","generate_plots","export_analysis_archive"):
+        options.pop(k)
+    if settings.mode in ("fast","full_all","allinclusive"):
+        options.pop("single_comparator")
+    code = {p.relative_to(ROOT).as_posix():sha256(p)
+            for p in (ROOT/"calibration_campaign").rglob("*.py")}
+    return physical,digest(dict(physical=physical,options=options,limits=asdict(limits),
+                                modes=list(currents),code=code,
+                                models=sha256(ROOT/"MODEL_MANIFEST.csv")))
+
+
+def _new_campaign(root,settings,limits,prep,kind,physical,signature):
+    name = fresh_id()
+    path = root/"campaigns"/name
+    (path/"metadata").mkdir(parents=True)
+    doc = dict(id=name, schema=SCHEMA, created=utc(), source=kind, mode=settings.mode,
+               config=asdict(settings), limits=asdict(limits), signature=signature,
+               physical_signature=physical, stages={}, dependencies=DEPENDENCIES,
+               acquisition_status="pending", analysis_status="pending", pixels=limits.pixels,
+               masked=prep["masked"], active_pixels=[p for p in limits.pixels if p not in prep["masked"]],
+               window_specs={k:asdict(s) for k,s in SPECS.items()},
+               exposure_source=prep["document"]["exposure_source"],
+               approximate_current_unit="bias_code_plus_nominal_nA_no_traceable_calibration")
+    write_json(path/"metadata"/"campaign.json",doc)
+    inputs = path/"metadata"/"luts"
+    inputs.mkdir()
+    for k,lut in {**prep["thresholds"],**prep["references"]}.items():
+        shutil.copyfile(lut.source_path,inputs/(k+".csv"))
+    shutil.copyfile(ROOT/"MODEL_MANIFEST.csv",path/"metadata"/"MODEL_MANIFEST.csv")
+    write_json(path/"metadata"/"voltages.json",{
+        c: {"mv":[_finite(v) for v in x],"source":prep["voltage_source"][c],
+            "upper":prep["upper"][c]} for c,x in prep["voltage"].items()})
+    write_json(path/"metadata"/"protocol.json",{
+        "settings":prep["document"], "pulses":prep["pulses"],
+        "nominal_pulses":prep["nominal_n"], "threshold_settling_s":settings.threshold_settling_s,
+        "lut_sha256":_lut_hashes(prep), "target_policy":"600 NUM16 pilot, frozen across currents",
+        "auto_policy":"maximum positive coverage; fewer saturated; larger code reserve; closest nominal; code",
+        "current_policy":"hits at 2 mV, coverage, RMSE, edge codes, saturation, median width, bias code",
+        "features":"log-quadratic Gaussian lobe in voltage and bracketed signal levels", "schema":SCHEMA})
+    return path,doc
+
+
+def execute(mode, *, config=None, backend=None, limits=None, currents=CURRENTS, source_path=None):
+    """Run a measurement mode. Tests can pass the actual measurement interface."""
+    settings = replace(config or Settings.from_user(),mode=mode)
+    limits = limits or Limits()
+    settings.validate()
+    limits.validate()
+    root = result_root(settings)
+    if mode == "analysis":
+        from .analysis import analyze
+        campaigns = read_campaigns(root)
+        paths = [p for p,d in campaigns if not settings.campaign_id or d["id"]==settings.campaign_id]
+        selected = Path(source_path) if source_path else paths[0] if paths else None
+        if selected is None:
+            raise FileNotFoundError("Нет сохраненной кампании для анализа")
+        selected = selected.expanduser().resolve()
+        source_root = selected.parent.parent
+        if selected.parent.name == "campaigns" and (source_root/"references").is_dir():
+            root = source_root
+        with lock(root/".campaign.lock"):
+            analyze(selected,root,settings,update=False)
+        return selected
+    if mode in ("fast","full_all","semifull","allinclusive"):
+        currents = CURRENTS
+    if (limits != Limits() or tuple(currents)!=CURRENTS) and backend is None:
+        raise ValueError("Сокращенные сетки доступны только программному backend")
+    kind = backend.kind if backend is not None else "hardware"
+    prepared = prepare(settings,limits)
+    physical,signature = _config_signature(settings,limits,prepared,kind,currents)
+    with lock(root/".campaign.lock"):
+        found = read_campaigns(root)
+        resumed = [(p,d) for p,d in found if d["signature"]==signature and d["analysis_status"]!="complete"]
+        if settings.resume and resumed:
+            path,doc = resumed[0]
+            print(f"Продолжение {path.name}. Совместимых незавершенных кампаний: {len(resumed)}",flush=True)
+        else:
+            path,doc = _new_campaign(root,settings,limits,prepared,kind,physical,signature)
+        source = None
+        if mode in ("verification","scurves"):
+            previous = [p for p,d in found if d["physical_signature"]==physical and p!=path
+                        and (settings.campaign_id is None or p.name==settings.campaign_id)]
+            for p in previous:
+                if not (p/"raw"/"campaign.sqlite").is_file():
+                    continue
+                with Store(p/"raw"/"campaign.sqlite",read_only=True) as db:
+                    has_maps = any(db.names(f"map/{key(m)}/") for m in full_plan(settings.single_comparator,currents))
+                if has_maps:
+                    source = p
+                    break
+            if source_path:
+                source = Path(source_path)
+            if settings.campaign_id and source is None:
+                raise FileNotFoundError(f"Нет совместимых карт в {settings.campaign_id}")
+            if doc.get("map_source") and source and doc["map_source"] != source.name:
+                source = root/"campaigns"/doc["map_source"]
+            doc["map_source"] = source.name if source else None
+        metadata = path/"metadata"/"campaign.json"
+        if doc["acquisition_status"] != "complete":
+            doc["acquisition_status"] = "running"
+            write_json(metadata,doc)
+            try:
+                if settings.reference_policy == "require" and mode in (
+                        "full_single","full_all","statistical","neural"):
+                    target_comp = None if mode == "full_all" else settings.single_comparator
+                    refs = References(root)
+                    missing = [key(m) for m in full_plan(target_comp,currents)
+                               if not refs.lookup(_reference_spec(m,settings,limits,prepared,kind))]
+                    if missing:
+                        raise FileNotFoundError("Нет завершенных совместимых эталонов: "
+                                                + ", ".join(missing) + ". Полный скан по require не запущен.")
+                native_lock = (lock(ROOT/"results"/".calibration-stand.lock") if backend is None
+                               else backend_context(prepared,settings,limits,backend))
+                with native_lock:
+                    with backend_context(prepared,settings,limits,backend) as instrument:
+                        with Store(path/"raw"/"campaign.sqlite") as db:
+                            c = Campaign(path,root,doc,db,instrument,prepared,settings,limits)
+                            c.execute(mode,currents,source)
+            except BaseException as error:
+                doc["acquisition_status"] = "interrupted"
+                doc["last_error"] = str(error)
+                write_json(metadata,doc)
+                if isinstance(error,(OSError,ConnectionError)):
+                    print("При сбое УПО восстановите УПО и запустите тот же файл повторно.",flush=True)
+                raise
+            doc["acquisition_status"] = "complete"
+            doc.pop("last_error",None)
+            write_json(metadata,doc)
+        from .analysis import analyze
+        try:
+            analyze(path,root,settings,update=False)
+        except BaseException as error:
+            doc["analysis_status"] = "interrupted"
+            doc["analysis_error"] = str(error)
+            write_json(metadata,doc)
+            raise
+        doc["analysis_status"] = "complete"
+        doc.pop("analysis_error",None)
+        write_json(metadata,doc)
+    return path

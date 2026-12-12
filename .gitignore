@@ -9,6 +9,7 @@ EDM_vis.py
 
 # Fiels
 *.csv
+!MODEL_MANIFEST.csv
 test.py
 # Distribution / packaging
 .Python

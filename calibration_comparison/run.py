@@ -25,7 +25,7 @@ from comparator_characterization.models import NoiseScanSettings, get_window_spe
 from comparator_characterization.pixel_masks import normalize_bad_pixel_map
 from comparator_characterization.storage import atomic_write_json, file_sha256
 
-from .acquisition import Scanner, verify_omr
+from .acquisition import Scanner
 from .analysis import (FEATURES, analyze_scan, freeze_targets, predict_maps,
                        select_measured_maps, trim_diagnostics)
 from .config import ComparisonConfig, PROJECT_ROOT, preflight
@@ -94,9 +94,8 @@ class Experiment:
     def __init__(self,backend,store,prepared,pixels,base,cancel_event=None):
         self.backend,self.store,self.prepared=backend,store,prepared
         self.config=prepared["config"];self.pixels=pixels;self.base=base
-        self.reference=store.document.get("omr_reference")
         self.scanner=Scanner(backend,store,self.config,prepared["thresholds"],prepared["pulses"],
-                             pixels,self.reference,cancel_event)
+                             pixels,cancel_event)
         self.training=[]
         self.validation=[]
 
@@ -107,11 +106,7 @@ class Experiment:
             fclk_mhz=self.config.main_fclk_mhz,measurement_fclk_mhz=self.config.measurement_fclk_mhz,
             eo_overrides={"DAC_CMP_BIAS_LSB":int(lsb),"DAC_CMP_BIAS_LSB_TR":self.config.lsb_range_code},
             progress_callback=lambda message,percent: print(f"  reset {percent:.0f}%: {message}",flush=True))
-        state=verify_omr(self.backend.client,self.reference)
-        if self.reference is None:
-            self.reference=state;self.scanner.omr_reference=state
-            self.store.document["omr_reference"]=state
-        self.store.event("software_initialization",label=label,lsb_code=int(lsb),details=info,omr=state)
+        self.store.event("software_initialization",label=label,lsb_code=int(lsb),details=info)
         self.store.save()
 
     def scan(self,phase,lsb,window,mapping,*,tag,method="training",replicate=0,q_indices=(0,),read_pixels=None):
@@ -278,7 +273,7 @@ def run_calibration_comparison(*,config=None,results_root=None,resume="auto",can
         pixels=resolve_pixels("all")
         base=_base_pixels(config)
         noise=NoiseScanSettings(noise_repeats=config.noise_repeats,shutter_duration_s=config.shutter_s,
-            settling_time_s=0.1,counter_mode_bits=16,decode_lfsr=True,lfsr_direction="left",
+            settling_time_s=0.001,counter_mode_bits=16,decode_lfsr=True,lfsr_direction="left",
             configure_get_shot_omr=False,continue_after_pixel_read_error=True,
             empty_matrix_repeats_to_skip_remaining=None)
         with MGPDClient(config.host,config.port,timeout=config.timeout_s) as client:

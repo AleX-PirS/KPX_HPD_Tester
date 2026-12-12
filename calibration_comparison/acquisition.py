@@ -1,6 +1,5 @@
 """Serialized acquisition with sparse readout of individual transition regions."""
 from collections import defaultdict
-from dataclasses import replace
 import math
 import time
 
@@ -10,27 +9,6 @@ from comparator_characterization.hardware import ShotRequest
 from comparator_characterization.models import get_window_spec
 from .analysis import analyze_scan, point_table
 from .storage import utc
-
-
-def omr_state(client):
-    raw = [client.read_byte(address) for address in (0x20,0x21,0x22,0x23)]
-    if any(x is None for x in raw):
-        raise RuntimeError("OMR readback failed")
-    return {"raw":raw, "mode_read":(raw[0]>>5)&7, "mode_cnt":(raw[1]>>2)&1,
-            "crw":(raw[1]>>3)&1, "window":(raw[1]>>1)&1,
-            "pol_ctrl":(raw[2]>>3)&1, "pol_sw":raw[3]&1,
-            "omr_pol_bit4":(raw[0]>>4)&1,"puf":(raw[2]>>4)&1}
-
-
-def verify_omr(client, reference=None):
-    actual = omr_state(client)
-    required = {"mode_read":2,"mode_cnt":0,"crw":0,"window":1}
-    if reference:
-        required.update({k:reference[k] for k in ("pol_ctrl","pol_sw","omr_pol_bit4","puf")})
-    wrong = {k:(actual[k],v) for k,v in required.items() if actual[k]!=v}
-    if wrong:
-        raise RuntimeError(f"UPO OMR mismatch (actual,required): {wrong}. Correct UPO Load settings; Python does not rewrite its OMR image.")
-    return actual
 
 
 def inclusive(low,high,step):
@@ -84,12 +62,11 @@ def signal_regions(points, pixels, q, low, high, baselines, margin, background_f
 
 
 class Scanner:
-    def __init__(self, backend, store, config, thresholds, pulses, pixels, omr_reference, cancel_event=None):
+    def __init__(self, backend, store, config, thresholds, pulses, pixels, cancel_event=None):
         self.backend,self.store,self.config=backend,store,config
         self.thresholds,self.pulses=thresholds,pulses
         self.pixels=tuple(pixels)
         self.gain_map={p:config.gain_code for p in pixels}
-        self.omr_reference=omr_reference
         self.cancel_event=cancel_event
         self.shot_count=0
         self.elapsed_acquisition_s=0.
@@ -110,13 +87,6 @@ class Scanner:
         started_utc=utc()
         samples,result=self.backend.acquire(tuple(pixels),request)
         elapsed=time.perf_counter()-t
-        try:
-            state=verify_omr(self.backend.client,self.omr_reference)
-        except Exception as error:
-            invalid=replace(result,details={**dict(result.details),"omr_valid":False,"omr_error":str(error)})
-            self.store.shot(scan_id,kind,code,repeat,direction,request,invalid,samples,trims,elapsed,started_utc)
-            raise
-        result=replace(result,details={**dict(result.details),"omr_valid":True,"omr":state})
         self.store.shot(scan_id,kind,code,repeat,direction,request,result,samples,trims,elapsed,started_utc)
         self.shot_count+=1
         self.elapsed_acquisition_s+=elapsed
@@ -129,7 +99,6 @@ class Scanner:
         upper,_=self.thresholds[spec.upper_threshold_dac].select_upper_non_limiting_endpoint()
         self.backend.counter_key=spec.inferred_counter_key
         self.backend.configure_window(spec,upper)
-        verify_omr(self.backend.client,self.omr_reference)
         pixels=tuple(read_pixels if read_pixels is not None else self.pixels)
         pixels=self.backend.active_pixels(pixels)
         if not pixels:
@@ -238,7 +207,7 @@ class Scanner:
             active_injection_pixels=self.backend.active_pixels(self.pixels),tile_mode="tile_measurement")
         for q in context["q_indices"]:
             self.backend.configure_test_pulse_amplitude(self.pulses[q])
-            time.sleep(self.backend.settings.settling_time_s)
+            time.sleep(0.1)
             grid({c:pixels for c in coarse},f"Q{q} coarse",q=q,repeats=self.config.signal_repeats)
             points=point_table(self.store.raw_frame(scan_id),lut)
             plan,missing=signal_regions(points,pixels,q,low,high,centers,

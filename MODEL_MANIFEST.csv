@@ -1,0 +1,7 @@
+file,architecture,fold,v09_path,sha256,size
+calibration_campaign/frozen/mlp64_32_standard.npz,101-64-32-160,0,frozen/models/fold_0/mlp64_32_standard.npz,4897eaa633b99d4dda8058086a6772486b709a65a14d67c4bddf8dc53f11019a,54026
+calibration_campaign/frozen/physics_res_standard.npz,101-48-166,0,frozen/models/fold_0/physics_res_standard.npz,70db31fd2fe7f27fb5e419f4642461633cf00b02bd4b1da2d5ca5941db503948,50476
+calibration_campaign/frozen/rank_direct.npz,56-32-4,0,frozen/models/fold_0/rank_direct.npz,56a51389a3b70e3bd56beb50ad9fd13e4097ecac2ee8d99d56a9e73bcc53db6d,8287
+calibration_campaign/frozen/rank_pair.npz,56-32-16-4,0,frozen/models/fold_0/rank_pair.npz,3004a0d1a72f3368ed1a77d159d72e9bb29de5f4f9680cfcdd49d8a0f976605a,10402
+calibration_campaign/frozen/priors.npz,prior,0,frozen/prior/fold_0/priors.npz,a6899a8330daa55edc8ef9dd8dc4418713f6d37fc318f0fb87826c6faff99378,59957
+calibration_campaign/frozen/validity.npz,validity,0,frozen/prior/fold_0/validity.npz,13ff5820d7688a1f57204398f397477ffb9e5bc6dadc3ac724048c7c11ba187d,70691

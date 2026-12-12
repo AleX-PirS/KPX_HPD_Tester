@@ -1,0 +1,154 @@
+"""Physical settings, resource bounds and native stand preflight."""
+
+from dataclasses import dataclass, fields, replace
+from pathlib import Path
+import math
+import re
+
+import numpy as np
+
+from comparator_characterization.models import WINDOW_SPECS
+from comparator_characterization.injection import normalize_bad_pixel_map
+
+ROOT = Path(__file__).resolve().parents[1]
+SPECS = {s.comparator: s for s in WINDOW_SPECS.values()}
+CURRENTS = (100, 200, 300, 400, 500, 600)
+PIXELS = tuple((c, r) for r in range(32) for c in range(16, 32))
+FULL = tuple((c, i) for c in SPECS for i in CURRENTS)
+MODES = ("fast", "full_single", "full_all", "statistical", "neural", "scurves",
+         "verification", "semifull", "allinclusive", "analysis")
+TOLERANCES = (.5, 1., 2., 5.)
+BUDGETS = (2, 3, 4, 6)
+SCHEMA = 1
+
+
+@dataclass(frozen=True)
+class Settings:
+    mode: str = "semifull"
+    single_comparator: str = "CMP_D"
+    reference_policy: str = "reuse"
+    resume: bool = True
+    chip_id: str = "KPX"
+    results_dir: str | None = None
+    campaign_id: str | None = None
+    exposure_s: float = .010
+    threshold_settling_s: float = .001
+    fast_repeats: int = 3
+    full_repeats: int = 2
+    verification_repeats: int = 3
+    scurve_amplitudes_mv: tuple = (20, 40, 80)
+    generate_plots: bool = True
+    export_analysis_archive: bool = True
+
+    @classmethod
+    def from_user(cls):
+        import calibration_campaign_config as user
+        return cls(**{f.name: getattr(user, f.name.upper()) for f in fields(cls)})
+
+    def validate(self):
+        if self.mode not in MODES:
+            raise ValueError("Неизвестный режим")
+        if self.mode not in ("fast","full_all","allinclusive","analysis") and self.single_comparator not in SPECS:
+            raise ValueError("Неизвестный компаратор")
+        if self.reference_policy not in ("reuse", "refresh", "require"):
+            raise ValueError("REFERENCE_POLICY должен быть reuse, refresh или require")
+        for value in (self.chip_id, self.campaign_id):
+            if value is not None and not re.fullmatch(r"[a-zA-Z0-9][a-zA-Z_0-9-]{0,47}", value):
+                raise ValueError("Идентификаторы должны состоять из латинских букв, цифр, - и _")
+        if self.exposure_s != .010:
+            raise ValueError("Зафиксирована экспозиция УПО 0,010 с")
+        if not math.isfinite(self.threshold_settling_s) or self.threshold_settling_s < .001:
+            raise ValueError("Пауза установления должна быть не менее 0,001 с")
+        for n in (self.fast_repeats, self.full_repeats, self.verification_repeats):
+            if type(n) is not int or n < 2:
+                raise ValueError("Число повторов должно быть целым и не меньше двух")
+        if self.scurve_amplitudes_mv != (20, 40, 80):
+            raise ValueError("Протокол S-кривых задает 20, 40 и 80 мВ")
+
+
+@dataclass(frozen=True)
+class Limits:
+    # Production ranges are fixed. Smaller grids are permitted only on emulator.
+    pixels: tuple = PIXELS
+    globals: tuple = tuple(range(1024))
+    trims: tuple = tuple(range(32))
+    vb5: int = 700
+    bias_tr: int = 3
+    gain: int = 4
+    pilot_points: int = 128
+    query_points: int = 64
+    verify_points: int = 128
+    signal_points: int = 96
+    candidate_points: int = 13
+    rescue_candidates: int = 2
+    signal_repeats: int = 3
+    auto_limit_mv: float = 2.
+    control_delay_s: float = .020
+    mode_settle_s: float = .100
+    map_settle_s: float = .010
+    pulse_settle_s: float = .100
+    tile_pattern: str = "tile_4x4"
+    report_interval_s: float = 10.
+    # An upper-window pilot compares two nearby high endpoints at sampled points.
+    upper_probe_mv: float = 8.
+    upper_tolerance_relative: float = .15
+    tolerance_mv: float = 2.
+
+    def validate(self):
+        if not self.pixels or len(set(self.pixels)) != len(self.pixels) or not set(self.pixels) <= set(PIXELS):
+            raise ValueError("Недопустимый список пикселей")
+        if (len(self.trims) != len(set(self.trims)) or not {0, 16, 31} <= set(self.trims)
+                or not set(self.trims) <= set(range(32))):
+            raise ValueError("Недопустимая сетка локальных кодов")
+        if not self.globals or tuple(sorted(set(self.globals))) != self.globals or not set(self.globals) <= set(range(1024)):
+            raise ValueError("Недопустимая сетка глобальных кодов")
+        for value in (self.pilot_points, self.query_points, self.verify_points, self.signal_points,
+                      self.candidate_points):
+            if type(value) is not int or value < 3:
+                raise ValueError("Для скана требуется не менее трех точек")
+        if self.query_points > 64 or self.verify_points > 128 or self.candidate_points > 13:
+            raise ValueError("Превышен бюджет скана")
+        if not 0 <= self.rescue_candidates <= 2 or not self.tile_pattern.startswith("tile_"):
+            raise ValueError("Недопустимый бюджет уточнения или режим инжекции")
+
+
+def full_plan(comparator=None, currents=CURRENTS):
+    if comparator is not None and comparator not in SPECS:
+        raise ValueError(comparator)
+    if not set(currents) <= set(CURRENTS):
+        raise ValueError("Недопустимые коды периферийного тока")
+    return tuple((c, i) for c, i in FULL if (comparator is None or c == comparator) and i in currents)
+
+
+def result_root(settings):
+    if settings.results_dir is not None:
+        return Path(settings.results_dir).expanduser().resolve()
+    env = ROOT / ".env"
+    if env.is_file():
+        from comparator_characterization.high_level.env_paths import load_paths
+        paths = load_paths(env, project_root=ROOT)
+        if paths.results_dir:
+            return Path(paths.results_dir) / "calibration_campaign"
+    return ROOT / "results" / "calibration_campaign"
+
+
+def prepare(settings, limits):
+    """Reuse DUT LUTs and the native calibrated feasible REF-pair planner."""
+    from calibration_comparison.config import ComparisonConfig, preflight
+    prior_config = replace(ComparisonConfig(), shutter_s=settings.exposure_s,
+                           ref_steps_v=tuple(q / 1000 for q in settings.scurve_amplitudes_mv))
+    native = preflight(prior_config, ROOT)
+    voltage = {}
+    voltage_source = {}
+    upper = {}
+    for c, spec in SPECS.items():
+        lut = native["thresholds"][spec.threshold_dac]
+        lookup = [lut.lookup(k) if lut.min_code <= k <= lut.max_code else None for k in range(1024)]
+        voltage[c] = np.array([q.voltage * 1000 if q else np.nan for q in lookup])
+        voltage_source[c] = ["lut_exact" if q and q.exact_calibration_point else "lut_interpolated"
+                             if q else "volts_unavailable" for q in lookup]
+        upper[c] = native["thresholds"][spec.upper_threshold_dac].select_upper_non_limiting_endpoint()[0]
+    masks = set(normalize_bad_pixel_map(native["bad_pixel_mask"]))
+    native.update(voltage=voltage, voltage_source=voltage_source, upper=upper,
+                  masked=tuple(p for p in limits.pixels if p in masks))
+    return native

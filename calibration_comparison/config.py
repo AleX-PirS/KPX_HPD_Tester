@@ -100,7 +100,7 @@ def preflight(config=None, project_root=None):
         config.ref_steps_v, minimum_reference_code=config.ref_code_limits[0],
         maximum_reference_code=config.ref_code_limits[1], maximum_reference_step_error_v=1e-3)
     if plan.unavailable_steps_v or len(plan.selections) != len(config.ref_steps_v):
-        raise ValueError(f"Both preset REF steps must be realizable: {plan.availability}")
+        raise ValueError(f"All preset REF steps must be realizable: {plan.availability}")
     for lut in thresholds.values():
         lut.select_upper_non_limiting_endpoint()
     pwm = UpoPwmSettings(config.pwm_frequency_khz, config.pwm_high_time_ns)

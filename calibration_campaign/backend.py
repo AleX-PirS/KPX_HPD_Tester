@@ -1,0 +1,283 @@
+"""One acquisition interface for the stand and the emulator."""
+
+from contextlib import contextmanager, nullcontext
+from dataclasses import dataclass
+import time
+
+import numpy as np
+
+from .settings import SPECS
+
+VALID = 1
+SATURATED = 2
+READ_ERROR = 4
+INVALID_DECODE = 8
+RAW_PRESENT = 16
+
+
+@dataclass
+class Frame:
+    count: np.ndarray
+    raw: np.ndarray
+    flags: np.ndarray
+    details: dict
+
+    def mean_input(self, allow_saturation=False):
+        valid = (self.flags & VALID) != 0
+        if not allow_saturation:
+            valid &= (self.flags & SATURATED) == 0
+        return np.where(valid, self.count, np.nan)
+
+
+class Stand:
+    kind = "hardware"
+
+    def __init__(self, native, prep, settings, limits, sleep=time.sleep):
+        self.native = native
+        self.prep, self.settings, self.limits, self.sleep = prep, settings, limits, sleep
+        self.pixels = tuple(p for p in limits.pixels if p not in prep["masked"])
+        self.mode = self.trim = self.tile = self.threshold = self.pulse = None
+        self.window_upper = None
+        self.ops = {}
+
+    def record(self, name):
+        self.ops[name] = self.ops.get(name, 0) + 1
+
+    def configure(self, comparator, current, upper):
+        mode = (comparator, current)
+        spec = SPECS[comparator]
+        changed = mode != self.mode
+        if changed:
+            self.mode = self.trim = self.tile = self.pulse = self.threshold = None
+            self.window_upper = None
+            base = self.prep["config"]
+            self.native.initialize_standard_configuration(
+                self.limits.pixels, fclk_mhz=base.main_fclk_mhz,
+                measurement_fclk_mhz=base.measurement_fclk_mhz,
+                eo_overrides={"DAC_CMP_VB5": self.limits.vb5, "DAC_CMP_BIAS_LSB": current,
+                              "DAC_CMP_BIAS_LSB_TR": self.limits.bias_tr})
+            self.record("mode_initialization")
+            self.native.counter_key = spec.inferred_counter_key
+            # The acknowledged standard pixel initialization installs NUM 16.
+            self.trim = (16,) * len(self.pixels)
+            self.tile = ()
+        if upper != self.window_upper:
+            self.native.configure_window(spec, upper)
+            self.record("window_configuration")
+            self.sleep(self.limits.mode_settle_s)
+        self.mode, self.window_upper = mode, upper
+
+    def acquire(self, mode, upper, trim, code, pixels, *, amplitude=None, signal=False,
+                tile=(), settle=None):
+        self.ops = {}
+        self.exposure_dispatched = False
+        self.lost_frame = None
+        options = dict(amplitude=amplitude,signal=signal,tile=tile,settle=settle)
+        try:
+            return self._acquire(mode,upper,trim,code,pixels,**options)
+        except Exception as error:
+            error.campaign_operations = dict(self.ops)
+            can_retry = ((not self.exposure_dispatched or self.lost_frame is not None)
+                         and self.native._contains_transport_error(error))
+            if not can_retry:
+                raise
+            delay = max(self.native.settings.upo_reconnect_backoff_s,
+                        self.settings.exposure_s+.1)
+            event = dict(error=str(error),delay_s=delay,
+                         phase="pixel_readout" if self.lost_frame is not None else "configuration")
+            lost = self.lost_frame
+            self.sleep(delay)
+            self.mode = self.window_upper = None
+            try:
+                event["reconnect_attempt"] = self.native.client.reconnect()
+                self.native.shot_executor.recover_safe_state(self.native.client)
+                frame = self._acquire(mode,upper,trim,code,pixels,**options)
+            except Exception as retry:
+                retry.campaign_operations = dict(self.ops)
+                retry.campaign_recovery_events = [event]
+                if lost is not None:
+                    retry.campaign_lost_shot = lost
+                raise
+            frame.details["adapter_recovery_events"] = [event]
+            if lost is not None:
+                frame.details["adapter_lost_shot"] = lost
+                frame.details["get_pixel_requests"] += lost["get_pixel_requests"]
+                frame.details["upo_acquisition_attempt_count"] = (
+                    frame.details.get("upo_acquisition_attempt_count",1)
+                    + lost.get("upo_acquisition_attempt_count",1))
+            return frame
+
+    def _acquire(self,mode,upper,trim,code,pixels,*,amplitude,signal,tile,settle):
+        from comparator_characterization.hardware import ShotRequest
+
+        self.configure(*mode, upper)
+        spec = SPECS[mode[0]]
+        values = tuple(trim)
+        if values != self.trim:
+            different = [p for p, k, old in zip(self.pixels, values,
+                         self.trim if self.trim is not None else (None,) * len(values)) if k != old]
+            mapping = dict(zip(self.pixels, values))
+            self.native.program_trim_map(spec, different, mapping)
+            self.record("trim_map_commit")
+            self.trim = values
+            self.sleep(self.limits.map_settle_s)
+        if tile != self.tile:
+            if tile:
+                self.native.program_scurve_pixel_configuration(
+                    self.limits.pixels, gain_map={p: self.limits.gain for p in self.pixels},
+                    active_injection_pixels=tile, tile_mode="tile_measurement")
+            elif self.tile:
+                self.native.program_noise_pixel_configuration(self.limits.pixels)
+            if tile or self.tile:
+                self.record("injection_map_commit")
+                self.sleep(self.limits.map_settle_s)
+            self.tile = tile
+        if amplitude is not None and amplitude != self.pulse:
+            self.native.configure_test_pulse_amplitude(self.prep["pulses"][amplitude])
+            self.record("ref_write_pair")
+            self.pulse = amplitude
+            self.sleep(self.limits.pulse_settle_s)
+        if code != self.threshold:
+            self.native.set_threshold(spec, code)
+            self.record("threshold_write")
+            self.threshold = code
+            self.sleep(self.settings.threshold_settling_s)
+        if settle is not None:
+            self.sleep(settle)
+        request = ShotRequest(
+            "scurve" if amplitude is not None else "noise",
+            "signal" if signal else "background", self.settings.exposure_s,
+            test_pulses=signal, n_injections=self.prep["nominal_n"] if signal else None,
+            pulse_amplitude=None if amplitude is None else self.prep["pulses"][amplitude],
+            measurement_fclk_mhz=self.prep["config"].measurement_fclk_mhz)
+        self.exposure_dispatched = True
+        rows, result = self.native.acquire(pixels, request)
+        counts, raw = np.zeros((2, len(pixels)), dtype="<u2")
+        flags = np.zeros(len(pixels), np.uint8)
+        row_for = {(r["column"], r["row"]): r for r in rows}
+        if len(row_for) != len(rows) or not set(row_for) <= set(pixels):
+            raise RuntimeError("GET_PIXEL вернул неожиданные координаты или повтор")
+        for j, p in enumerate(pixels):
+            row = row_for.get(p)
+            if row is None:
+                flags[j] = READ_ERROR
+                continue
+            if row["selected_counter_raw"] not in (None, ""):
+                raw[j] = int(row["selected_counter_raw"])
+                flags[j] |= RAW_PRESENT
+            if row["measurement_valid"] and row["counter_decode_valid"]:
+                counts[j] = int(row["selected_count"])
+                flags[j] |= VALID | (SATURATED if row["counter_saturated"] else 0)
+            else:
+                flags[j] |= INVALID_DECODE if flags[j] & RAW_PRESENT else READ_ERROR
+        if len(pixels) and np.all(flags == READ_ERROR):
+            # A fully lost readout is a failed acquisition, even if GET_SHOT
+            # succeeded. On restart the run reprograms acknowledged state.
+            self.lost_frame = dict(result.details,get_pixel_requests=len(pixels))
+            raise ConnectionError("GET_PIXEL: потеряно чтение всех запрошенных пикселей")
+        details = dict(result.details)
+        details.update(self.ops, actual_injections=result.actual_injections,
+                       injection_count_source=result.injection_count_source,
+                       counter=spec.inferred_counter_key, nominal_injections=request.n_injections,
+                       get_pixel_requests=len(pixels), exposure_s=request.shutter_duration_s)
+        return Frame(counts, raw, flags, details)
+
+
+@contextmanager
+def open_stand(prepared, settings, limits):
+    from calibration_comparison.run import _base_pixels
+    from comparator_characterization.hardware import MGPDMeasurementBackend, UpoPwmShotExecutor
+    from comparator_characterization.models import NoiseScanSettings
+    from mgpd import MGPDClient
+
+    class SettledBackend(MGPDMeasurementBackend):
+        def _restore_programmed_state_after_reconnect(self):
+            super()._restore_programmed_state_after_reconnect()
+            time.sleep(settings.threshold_settling_s)
+
+    base = prepared["config"]
+    noise = NoiseScanSettings(
+        noise_repeats=settings.fast_repeats, shutter_duration_s=settings.exposure_s,
+        settling_time_s=settings.threshold_settling_s, counter_mode_bits=16,
+        decode_lfsr=True, lfsr_direction="left", configure_get_shot_omr=False,
+        continue_after_pixel_read_error=True, empty_matrix_repeats_to_skip_remaining=None)
+    with MGPDClient(base.host, base.port, timeout=base.timeout_s) as client:
+        native = SettledBackend(
+            client, base_pixel_configs=_base_pixels(base), counter_key="low",
+            noise_settings=noise, shot_executor=UpoPwmShotExecutor(prepared["pwm"]),
+            bad_pixel_map=prepared["bad_pixel_mask"])
+        failure = False
+        try:
+            yield Stand(native, prepared, settings, limits)
+        except BaseException:
+            failure = True
+            raise
+        finally:
+            if native.safe_for_pixel_cleanup:
+                try:
+                    native.shot_executor.return_to_idle(client)
+                    if native._standard_initialization_complete:
+                        native.program_noise_pixel_configuration(limits.pixels)
+                except Exception:
+                    if not failure:
+                        raise
+
+
+class Emulator:
+    """Deterministic synthetic counts. Call trace uses the hardware interface."""
+    kind = "emulator"
+
+    def __init__(self, prepared, settings, limits, *, interrupt=None, reconnect_at=None):
+        self.prep, self.settings, self.limits = prepared, settings, limits
+        self.interrupt, self.reconnect_at = interrupt, reconnect_at
+        self.calls = []
+        self.previous = None
+        self.index = {p: j for j, p in enumerate(p for p in limits.pixels if p not in prepared["masked"])}
+
+    def acquire(self, mode, upper, trim, code, pixels, *, amplitude=None, signal=False,
+                tile=(), settle=None):
+        j = len(self.calls)
+        state = (mode, upper, trim, code, amplitude, signal, tile, settle)
+        self.calls.append(state)
+        if self.interrupt == j:
+            raise ConnectionError("Эмулятор: прерывание перед записью результата")
+        comp, current = mode
+        voltage = self.prep["voltage"][comp]
+        v = float(voltage[code])
+        midpoint = float(voltage[self.limits.globals[len(self.limits.globals)//2]])
+        i = np.array([self.index[p] for p in pixels])
+        n = np.asarray(trim)[i]
+        steps = (current / 600 * 1.1 + .2)
+        adjustment = steps * (n - 16) + .75 * (n % 2 == 0)
+        center = midpoint + (i % 7 - 3) * .75 + adjustment
+        count = np.rint(200 * np.exp(-.5 * ((v - center) / (1.45 + .07 * (i % 5)))**2))
+        if signal:
+            level = self.settings.scurve_amplitudes_mv[amplitude] * .18
+            count = count + 970 / (1 + np.exp(np.clip((abs(v-center) - level) / .70, -50, 50)))
+        count = np.where(np.isfinite(count), count, 0).astype("<u2")
+        flags = np.full(len(i), VALID, np.uint8)
+        missing = ((i + 11 * n + current) % 97 == 10)
+        flags[missing] = INVALID_DECODE
+        saturated = (i % 79 == 3) & (n == 31) & (count > 150)
+        count[saturated] = 65534
+        flags[saturated & ~missing] |= SATURATED
+        old = self.previous
+        self.previous = state
+        ops = {"mode_initialization": int(old is None or old[:1] != state[:1]),
+               "window_configuration": int(old is None or old[:2] != state[:2]),
+               "trim_map_commit": int(old is None or old[:3] != state[:3]),
+               "threshold_write": int(old is None or old[:2] != state[:2] or old[3] != code),
+               "ref_write_pair": int(amplitude is not None and (old is None or old[4] != amplitude)),
+               "injection_map_commit": int(bool(tile) and (old is None or old[6] != tile)),
+               "upo_acquisition_attempt_count": 1 + (j == self.reconnect_at),
+               "upo_recovery_events": [{"emulated": True}] if j == self.reconnect_at else [],
+               "nominal_injections": self.prep["nominal_n"] if signal else None,
+               "actual_injections": None, "exposure_s": self.settings.exposure_s,
+               "get_pixel_requests": len(i), "counter": SPECS[comp].inferred_counter_key}
+        return Frame(count, np.zeros(len(i), "<u2"), flags, ops)
+
+
+def backend_context(prepared, settings, limits, backend=None):
+    if backend is None:
+        return open_stand(prepared, settings, limits)
+    return nullcontext(backend)
