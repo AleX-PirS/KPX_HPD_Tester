@@ -7,9 +7,10 @@ from functools import lru_cache
 
 import numpy as np
 
-from .backend import SATURATED, Frame
+from .backend import SATURATED, VALID, Frame
 from .settings import SPECS
 from .reference import assess_frame, required_repeat
+from .observations import FrameLedger, Origin, read_slots
 
 FEATURES = ("center", "width", "uncertainty", "amplitude", "background", "r2",
             "asymmetry", "points", "usable_points", "repeats", "saturated", "status")
@@ -27,6 +28,9 @@ class Profile:
     voltage: np.ndarray
     counts: np.ndarray
     saturated: np.ndarray
+    origin: np.ndarray | None = None
+    learned: dict | None = None
+    evidence: dict | None = None
 
     _aggregates: dict = field(default_factory=dict, init=False, repr=False)
 
@@ -45,16 +49,24 @@ class Profile:
         self._aggregates[allow_saturation] = (mean, sem, n)
         return self._aggregates[allow_saturation]
 
+    def model_counts(self):
+        if self.origin is None:
+            return self.counts
+        return np.where(self.origin==Origin.INFERRED_ZERO,0.,self.counts)
+
     def combine(self, other):
         return Profile(np.r_[self.codes, other.codes], np.r_[self.voltage, other.voltage],
                        np.concatenate([self.counts, other.counts]),
-                       np.concatenate([self.saturated, other.saturated]))
+                       np.concatenate([self.saturated, other.saturated]),
+                       np.concatenate([self.origin,other.origin]) if self.origin is not None
+                       and other.origin is not None else None)
 
 
 class Scanner:
-    def __init__(self, backend, store, prepared, settings, limits, progress=None):
+    def __init__(self, backend, store, prepared, settings, limits, progress=None, *, campaign_id=None):
         self.backend, self.store, self.prepared = backend, store, prepared
         self.settings, self.limits, self.progress = settings, limits, progress
+        self.campaign_id=campaign_id
         self.pixels = tuple(p for p in limits.pixels if p not in prepared["masked"])
         self.index = {p: j for j, p in enumerate(self.pixels)}
         self._last = 0.
@@ -174,6 +186,67 @@ class Scanner:
             raise RuntimeError(f"Эталон содержит точки вне плана {name}")
         return summary
 
+    def noise(self, name, mode, trim, budget, repeats, *, pixels=None, center=None,
+              prior_halfwidth=16., shared=None, expand=True):
+        if self.settings.noise_policy == "adaptive" and not self.settings.legacy_protocol:
+            from .adaptive_noise import AdaptiveNoiseScanner
+            return AdaptiveNoiseScanner(self).acquire(name,mode,trim,pixels=pixels,center=center,
+                        prior_halfwidth=prior_halfwidth,expand=expand)
+        if self.settings.noise_policy=="strict" and not self.settings.legacy_protocol:
+            return self.scan(name,mode,trim,self.limits.globals,self.settings.full_repeats,pixels=pixels)
+        if self.settings.noise_policy=="bounded" and not self.settings.legacy_protocol:
+            from .reference import ReferencePlan
+            plan=ReferencePlan.from_settings(self.settings,self.limits)
+            if self.backend.kind=="replay":
+                ledger=FrameLedger(self,name,mode,trim,plan.codes,self.pixels if pixels is None else pixels,
+                                   role="bounded_noise")
+                values=profile_buffer(ledger.doc,self.prepared["voltage"][mode[0]])
+                slots=np.arange(values.counts.shape[2])
+                for i,g in enumerate(plan.codes):
+                    first=ledger.read(g,0,slots,reason="bounded_noise")
+                    set_sample(values,i,0,first)
+                    if first.details["reference_frame_status"]!="zero":
+                        set_sample(values,i,1,ledger.read(g,1,slots,reason="bounded_repeat"))
+                values.origin=None
+                return values
+            if plan.adaptive:
+                self.scan(name,mode,trim,plan.codes,plan.repeats,pixels=pixels,adaptive_reference=True)
+                return load_profile(self.store,name,dict(self.store.scan_docs())[name],
+                                    self.prepared["voltage"][mode[0]])
+            return self.scan(name,mode,trim,plan.codes,plan.repeats,pixels=pixels)
+        return self.bounded(name,mode,trim,budget,repeats,pixels=pixels,center=center,
+                            prior_halfwidth=prior_halfwidth,shared=shared)
+
+    def count_scan(self, name, mode, trim, grid):
+        if not self.settings.adaptive_counts:
+            return self.scan(name,mode,trim,grid,self.settings.fast_repeats)
+        ledger=FrameLedger(self,name,mode,trim,grid,self.pixels,role="counts",
+                           extra=dict(ranking_statistic="first_physical_observation_for_all_NUM"))
+        profile=profile_buffer(ledger.doc,self.prepared["voltage"][mode[0]])
+        slots=np.arange(len(self.pixels),dtype=int)
+        start=time.monotonic()
+        for i,g in enumerate(grid):
+            begin=time.monotonic()
+            first=ledger.read(g,0,slots,reason="common_count_grid")
+            if first is not None:
+                set_sample(profile,i,0,first)
+            else:
+                profile.origin[i,0,slots]=Origin.INVALID
+            if first is None or first.details["reference_frame_status"]!="zero":
+                second=ledger.read(g,1,slots,reason="count_repeat_positive_or_invalid")
+                if second is not None:
+                    set_sample(profile,i,1,second)
+                else:
+                    profile.origin[i,1,slots]=Origin.INVALID
+            else:
+                profile.origin[i,1,slots]=Origin.SKIPPED_REPEAT
+            now=time.monotonic()
+            if self.progress and (now-self._last>=self.limits.report_interval_s):
+                self.progress(name,mode,g,1,i+1,len(grid),max(0,len(grid)-i-1)*(now-start)/(i+1),
+                              store=self.store,scan=ledger.doc,frame_s=now-begin)
+                self._last=now
+        return profile
+
     def bounded(self, name, mode, trim, budget, repeats, *,
                 pixels=None, center=None, prior_halfwidth=16., shared=None):
         """One graded grid and one limited refinement. All acquired codes remain visible."""
@@ -228,12 +301,28 @@ def spread(codes, limit):
 def profile_buffer(doc, voltage):
     codes = np.asarray(doc["grid"], int)
     shape = (len(codes), int(doc["repeats"]), len(doc["pixel_indices"]))
-    return Profile(codes, np.asarray(voltage)[codes], np.full(shape, np.nan), np.zeros(shape, bool))
+    origin=np.full(shape,Origin.NOT_MEASURED,dtype=np.uint8) if doc.get("measurement_kernel")=="v04" else None
+    return Profile(codes, np.asarray(voltage)[codes], np.full(shape, np.nan), np.zeros(shape, bool),origin)
 
 
 def set_sample(profile, index, repeat, frame):
-    profile.counts[index, repeat] = frame.mean_input(allow_saturation=True)
-    profile.saturated[index, repeat] = (frame.flags & SATURATED) != 0
+    values=frame.mean_input(allow_saturation=True)
+    if profile.origin is None:
+        profile.counts[index, repeat] = values
+        profile.saturated[index, repeat] = (frame.flags & SATURATED) != 0
+    else:
+        slots=read_slots(frame.details,profile.counts.shape[2])
+        if "observation_origin" in frame.details:
+            provenance=np.asarray(frame.details["observation_origin"],dtype=np.uint8)
+        else:
+            provenance=np.where(~np.isfinite(values),Origin.INVALID,
+                                 np.where(values==0,Origin.MEASURED_ZERO,Origin.MEASURED))
+        measured=np.isin(provenance,(Origin.MEASURED,Origin.MEASURED_ZERO))
+        profile.counts[index,repeat,slots]=np.where(measured,values,np.nan)
+        profile.saturated[index,repeat,slots]=(frame.flags&SATURATED)!=0
+        profile.origin[index,repeat,slots]=provenance
+        if repeat==0 and frame.details.get("reference_second")=="intentionally_skipped":
+            profile.origin[index,1,slots]=Origin.SKIPPED_REPEAT
 
 
 def load_profile(store, name, doc, voltage):
@@ -241,6 +330,29 @@ def load_profile(store, name, doc, voltage):
     index = {k: j for j, k in enumerate(profile.codes)}
     for code, repeat, frame in store.frames(name):
         set_sample(profile, index[code], repeat, frame)
+    if profile.origin is not None and doc.get("role")=="noise":
+        entry=store.get(f"noise_state/{name}")
+        if entry:
+            meta,evidence=entry
+            if "inferred_end" in evidence:
+                base=set(meta["base_grid"])
+                zone=np.array([i for i,g in enumerate(profile.codes) if g in base],dtype=int)
+                cutoff=evidence["inferred_end"]
+                infer=(profile.codes[zone,None]>cutoff[None,:])&(cutoff[None,:]>=0)
+                view=profile.origin[zone,0]
+                profile.origin[zone,0]=np.where(infer&(view==Origin.NOT_MEASURED),Origin.INFERRED_ZERO,view)
+                extra=np.flatnonzero(~np.isin(profile.codes,meta["base_grid"]))
+                omit=np.flatnonzero(~np.isin(np.arange(len(cutoff)),meta.get("extended_pixels",[])))
+                profile.origin[extra[:,None],:,omit[None,:]]=Origin.OUTSIDE_RANGE
+            profile.evidence=evidence
+        if store.db.execute("SELECT 1 FROM sqlite_master WHERE name='rejected_shots'").fetchone():
+            for g,r,meta in store.db.execute(
+                    "SELECT global_code,repeat,metadata FROM attempts WHERE scan=? AND status='partial' "
+                    "AND NOT EXISTS (SELECT 1 FROM shots s WHERE s.scan=attempts.scan AND "
+                    "s.global_code=attempts.global_code AND s.repeat=attempts.repeat)",(name,)):
+                import json
+                slots=read_slots(json.loads(meta),profile.counts.shape[2])
+                profile.origin[index[g],r,slots]=Origin.INVALID
     return profile
 
 
@@ -252,6 +364,15 @@ def _collapse_voltage(volts, count):
 
 
 def noise_features(profile):
+    if profile.learned is not None:
+        return profile.learned
+    if profile.origin is not None:
+        from .adaptive_noise import estimator
+        return estimator(profile,profile.evidence)
+    return legacy_noise_features(profile)
+
+
+def legacy_noise_features(profile, *, interval_baseline=False):
     """Fit the positive lobe in physical voltage, with explicit censoring.
 
     The log-quadratic fit estimates Gaussian center and sigma. A missing read
@@ -276,7 +397,8 @@ def noise_features(profile):
         if len(x) < 3:
             continue
         peak = int(np.argmax(y))
-        baseline = float(np.quantile(y, .10))
+        baseline = (float(np.median(np.r_[y[:max(1,len(y)//10)],y[-max(1,len(y)//10):]]))
+                    if interval_baseline else float(np.quantile(y,.10)))
         z = y - baseline
         f["amplitude"][j], f["background"][j] = z[peak], baseline
         if z[peak] <= 0:
@@ -297,7 +419,15 @@ def noise_features(profile):
         xx = x[core] - x[peak]
         yy = np.log(z[core])
         X = np.c_[xx**2, xx, np.ones_like(xx)]
-        p, _, rank, _ = np.linalg.lstsq(X, yy, rcond=None)
+        if interval_baseline:
+            widths=x[left+1:right+1]-x[left-1:right-1]
+            weight=widths/widths.mean()
+            factor=np.sqrt(weight)
+            design=X*factor[:,None]
+            response=yy*factor
+        else:
+            design,response=X,yy
+        p, _, rank, _ = np.linalg.lstsq(design, response, rcond=None)
         a, b, d = p
         if rank < 3 or a >= 0:
             continue
@@ -307,12 +437,14 @@ def noise_features(profile):
             continue
         # Reject gaps near the fitted peak wider than the resolved lobe.
         local_step = float(np.max(np.diff(x[left-1:right+1])))
-        residual = yy-X@p
-        r2 = 1 - (residual**2).sum()/max(1e-10, ((yy-yy.mean())**2).sum())
+        residual = response-design@p
+        total_variation=(np.sum(weight*(yy-np.average(yy,weights=weight))**2) if interval_baseline
+                         else ((yy-yy.mean())**2).sum())
+        r2 = 1 - (residual**2).sum()/max(1e-10,total_variation)
         if r2 < .65 or local_step > 4*sigma:
             continue
         grad = np.array([b/(2*a*a), -1/(2*a), 0.])
-        cov = np.linalg.pinv(X.T@X)*float((residual**2).sum())/max(1, len(yy)-3)
+        cov = np.linalg.pinv(design.T@design)*float((residual**2).sum())/max(1, len(yy)-3)
         f["center"][j], f["width"][j], f["r2"][j] = center+x[peak], sigma, r2
         f["uncertainty"][j] = np.hypot(local_step/np.sqrt(12), np.sqrt(max(0., grad@cov@grad)))
         f["amplitude"][j] = np.exp(d-b*b/(4*a))
@@ -335,6 +467,10 @@ class Replay:
         self.scans = dict(reference.scan_docs())
         self.retrospective = retrospective
         self.unavailable_samples = self.requested_samples = 0
+        self.inferred_samples = 0
+        self.skipped_samples=self.outside_samples=self.invalid_samples=0
+        self._state=lru_cache(maxsize=32)(lambda name:reference.get(f"noise_state/{name}"))
+        self._grids={name:frozenset(doc["grid"]) for name,doc in self.scans.items()}
 
     def acquire(self, mode, upper, trim, code, pixels, *, amplitude=None, signal=False,
                 tile=(), settle=None, repeat=0):
@@ -345,31 +481,67 @@ class Replay:
         selection = np.asarray([self.index[p] for p in pixels], dtype=np.intp)
         requested = np.asarray(trim)[selection]
         # Only paid NUM values and the requested global code reach the oracle.
-        unavailable = 0
+        origin=np.full(len(pixels),Origin.UNAVAILABLE,dtype=np.uint8)
         for k in np.unique(requested):
-            name = f"full/{k:02d}"
-            if f"anchor/{k:02d}" in self.scans and code in self.scans[f"anchor/{k:02d}"]["grid"]:
-                name = f"anchor/{k:02d}"
-            frame = None
+            name=f"full/{k:02d}"
+            alt=f"anchor/{k:02d}"
+            if code in self._grids.get(alt,()):
+                name=alt
+            where=np.flatnonzero(requested==k)
+            if code not in self._grids.get(name,()):
+                origin[where]=Origin.OUTSIDE_RANGE
+                continue
             if self.retrospective is not None and not self.retrospective.exposed(name,int(k),code,repeat):
-                pass
-            else:
-                frame = self._frame(name, code, repeat)
-            positions = np.flatnonzero(requested == k)
-            if frame is None:
-                unavailable += len(positions)
-            else:
-                indices = selection[positions]
-                result[:, positions] = frame.count[indices], frame.raw[indices]
-                flags[positions] = frame.flags[indices]
+                continue
+            frame=self._frame(name,code,repeat)
+            indices=selection[where]
+            if self.scans[name].get("measurement_kernel")=="v04":
+                entry=self._state(name)
+                local={pos:j for j,pos in enumerate(self.scans[name]["pixel_indices"])}
+                local_idx=np.array([local.get(int(pos),-1) for pos in indices])
+                if entry and repeat==0 and code in entry[0]["base_grid"]:
+                    present=local_idx>=0
+                    end=np.full(len(where),-1)
+                    end[present]=entry[1]["inferred_end"][local_idx[present]]
+                    origin[where[(end>=0)&(code>end)]]=Origin.INFERRED_ZERO
+                if repeat==1:
+                    first=self._frame(name,code,0)
+                    if first and first.details.get("reference_frame_status")=="zero":
+                        got=read_slots(first.details,len(local))
+                        origin[where[np.isin(local_idx,got)]]=Origin.SKIPPED_REPEAT
+                if frame is None:
+                    continue
+                actual=read_slots(frame.details,len(local))
+                offsets=np.searchsorted(actual,local_idx)
+                matches=(offsets<len(actual)) & (local_idx>=0)
+                matches &= actual[offsets.clip(max=len(actual)-1)]==local_idx
+                where,indices=where[matches],offsets[matches]
+            elif frame is None:
+                first=self._frame(name,code,0) if repeat==1 else None
+                if first and first.details.get("reference_second")=="intentionally_skipped":
+                    origin[where]=Origin.SKIPPED_REPEAT
+                continue
+            result[:,where]=frame.count[indices],frame.raw[indices]
+            flags[where]=frame.flags[indices]
+            valid=(frame.flags[indices]&VALID)!=0
+            origin[where]=np.where(valid,np.where(frame.count[indices]==0,Origin.MEASURED_ZERO,
+                                                 Origin.MEASURED),Origin.INVALID)
+        inferred=int(np.count_nonzero(origin==Origin.INFERRED_ZERO))
+        self.skipped_samples+=int(np.count_nonzero(origin==Origin.SKIPPED_REPEAT))
+        self.outside_samples+=int(np.count_nonzero(origin==Origin.OUTSIDE_RANGE))
+        self.invalid_samples+=int(np.count_nonzero(origin==Origin.INVALID))
+        unavailable=int(np.count_nonzero(~np.isin(origin,(Origin.MEASURED,Origin.MEASURED_ZERO,Origin.INFERRED_ZERO))))
         self.unavailable_samples += unavailable
         self.requested_samples += len(pixels)
-        return Frame(result[0], result[1], flags, {"counter": SPECS[mode[0]].inferred_counter_key,
-                     "simulated_group_exposures": 1, "historical_repeat": repeat,
-                     "historical_unavailable_repeat": int(unavailable > 0),
-                     "historical_unavailable_samples": unavailable,
-                     "historical_observation_status": "available" if not unavailable else
+        self.inferred_samples += inferred
+        return Frame(result[0],result[1],flags,{"counter":SPECS[mode[0]].inferred_counter_key,
+                     "simulated_group_exposures":1,"historical_repeat":repeat,
+                     "historical_unavailable_repeat":int(unavailable>0),
+                     "historical_unavailable_samples":unavailable,"historical_inferred_samples":inferred,
+                     "observation_origin":origin.tolist(),
+                     "historical_observation_status":"available" if not unavailable else
                      "unavailable" if unavailable==len(pixels) else "partial"})
+
 
 
 def transition_features(signal, background, center, nominal):

@@ -1,0 +1,26 @@
+[
+  {
+    "version": "v01",
+    "case": "inside_repeats",
+    "verified_same_pointer": true,
+    "confirmed_before_resume": 4,
+    "reference_or_main_shots_equal": true,
+    "version_before": "v01"
+  },
+  {
+    "version": "v02",
+    "case": "inside_repeats",
+    "verified_same_pointer": true,
+    "confirmed_before_resume": 4,
+    "reference_or_main_shots_equal": true,
+    "version_before": "v02"
+  },
+  {
+    "version": "v03",
+    "case": "partial_reference",
+    "verified_same_pointer": true,
+    "confirmed_before_resume": 126,
+    "reference_or_main_shots_equal": true,
+    "version_before": "v03"
+  }
+]

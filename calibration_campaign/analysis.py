@@ -12,7 +12,7 @@ import numpy as np
 import pandas as pd
 
 from .scans import FEATURES, FIT_OK, STATUS_LABELS, load_profile, noise_features
-from .settings import THRESHOLD_ESTIMATOR, TOLERANCES
+from .settings import THRESHOLD_ESTIMATOR, TOLERANCES, V04_NOISE_ESTIMATOR
 from .storage import Store, read_json, sha256, write_json
 
 def with_bias_label(table):
@@ -115,7 +115,9 @@ def reference_features(path, root, db, volts, dst, recompute=False):
         shape = (len(entry["compatibility"]["pixels"])-len(entry["compatibility"]["masked"]),32)
         target = dst/"features"/f"reference_{slug}.npz"
         target.parent.mkdir(parents=True,exist_ok=True)
-        signature = hashlib.sha256((entry["sha256"]+THRESHOLD_ESTIMATOR).encode()).hexdigest()
+        active_protocol=entry["compatibility"].get("reference_protocol",{})
+        estimator=active_protocol.get("estimator",THRESHOLD_ESTIMATOR)
+        signature = hashlib.sha256((entry["sha256"]+estimator).encode()).hexdigest()
         if target.is_file() and not recompute:
             with np.load(target,allow_pickle=False) as read:
                 if str(read["signature"]) == signature:
@@ -136,8 +138,9 @@ def reference_features(path, root, db, volts, dst, recompute=False):
                     extension = f"anchor/{trim:02d}"
                     if extension in docs:
                         p = p.combine(load_profile(store,extension,docs[extension],volts[comp]))
-                    for k,v in noise_features(p).items():
-                        fields[k][:,trim] = v
+                    f=noise_features(p)
+                    for k in FEATURES:
+                        fields[k][:,trim]=f[k]
             tmp = target.with_name(target.stem+".tmp.npz")
             np.savez_compressed(tmp,signature=signature,**fields)
             tmp.replace(target)
@@ -153,7 +156,7 @@ def collect_scans(db):
 
 
 def extract_profile(db,scan_docs,path,volts):
-    names = [name for name in (path+"/base",path+"/fine") if name in scan_docs]
+    names = [path] if path in scan_docs else [name for name in (path+"/base",path+"/fine") if name in scan_docs]
     out = None
     for name in names:
         doc = scan_docs[name]
@@ -165,6 +168,7 @@ def extract_profile(db,scan_docs,path,volts):
 def operation_rows(db, phase_prefix=None, resource=None):
     docs = dict(db.scan_docs())
     row = {}
+    v04=any(d.get("measurement_kernel")=="v04" for d in docs.values())
     for name,g,r,status,utc,elapsed,details in db.attempt_rows():
         phase = name.split("/")[0] if phase_prefix is None else phase_prefix
         d = docs[name]
@@ -178,12 +182,14 @@ def operation_rows(db, phase_prefix=None, resource=None):
             window_configurations=0,mode_initializations=0,pixel_reads=0,
             accepted_readouts=0,unknown_action_costs=0))
         bucket["journal_entries"] += 1
+        if v04:
+            bucket["partial_exposures"]=bucket.get("partial_exposures",0)+int(status=="partial")
         if resource is not None:
             data = resource.setdefault((phase,mode,source),dict(attempts=0, uncertain_attempts=0,
                 attempts_with_transport=0, sent=0, wire_responses=0, uncertain_commands=0,
                 adapter_recovery_count=0, logical_operations=Counter()))
             data["attempts"] += 1
-            data["uncertain_attempts"] += int(status != "complete")
+            data["uncertain_attempts"] += int(status not in ("complete","partial"))
             transport = details.get("transport")
             if transport is not None:
                 data["attempts_with_transport"] += 1
@@ -193,17 +199,17 @@ def operation_rows(db, phase_prefix=None, resource=None):
             data["adapter_recovery_count"] += len(details.get("adapter_recovery_events",[]))
             for label in ("threshold_write","trim_map_commit","injection_map_commit",
                           "ref_write_pair","window_configuration","mode_initialization"):
-                known = details if status=="complete" else details.get("known_operations",{})
+                known = details if status in ("complete","partial") else details.get("known_operations",{})
                 if label in known:
                     data["logical_operations"][label] += known[label]
-        if status != "complete":
+        if status not in ("complete","partial"):
             bucket["failed_unknown"] += 1
             bucket["unknown_action_costs"] += 1
             lost = details.get("adapter_lost_shot") or {}
             bucket["native_attempts_known"] += lost.get("upo_acquisition_attempt_count",0)
             bucket["pixel_reads"] += lost.get("get_pixel_requests",0)
         else:
-            bucket["successful_exposures"] += 1
+            bucket["successful_exposures"] += int(status=="complete")
             bucket["simulated_group_exposures"] += details.get("simulated_group_exposures",0)
             for dst,src in (("native_attempts_known","upo_acquisition_attempt_count"),
                             ("threshold_writes","threshold_write"),("trim_map_commits","trim_map_commit"),
@@ -211,7 +217,7 @@ def operation_rows(db, phase_prefix=None, resource=None):
                             ("window_configurations","window_configuration"),
                             ("mode_initializations","mode_initialization"),("pixel_reads","get_pixel_requests"),
                             ("accepted_readouts","n_valid")):
-                bucket[dst] += details.get(src,0)
+                bucket[dst] += details.get(src,0) if dst!="accepted_readouts" or status=="complete" else 0
             bucket["exposure_seconds_nominal"] += details.get("exposure_s",0.)
         bucket["wall_s"] += elapsed or 0.
     return list(row.values())
@@ -300,6 +306,12 @@ def analyze(path, root, settings, update=False, *, destination=None, profiler=No
         steps = CsvBatches(Path(spool)/"neighbor_steps")
         oracle,refs = reference_features(origin,root,db,volts,path,recompute)
         scan_docs = collect_scans(db)
+        count_actual=Counter()
+        adaptive_count_scans={name:tuple(doc["mode"]) for name,doc in scan_docs.items() if doc.get("role")=="counts"}
+        if adaptive_count_scans:
+            for name,g,r,status,*_ in db.attempt_rows():
+                if name in adaptive_count_scans and status in ("complete","partial"):
+                    count_actual[adaptive_count_scans[name],g]+=1
         costs.extend(operation_rows(db, resource=measured_resources))
         for ref,entry in refs:
             if entry["origin_campaign"] == meta["id"]:
@@ -321,7 +333,7 @@ def analyze(path, root, settings, update=False, *, destination=None, profiler=No
             for row in d["rows"]:
                 profiles.append(dict(row,comparator=d["mode"][0],bias_code=d["mode"][1],
                                      chosen=row["global_code"]==d["chosen"],source=src))
-        for prefix in ("pilot/","coordinate/","selected_current/","skip/","count_flags/","fast_done/"):
+        for prefix in ("pilot/","coordinate/","selected_current/","skip/","count_flags/","fast_done/","shared_anchor/"):
             for name in db.names(prefix):
                 d,_ = db.get(name)
                 diagnostics.append(dict(record=name, metadata=json.dumps(d,ensure_ascii=False,sort_keys=True)))
@@ -345,8 +357,9 @@ def analyze(path, root, settings, update=False, *, destination=None, profiler=No
                 control_complete = completed_controls[prefix]
                 if prefix not in verify:
                     saved = db.get(prefix) if control_complete and not recompute else None
-                    if saved and saved[0].get("threshold_estimator") == THRESHOLD_ESTIMATOR:
-                        plans = [(name, db.frame_count(name)) for name in (prefix+"/base", prefix+"/fine")
+                    if saved and saved[0].get("threshold_estimator") in (THRESHOLD_ESTIMATOR,V04_NOISE_ESTIMATOR):
+                        names=(prefix,) if prefix in scan_docs else (prefix+"/base",prefix+"/fine")
+                        plans = [(name, db.frame_count(name)) for name in names
                                  if name in scan_docs]
                         if saved[0].get("frames") == [list(pair) for pair in plans]:
                             verify[prefix] = saved[1]
@@ -379,7 +392,7 @@ def analyze(path, root, settings, update=False, *, destination=None, profiler=No
                     accepted_mv=float(y[j]),status_label=STATUS_LABELS.get(fit["status"][j],"not_observed"),
                     **{(f if f in ("points","usable_points","repeats","status","saturated","r2","asymmetry")
                        else f+"_mv" if f in ("center","width","uncertainty") else f+"_counts"):
-                           val[j] for f,val in fit.items()}))
+                           fit[f][j] for f in FEATURES}))
             rows_by_mode.setdefault(mode,{})[method]=(md,chosen,y)
             for name_goal,target in (("nominal",md["nominal"]),("own",md["target"])):
                 selected_scope = chosen[allow]
@@ -403,9 +416,12 @@ def analyze(path, root, settings, update=False, *, destination=None, profiler=No
                                         if np.isfinite(regret[allow]).any() else np.nan,
                                         evaluation="reference_same_observables"))
             count_pts = md.get("count_points")
+            count_frames=(count_pts*len(meta["limits"]["trims"])*meta["config"]["fast_repeats"] if count_pts else None)
+            if count_pts and mode in adaptive_count_scans.values():
+                count_frames=sum(count_actual[mode,g] for g in md["global_grid"])
             phase_costs.append(dict(source,scope="standalone_protocol",count_global_points=count_pts,
                 shared_aggregates=len(active)*len(meta["limits"]["trims"])*count_pts if count_pts else None,
-                count_group_exposures=count_pts*len(meta["limits"]["trims"])*meta["config"]["fast_repeats"] if count_pts else None,
+                count_group_exposures=count_frames,
                 effective_queries=md.get("effective_queries"),preparation=md.get("preparation"),
                 control_scan=path_alias[0]["ref"] if path_alias else None))
         trace_targets = {}
@@ -556,6 +572,7 @@ def analyze(path, root, settings, update=False, *, destination=None, profiler=No
             "scurves/profile_examples.csv":signal_meta,"timing/operation_totals.csv":costs,
             "timing/standalone_costs.csv":phase_costs,"timing/trajectory_actions.csv":traces,
             "diagnostics/maj_targets.csv":profiles,"diagnostics/decisions.csv":diagnostics}
+        collect_v04(db,refs,active,volts,Path(spool),tables,settings)
         figure_tables = {}
         for filename, rows in tables.items():
             if isinstance(rows, CsvBatches):
@@ -576,7 +593,7 @@ def analyze(path, root, settings, update=False, *, destination=None, profiler=No
             coverage.append(dict(stage=stage,comparator=mode[0],bias_code=mode[1],source=source,**entry))
         write_json(path/"timing"/"resource_coverage.json",dict(coverage=coverage,
             stat_reserve=stat_reserve,counts_are_observed_subset=True,
-            timing_scope="v01 attempts.seconds to encoding; v02 through encoding before final commit"))
+            timing_scope="attempts.seconds through encoding; sessions include commit when recorded"))
         if settings.generate_plots:
             from .figures import build_figures
             started = time.perf_counter()
@@ -626,6 +643,30 @@ def collect_signal(path,db,active,scan_docs,volts,src):
             k = sorted(subset)[0]
             info = scan_docs[k]
             sig = load_profile(db,k,info,volts[mode[0]])
+            if md.get("measurement_kernel")=="v04":
+                merged=sig.counts.copy()
+                sat=sig.saturated.copy()
+                for tail in ("/search","/sig_extension"):
+                    sid=k.removesuffix("/sig")+tail
+                    if sid not in scan_docs:
+                        continue
+                    extra=load_profile(db,sid,scan_docs[sid],volts[mode[0]])
+                    for j,g in enumerate(extra.codes):
+                        where=np.flatnonzero(sig.codes==g)[0]
+                        v=extra.counts[j]
+                        block=merged[where,:v.shape[0]]
+                        block[:]=np.where(np.isfinite(v),v,block)
+                        sat[where,:v.shape[0]] |= extra.saturated[j]
+                from .scans import Profile
+                m,_,_=Profile(sig.codes,sig.voltage,merged,sat).aggregate()
+                bg_key=k.removesuffix("/sig")+"/bg_sparse"
+                b,_,_=load_profile(db,bg_key,scan_docs[bg_key],volts[mode[0]]).aggregate()
+                for g,v,y,z in zip(sig.codes,sig.voltage,m[:,0],b[:,0]):
+                    if np.isfinite(y) or np.isfinite(z):
+                        examples.append(dict(prefix,amplitude_mv=md["pulses"][amp]["voltage_step_v"]*1000,
+                            pixel=int(info["pixel_indices"][0]),global_code=g,voltage_mv=v,signal_count=y,
+                            background_count=z,background_scope="direct_control"))
+                continue
             bg_name = k.removesuffix("/sig")+"/bg"
             bg = load_profile(db,bg_name,scan_docs[bg_name],volts[mode[0]])
             fine = k.removesuffix("/sig")+"/sig_fine"
@@ -661,10 +702,73 @@ def collect_example_profiles(db,scan_docs,volts,active,meta):
         candidates.extend(np.flatnonzero(~np.isfinite(f["center"]))[:1])
         for j in sorted(set(candidates)):
             for k,g in enumerate(profile.codes):
+                origin={}
+                if profile.origin is not None:
+                    from .observations import Origin
+                    origin=dict(repeat0=Origin(profile.origin[k,0,j]).name.lower(),
+                                repeat1=Origin(profile.origin[k,1,j]).name.lower())
                 rows.append(dict(source=meta["source"],comparator=mode[0],bias_code=mode[1],
                        column=active[j,0], row=active[j,1],global_code=int(g),
-                       voltage_mv=profile.voltage[k],mean_count=average[k,j],sem_count=sem[k,j]))
+                       voltage_mv=profile.voltage[k],mean_count=average[k,j],sem_count=sem[k,j],**origin))
     return rows
+
+
+def collect_v04(db,refs,active,volts,spool,tables,settings):
+    from .adaptive_noise import DIAGNOSTICS, STATE_NAMES, estimator
+    from .adaptive_scurve import SIDE_FIELDS, SIGNAL_STATES
+
+    def save_noise(source):
+        for name in source.names("noise_state/"):
+            md,a=source.get(name)
+            px=active[md["pixel_indices"]]
+            row=dict(comparator=md["mode"][0],bias_code=md["mode"][1],scan=name.removeprefix("noise_state/"),
+                     column=px[:,0],row=px[:,1],estimation_method=md["estimator"],
+                     state=np.asarray(STATE_NAMES)[a["state"]],g_first=a["first"],g_peak=a["peak"],
+                     g_end=a["end"],readouts=a["reads"],skipped_readouts=a["skipped_reads"])
+            noise.append(dict(row,**{k:a[k] for k in (*DIAGNOSTICS,"center","width") if k in a}))
+
+    noise=CsvBatches(spool/"adaptive_noise")
+    signal=CsvBatches(spool/"adaptive_signal")
+    save_noise(db)
+    if settings.new_estimator:
+        secondary=CsvBatches(spool/"additional_estimator")
+
+    def supplement(source):
+        for name,doc in source.scan_docs():
+            if doc.get("measurement_kernel")=="v04" or doc["amplitude"] is not None:
+                continue
+            if not name.startswith(("full/","anchor/","pilot/","verification/","current_pilot/")):
+                continue
+            comp,bias=doc["mode"]
+            f=estimator(load_profile(source,name,doc,volts[comp]))
+            px=active[doc["pixel_indices"]]
+            secondary.append(dict(scan=name,comparator=comp,bias_code=bias,column=px[:,0],row=px[:,1],
+                estimator="measured-lobe-v04-descriptive-existing-grid",**{k:f[k] for k in DIAGNOSTICS}))
+
+    if settings.new_estimator:
+        supplement(db)
+    for path,entry in refs:
+        if entry["compatibility"].get("reference_protocol",{}).get("revision")=="noise-v04" or settings.new_estimator:
+            with Store(path,read_only=True,frozen=True) as ref:
+                save_noise(ref)
+                if settings.new_estimator:
+                    supplement(ref)
+    for name in db.names("scurve_state/"):
+        md,a=db.get(name)
+        px=active[md["pixel_indices"]]
+        for j,side in enumerate((-1,1)):
+            signal.append(dict(scan=name.removeprefix("scurve_state/"),comparator=md["mode"][0],
+                bias_code=md["mode"][1],column=px[:,0],row=px[:,1],side=side,amplitude_index=md["amplitude"],
+                state=np.asarray(SIGNAL_STATES)[a["signal_state"]],background_policy=md["background_policy"],
+                **{k:a[k][j] for k in SIDE_FIELDS},
+                **{k:a[k] for k in ("asymmetry","central_complete","profile_complete","noise_center",
+                   "background_measured","background_requested","background_valid","central_signal_max")}))
+    if not noise.empty:
+        tables["features/adaptive_noise_v04.csv"]=noise
+    if not signal.empty:
+        tables["scurves/adaptive_detail_v04.csv"]=signal
+    if settings.new_estimator:
+        tables["features/additional_estimator_v04.csv"]=secondary
 
 
 def build_exports(path,db,refs,pending,*,frozen=False,raw_compression=zipfile.ZIP_DEFLATED):

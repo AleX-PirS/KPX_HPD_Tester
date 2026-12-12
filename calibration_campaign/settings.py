@@ -8,7 +8,7 @@ import re
 import numpy as np
 
 from comparator_characterization.models import WINDOW_SPECS
-from comparator_characterization.injection import normalize_bad_pixel_map
+from comparator_characterization.injection import INJECTION_PATTERN_TILE_SIZE, normalize_bad_pixel_map
 
 ROOT = Path(__file__).resolve().parents[1]
 SPECS = {s.comparator: s for s in WINDOW_SPECS.values()}
@@ -20,14 +20,24 @@ MODES = ("fast", "full_single", "full_all", "statistical", "neural", "scurves",
 TOLERANCES = (.5, 1., 2., 5.)
 BUDGETS = (2, 3, 4, 6)
 SCHEMA = 1
-SOFTWARE_VERSION = "v03"
+SOFTWARE_VERSION = "v04"
 MEASUREMENT_PROTOCOL = "kpx-v01"
 THRESHOLD_ESTIMATOR = "log-quadratic-v01"
 SCIENTIFIC_METHOD = "campaign-v01"
 RUNTIME_OPTIONS = ("preview_every", "preview_figures", "min_free_mib", "experimental_delta_tiles",
                    "recompute_profiles", "enable_live_gui", "gui_progress_update_s",
                    "gui_matrix_update_s", "gui_analysis_update_s", "gui_low_priority",
-                   "gui_workers", "gui_heavy_analysis")
+                   "gui_workers", "gui_heavy_analysis", "enable_pipeline", "compute_workers",
+                   "new_estimator")
+
+MEASUREMENT_PROFILES = ("adaptive", "bounded", "strict")
+V04_OPTIONS = (
+    "measurement_profile", "noise_profile", "scurve_profile", "count_repeat_policy",
+    "noise_individual_pixel_completion", "noise_early_scan_termination", "noise_tail_points",
+    "noise_guard_mv", "frame_retry_limit", "injection_pattern",
+    "scurve_search_step", "scurve_adaptive_background", "scurve_individual_pixel_completion",
+)
+V04_NOISE_ESTIMATOR = "measured-lobe-v04"
 
 
 @dataclass(frozen=True)
@@ -44,7 +54,7 @@ class Settings:
     fast_repeats: int = 3
     full_repeats: int = 2
     verification_repeats: int = 3
-    scurve_amplitudes_mv: tuple = (20, 40, 80)
+    scurve_amplitudes_mv: tuple = (80, 40, 20)
     generate_plots: bool = True
     export_analysis_archive: bool = True
     preview_every: int = 1
@@ -70,11 +80,43 @@ class Settings:
     gui_low_priority: bool = True
     gui_workers: int = 2
     gui_heavy_analysis: bool = False
+    measurement_profile: str = "adaptive"
+    noise_profile: str | None = None
+    scurve_profile: str | None = None
+    count_repeat_policy: str | None = None
+    noise_individual_pixel_completion: bool = True
+    noise_early_scan_termination: bool = True
+    noise_tail_points: int = 7
+    noise_guard_mv: float = 1.
+    frame_retry_limit: int = 1
+    injection_pattern: str = "all"
+    scurve_search_step: int = 8
+    scurve_adaptive_background: bool = True
+    scurve_individual_pixel_completion: bool = True
+    enable_pipeline: bool = True
+    compute_workers: int = 4
+    legacy_protocol: bool = False
+    new_estimator: bool = False
+
+    @property
+    def noise_policy(self):
+        return self.noise_profile or self.measurement_profile
+
+    @property
+    def signal_policy(self):
+        return self.scurve_profile or self.measurement_profile
+
+    @property
+    def adaptive_counts(self):
+        return (self.count_repeat_policy == "adaptive_nonzero" if self.count_repeat_policy is not None
+                else self.measurement_profile == "adaptive") and not self.legacy_protocol
 
     @classmethod
     def from_user(cls):
         import calibration_campaign_config as user
-        return cls(**{f.name: getattr(user, f.name.upper(), f.default) for f in fields(cls)})
+        values = {f.name: getattr(user, f.name.upper(), f.default) for f in fields(cls)}
+        values["scurve_amplitudes_mv"] = tuple(values["scurve_amplitudes_mv"])
+        return cls(**values)
 
     def validate(self):
         if any(type(n) is not int or n < 0 for n in (self.preview_every, self.min_free_mib)):
@@ -111,8 +153,20 @@ class Settings:
         for n in (self.fast_repeats, self.full_repeats, self.verification_repeats):
             if type(n) is not int or n < 2:
                 raise ValueError("Число повторов должно быть целым и не меньше двух")
-        if self.scurve_amplitudes_mv != (20, 40, 80):
-            raise ValueError("Протокол S-кривых задает 20, 40 и 80 мВ")
+        if tuple(sorted(self.scurve_amplitudes_mv)) != (20,40,80):
+            raise ValueError("Протокол S-кривых задает 20, 40 и 80 мВ, порядок настраивается")
+        if any(m not in MEASUREMENT_PROFILES for m in (self.measurement_profile,self.noise_policy,self.signal_policy)):
+            raise ValueError("Профиль измерений должен быть adaptive, bounded или strict")
+        if self.count_repeat_policy not in (None,"fixed","adaptive_nonzero"):
+            raise ValueError("Повторы счетных методов должны быть fixed или adaptive_nonzero")
+        if self.injection_pattern not in INJECTION_PATTERN_TILE_SIZE:
+            raise ValueError("Неизвестная схема тестовой инжекции")
+        for value,lower,upper in ((self.noise_tail_points,5,10),(self.frame_retry_limit,0,3),
+                                  (self.scurve_search_step,1,16),(self.compute_workers,1,4)):
+            if type(value) is not int or not lower <= value <= upper:
+                raise ValueError("Недопустимый бюджет подтверждения, повторов или вычислений")
+        if not math.isfinite(self.noise_guard_mv) or not .1 <= self.noise_guard_mv <= 10:
+            raise ValueError("Запас завершения должен быть в пределах 0,1-10 мВ")
 
 
 @dataclass(frozen=True)
@@ -157,7 +211,7 @@ class Limits:
                 raise ValueError("Для скана требуется не менее трех точек")
         if self.query_points > 64 or self.verify_points > 128 or self.candidate_points > 13:
             raise ValueError("Превышен бюджет скана")
-        if not 0 <= self.rescue_candidates <= 2 or not self.tile_pattern.startswith("tile_"):
+        if not 0 <= self.rescue_candidates <= 2 or self.tile_pattern not in INJECTION_PATTERN_TILE_SIZE:
             raise ValueError("Недопустимый бюджет уточнения или режим инжекции")
 
 

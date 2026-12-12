@@ -44,7 +44,7 @@ THRESHOLD_SETTLING_S = 0.001
 FAST_REPEATS = 3
 FULL_REPEATS = 2
 VERIFICATION_REPEATS = 3
-SCURVE_AMPLITUDES_MV = (20, 40, 80)
+SCURVE_AMPLITUDES_MV = (80, 40, 20)
 GENERATE_PLOTS = True
 EXPORT_ANALYSIS_ARCHIVE = True
 
@@ -66,8 +66,8 @@ EXPERIMENTAL_DELTA_TILES = False
 # Удобно для независимой сверки результатов анализа между версиями.
 RECOMPUTE_PROFILES = False
 
-# Эталонная шумовая сетка с включительными границами. Прочие сканы используют
-# штатный физический диапазон. Для прежнего режима задайте 0-1023 и "fixed".
+# Основная шумовая сетка ADAPTIVE и BOUNDED с включительными границами.
+# Полный диапазон с фиксированными повторами выбирается профилем strict.
 REFERENCE_GLOBAL_CODE_MIN = 400
 REFERENCE_GLOBAL_CODE_MAX = 750
 REFERENCE_GLOBAL_CODE_STEP = 1
@@ -88,3 +88,36 @@ GUI_ANALYSIS_UPDATE_S = 10.0
 GUI_LOW_PRIORITY = True
 GUI_WORKERS = 2
 GUI_HEAVY_ANALYSIS = False
+
+
+# Основной измерительный профиль. bounded воспроизводит схемы v03.
+# strict включает полную сетку 0-1023 без завершения по пикселям.
+MEASUREMENT_PROFILE = "adaptive"
+# None наследует основной профиль. Укажите профиль только для данной процедуры.
+NOISE_PROFILE = None
+SCURVE_PROFILE = None
+# Для Maj и счетных методов при адаптивной политике решение опирается на R0.
+COUNT_REPEAT_POLICY = None
+
+# После подтверждения формы исключается только чтение завершенного пикселя.
+NOISE_INDIVIDUAL_PIXEL_COMPLETION = True
+# Завершение всего скана после подтверждения формы у всех пикселей.
+NOISE_EARLY_SCAN_TERMINATION = True
+# Число последовательных нулевых точек и физический запас по LUT.
+NOISE_TAIL_POINTS = 7
+NOISE_GUARD_MV = 1.0
+# Максимум дополнительных физических кадров при частичном чтении точки.
+FRAME_RETRY_LIMIT = 1
+
+# Физическая инжекция. Поддерживаются all, tile_2x2, tile_4x4 и tile_8x8.
+INJECTION_PATTERN = "all"
+# Поиск идет от 1023 к 0. В переходных областях шаг всегда 1.
+SCURVE_SEARCH_STEP = 8
+# Разреженный контроль окрестностей центра, переходов, плато и нулей.
+SCURVE_ADAPTIVE_BACKGROUND = True
+# По окончании информативного интервала прекращается чтение пикселя.
+SCURVE_INDIVIDUAL_PIXEL_COMPLETION = True
+
+# Вычисления над уже подтвержденными данными и отдельный владелец УПО.
+ENABLE_PIPELINE = True
+COMPUTE_WORKERS = 4

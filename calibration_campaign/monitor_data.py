@@ -14,6 +14,10 @@ import sqlite3
 import numpy as np
 
 from .backend import INVALID_DECODE, READ_ERROR, SATURATED, VALID
+from .adaptive_noise import STATE_NAMES as NOISE_STATES
+from .adaptive_scurve import SIGNAL_STATES
+from .observations import Origin, read_slots
+from .scans import FIT_OK, STATUS_LABELS
 from .settings import CURRENTS, PIXELS, SPECS
 from .storage import Store, read_json
 
@@ -36,6 +40,24 @@ LAYERS = {
     "state": ("Диагностика", "", (0,7)),
     "trim_quality": ("Доступность NUM Q_trim", "", (0,1)),
     "repeat": ("Воспроизводимость Q_repeat", "", (0,1)),
+    "automaton": ("Состояние измерения", "", (0,12)),
+    "noise_complete": ("Полнота шумового профиля", "", (0,1)),
+    "real_reads": ("Реальные отсчеты", "", None),
+    "excluded_reads": ("Исключенные чтения", "", None),
+    "g_end": ("G завершения пикселя", "код", (0,1023)),
+    "g_first": ("G первого шумового отклика", "код", (0,1023)),
+    "g_peak": ("G измеренного максимума", "код", (0,1023)),
+    "peak_center": ("Описательный центр по максимуму", "мВ", None),
+    "centroid_center": ("Центроид шумового пика", "мВ", None),
+    "strict_fit": ("Строгая оценка центра", "мВ", None),
+    "fit_status": ("Статус аппроксимации", "", (1,6)),
+    "anomaly": ("Аномальный профиль", "", (0,1)),
+    "origin": ("Происхождение отсчета", "", (0,7)),
+    "signal_positive": ("Полнота сигнального перехода V+", "", (0,1)),
+    "signal_negative": ("Полнота сигнального перехода V-", "", (0,1)),
+    "width_positive": ("Ширина сигнального перехода V+", "мВ", None),
+    "width_negative": ("Ширина сигнального перехода V-", "мВ", None),
+    "asymmetry": ("Асимметрия S-кривой", "", (-1,1)),
 }
 PIXEL_INDEX = {p:i for i,p in enumerate(PIXELS)}
 MISSING = np.full(len(PIXELS), np.nan)
@@ -45,6 +67,18 @@ ITEM_CAP = 18
 SCAN_CAP = 768
 STATE_TEXT = {0:"ноль",1:"отклик",2:"насыщение",3:"ошибка чтения",
               4:"порог доступен",5:"профиль обрезан",6:"калибровка",7:"маска"}
+ORIGIN_TEXT = dict(enumerate(("не измерен","измерен","измеренный ноль","расчетный ноль",
+                              "пропуск повтора","вне диапазона","ошибка","недоступен")))
+NOISE_STATE_TEXT = dict(enumerate(("поиск","нарастающий склон","максимум","спадающий склон","подтверждение фона",
+   "характеристика завершена","расширение","аномалия","отклик не обнаружен","неполный профиль","ошибка чтения","недоступен")))
+SIGNAL_STATE_TEXT = dict(enumerate(("поиск","начальный ноль","первый переход","первое плато","шумовая область",
+   "второе плато","второй переход","конечный ноль","проверка","профиль завершен","расширение","неполный профиль","аномалия")))
+
+
+def layer_label(data, name, value):
+    states=SIGNAL_STATE_TEXT if data.get("automaton_role")=="signal" else NOISE_STATE_TEXT
+    labels={"state":STATE_TEXT,"automaton":states,"origin":ORIGIN_TEXT,"fit_status":STATUS_LABELS}
+    return labels.get(name,{}).get(value,value)
 
 
 def since(value):
@@ -226,7 +260,7 @@ class Reader:
             if selected_scan not in docs or tuple(docs[selected_scan].get("mode",()))!=mode:
                 selected_scan = candidates[-1][0] if candidates else None
                 if selected_scan is None:
-                    for template in (f"verification/{slug}/*/base",f"pilot/{slug}/*/base",f"fast/{slug}/*"):
+                    for template in (f"verification/{slug}/*",f"pilot/{slug}/*noise16*",f"fast/{slug}/*"):
                         match = db.execute("SELECT id,metadata FROM scans WHERE id GLOB ? ORDER BY id LIMIT 1",
                                            (template,)).fetchone()
                         if match and tuple(json.loads(match[1]).get("mode",()))==mode:
@@ -242,6 +276,8 @@ class Reader:
                         docs[name]=plan
                         selected_scan=name
                         break
+            adapt,adapt_arrays,signal_md,signal_arrays={},{},{},{}
+            extras=[]
             if selected_scan:
                 scan = docs[selected_scan]
                 frame = db.execute("SELECT rowid,global_code,repeat,payload,sample_count,metadata FROM shots "
@@ -254,6 +290,18 @@ class Reader:
                     if recent:
                         frame = recent
                 profile = self.profile_rows(db,target,selected_scan,scan,progress)
+                adapt,adapt_arrays=self.item(db,target,"noise_state/"+selected_scan)
+                if not adapt:
+                    adapt,adapt_arrays=self.item(db,target,"adaptive_state/"+selected_scan)
+                if scan.get("role","").startswith("signal"):
+                    base=selected_scan.rsplit("/",1)[0]
+                    signal_md,signal_arrays=self.item(db,target,"scurve_state/"+base)
+                    for suffix in ("search","sig","sig_extension","bg_sparse"):
+                        other=base+"/"+suffix
+                        lookup=docs.get(other)
+                        if lookup and other!=selected_scan:
+                            extra=self.profile_rows(db,target,other,lookup,progress)
+                            extras.append((suffix,extra))
             else:
                 scan,frame,profile = {},None,None
         if reference is not None and not voltage:
@@ -270,14 +318,16 @@ class Reader:
         table = self.features(source,slug)
         return dict(fresh,methods=methods,method=selected,map_meta=md,map_arrays=mapped,fit=fit,trace=trace,
                     frame=frame_data,scan=scan,scan_name=selected_scan,profile=profile,voltage=voltage,
-                    reference=entry,reference_table=table,references=references,pilots=pilots,heavy=heavy,pixel=pix)
+                    reference=entry,reference_table=table,references=references,pilots=pilots,heavy=heavy,pixel=pix,
+                    adaptive_meta=adapt,adaptive_arrays=adapt_arrays,signal_meta=signal_md,
+                    signal_arrays=signal_arrays,extra_profiles=extras,global_code=frame[1] if frame else None)
 
     def profile_rows(self, db, target, name, scan, progress):
         key = target,name
         if key not in self.profiles:
             self.profiles[key] = [0,{}]
         self.profiles.move_to_end(key)
-        while len(self.profiles)>3:
+        while len(self.profiles)>4:
             self.profiles.popitem(last=False)
         cursor, rows = self.profiles[key]
         # Never hold a cursor while decoding or fitting arrays.
@@ -317,14 +367,17 @@ def interpret(data, epsilon, profile_cache):
     locations = np.array([PIXEL_INDEX[tuple(p)] for p in meta.get("active_pixels",[])],dtype=int)
     indices = slots(meta,scan)
     measured = data["frame"]
-    if measured is not None and len(indices)==len(measured.flags):
+    if measured is not None:
+        read_indices=indices[read_slots(measured.details,len(indices))]
+        layers["origin"][indices]=Origin.NOT_MEASURED
         valid = (measured.flags & VALID)!=0
         saturated = (measured.flags & SATURATED)!=0
         positive = (measured.count>0) | saturated
-        layers["count"][indices[valid]] = measured.count[valid]
-        layers["response"][indices[valid]] = positive[valid]
-        layers["saturation"][indices[valid]] = saturated[valid]
-        layers["state"][indices] = np.where(valid,np.where(saturated,2,positive),3)
+        layers["count"][read_indices[valid]] = measured.count[valid]
+        layers["response"][read_indices[valid]] = positive[valid]
+        layers["saturation"][read_indices[valid]] = saturated[valid]
+        layers["state"][read_indices] = np.where(valid,np.where(saturated,2,positive),3)
+        layers["origin"][read_indices]=np.where(valid,np.where(positive,Origin.MEASURED,Origin.MEASURED_ZERO),Origin.INVALID)
     trim = np.asarray(scan.get("trim",[]))
     if len(trim)==len(locations):
         layers["active_num"][locations] = trim
@@ -377,6 +430,37 @@ def interpret(data, epsilon, profile_cache):
                 finite=np.isfinite(layers["threshold"][locations])
                 layers["state"][locations[finite]]=4
 
+    adaptive=data.get("adaptive_arrays",{})
+    adaptive_md=data.get("adaptive_meta",{})
+    role=adaptive_md.get("role")
+    if adaptive:
+        for field,k in (("automaton","state"),("real_reads","reads"),("excluded_reads","skipped_reads"),
+                        ("g_end","end"),("g_first","first"),("g_peak","peak"),("noise_complete","complete"),
+                        ("anomaly","anomalous"),("fit_status","fit_status"),("peak_center","peak_center"),
+                        ("centroid_center","centroid_center")):
+            if k in adaptive:
+                v=adaptive[k]
+                layers[field][indices]=np.where(v>=0,v,np.nan)
+        if "fit_status" in adaptive:
+            layers["strict_fit"][indices]=np.where(adaptive["fit_status"]==FIT_OK,adaptive["fit_center"],np.nan)
+            if not fit:
+                for layer,k in (("threshold","center"),("width","width"),("fit","fit_r2")):
+                    layers[layer][indices]=adaptive[k]
+                fit_source="сохраненная оценка v04"
+        g=data.get("global_code")
+        cuts=adaptive.get("inferred_end")
+        if g is not None and cuts is not None and g in adaptive_md.get("base_grid",()):
+            inferred=(cuts>=0)&(g>cuts)&~np.isfinite(layers["count"][indices])
+            layers["origin"][indices[inferred]]=Origin.INFERRED_ZERO
+    signal=data.get("signal_arrays",{})
+    if signal:
+        role="signal"
+        layers["automaton"][indices]=signal["signal_state"]
+        for j,suffix in enumerate(("negative","positive")):
+            layers["signal_"+suffix][indices]=signal["complete"][j]
+            layers["width_"+suffix][indices]=signal["width_mv"][j]
+        layers["asymmetry"][indices]=signal["asymmetry"]
+
     series = []
     pixel = data["pixel"]
     selected = PIXEL_INDEX.get(pixel,-1)
@@ -402,6 +486,7 @@ def interpret(data, epsilon, profile_cache):
                  active_num=layers["active_num"][selected] if selected>=0 else np.nan,
                  recommended=layers["recommended"][selected] if selected>=0 else np.nan)
     return dict(data,layers=layers,stats=stats,curve=curve,target=target,trim_denominator=trim_denominator,
+                automaton_role=role,
                 fit_source=fit_source,
                 samples=int(counts[local[0]]) if counts is not None and local.size else None)
 
@@ -421,7 +506,7 @@ def profile_values(data, indices, local, cache):
     opportunities = np.zeros(len(indices))
     repeats = np.zeros(len(indices))
     repeat_sum = np.zeros(len(indices))
-    fit_ready = data["heavy"] and len(frames)>=5 and not data["fit"]
+    fit_ready = data["heavy"] and len(frames)>=5 and not data["fit"] and scan.get("measurement_kernel")!="v04"
     repeats_n = scan.get("repeats",1)
     codes = scan.get("grid",[])
     if fit_ready:
@@ -436,25 +521,51 @@ def profile_values(data, indices, local, cache):
             continue
         required = (1 if first.details.get("reference_frame_status")=="zero" else
                     repeats_n) if scan.get("repeat_policy")=="adaptive_nonzero" else repeats_n
-        opportunities += required
+        first_slots=read_slots(first.details,len(indices))
+        opportunities[first_slots]+=required
         for r in range(repeats_n):
             frame = frames.get((g,r))
             if frame is None:
                 continue
             valid = (frame.flags & VALID)!=0
-            counts += valid
-            if local.size and valid[local[0]]:
-                series.append((g,velocity[g] if len(velocity)>g else None,r,int(frame.count[local[0]])))
+            observed=read_slots(frame.details,len(indices))
+            counts[observed]+=valid
+            if local.size and (at:=np.flatnonzero(observed==local[0])).size and valid[at[0]]:
+                series.append((g,velocity[g] if len(velocity)>g else None,r,int(frame.count[at[0]])))
             if fit_ready:
                 fit_values[i,r] = frame.mean_input(allow_saturation=True)
                 saturated[i,r] = (frame.flags & SATURATED)!=0
         second = frames.get((g,1))
         if second is not None:
-            both = ((first.flags & VALID)!=0) & ((second.flags & VALID)!=0)
-            both &= ((first.flags | second.flags) & SATURATED)==0
-            a,b = first.count[both].astype(float),second.count[both].astype(float)
-            repeat_sum[both] += 1-abs(a-b)/(a+b+1)
-            repeats[both] += 1
+            second_slots=read_slots(second.details,len(indices))
+            pair,x,y=np.intersect1d(first_slots,second_slots,assume_unique=True,return_indices=True)
+            both=((first.flags[x]&VALID)!=0)&((second.flags[y]&VALID)!=0)
+            both&=((first.flags[x]|second.flags[y])&SATURATED)==0
+            a,b=first.count[x[both]].astype(float),second.count[y[both]].astype(float)
+            repeat_sum[pair[both]]+=1-abs(a-b)/(a+b+1)
+            repeats[pair[both]]+=1
+    if local.size:
+        cut=data.get("adaptive_arrays",{}).get("inferred_end")
+        if cut is not None and cut[local[0]]>=0:
+            actual={g for g,v,r,c in series if r==0}
+            doc=data.get("adaptive_meta",{})
+            for g in doc.get("base_grid",()):
+                if g>cut[local[0]] and g not in actual and (doc.get("phase")!="primary" or g<=doc["code"]):
+                    series.append((g,velocity[g] if len(velocity)>g else None,-1,0))
+        seen={(g,r) for g,v,r,c in series}
+        for phase,(_,rows) in data.get("extra_profiles",()):
+            extra=cache.setdefault("extra",{}).setdefault(phase,{})
+            for shot,(payload,n,metadata) in rows:
+                if shot not in extra:
+                    extra[shot]=Store._decode(payload,n,metadata)
+            for (g,r),frame in extra.items():
+                r=-2 if phase=="bg_sparse" else r
+                if (g,r) not in seen:
+                    observed=read_slots(frame.details,len(indices))
+                    at=np.flatnonzero(observed==local[0])
+                    if at.size and frame.flags[at[0]]&VALID:
+                        series.append((g,velocity[g] if len(velocity)>g else None,r,int(frame.count[at[0]])))
+                        seen.add((g,r))
     quality = np.divide(repeat_sum,repeats,out=np.full(len(indices),np.nan),where=repeats>0)
     estimates = cache.get("fits")
     if fit_ready and len(velocity) and len(frames) >= max(5,len(codes)):

@@ -16,7 +16,9 @@ REFERENCE_OPTIONS = (
 
 
 def legacy_settings(settings):
-    return replace(settings, reference_global_code_min=0,reference_global_code_max=1023,
+    return replace(settings, measurement_profile="strict",noise_profile=None,scurve_profile=None,
+                   count_repeat_policy=None,scurve_amplitudes_mv=(20,40,80),legacy_protocol=True,
+                   reference_global_code_min=0,reference_global_code_max=1023,
                    reference_global_code_step=1,reference_trim_code_min=0,reference_trim_code_max=31,
                    reference_repeat_policy="fixed",reference_anchor_expand=False,
                    reference_other_trims_expand=False)
@@ -33,12 +35,14 @@ class ReferencePlan:
 
     @classmethod
     def from_settings(cls, settings, limits):
-        codes = tuple(g for g in limits.globals
-                      if settings.reference_global_code_min <= g <= settings.reference_global_code_max)
-        trims = tuple(k for k in limits.trims
-                      if settings.reference_trim_code_min <= k <= settings.reference_trim_code_max)
-        adaptive = settings.reference_repeat_policy == "adaptive_nonzero"
-        return cls(codes,trims,settings.reference_repeat_policy,
+        strict = settings.noise_policy == "strict"
+        codes = limits.globals if strict else tuple(g for g in limits.globals
+                    if settings.reference_global_code_min <= g <= settings.reference_global_code_max)
+        trims = limits.trims if strict else tuple(k for k in limits.trims
+                    if settings.reference_trim_code_min <= k <= settings.reference_trim_code_max)
+        adaptive = not strict and (settings.reference_repeat_policy == "adaptive_nonzero"
+                                   or settings.noise_policy=="adaptive" and not settings.legacy_protocol)
+        return cls(codes,trims,"adaptive_nonzero" if adaptive else "fixed",
                    settings.reference_nonzero_repeats if adaptive else settings.full_repeats,
                    settings.reference_anchor_num,adaptive and settings.reference_anchor_expand)
 

@@ -15,14 +15,18 @@ import numpy as np
 
 import EO_cfg
 from comparator_characterization.injection import build_injection_groups
+from .adaptive_noise import AdaptiveNoiseScanner, StopRule
+from .adaptive_scurve import AdaptiveScurveScanner
 from .backend import backend_context
+from .pipeline import pipeline
 from .reference import REFERENCE_OPTIONS, ReferencePlan, legacy_settings, study_anchor
 from .counting import Counts, maj_table, nearest_candidates, pick_target, point_grid, rank
-from .scans import (FEATURES, Replay, Scanner, load_profile, noise_features, spread,
+from .scans import (FEATURES, FIT_OK, Replay, Scanner, load_profile, noise_features, spread,
                     transition_features)
 from .settings import (BUDGETS, CURRENTS, FULL, ROOT, SCHEMA, SPECS, Limits, Settings,
                        full_plan, prepare, result_root, MEASUREMENT_PROTOCOL, RUNTIME_OPTIONS,
-                       SOFTWARE_VERSION, SCIENTIFIC_METHOD, THRESHOLD_ESTIMATOR)
+                       SOFTWARE_VERSION, SCIENTIFIC_METHOD, THRESHOLD_ESTIMATOR,
+                       V04_NOISE_ESTIMATOR, V04_OPTIONS)
 from .storage import References, Store, digest, fresh_id, lock, read_json, sha256, utc, write_json
 from .strategies import (ABLATIONS, NEURAL, STAT_MODELS, Coordinate, Models, Query,
                          estimate_coordinate, trajectory)
@@ -76,9 +80,20 @@ def _reference_spec(mode, settings, limits, prep, backend_kind, hashes=None):
     spec = _physical_reference_spec(mode,settings,limits,prep,backend_kind,hashes)
     plan = ReferencePlan.from_settings(settings,limits)
     spec.update(grid_global=list(plan.codes),grid_local=list(plan.trims),repeats=plan.repeats)
-    if not plan.historical_fixed(limits):
+    if _adaptive_noise(settings):
+        spec["reference_protocol"] = dict(
+            plan.signature(),revision="noise-v04",
+            complete=StopRule(settings.noise_tail_points,settings.noise_guard_mv).contract(),
+            individual=settings.noise_individual_pixel_completion,
+            early=settings.noise_early_scan_termination,
+            retry_limit=settings.frame_retry_limit,estimator=V04_NOISE_ESTIMATOR)
+    elif not plan.historical_fixed(limits):
         spec["reference_protocol"] = plan.signature()
     return spec
+
+
+def _adaptive_noise(settings):
+    return settings.noise_policy=="adaptive" and not settings.legacy_protocol
 
 
 class Campaign:
@@ -86,7 +101,7 @@ class Campaign:
         self.path, self.root, self.doc, self.store = path, root, doc, store
         self.settings, self.limits, self.prep, self.backend = settings, limits, prep, backend
         self.refs = References(root)
-        self.scanner = Scanner(backend,store,prep,settings,limits,self.progress)
+        self.scanner = Scanner(backend,store,prep,settings,limits,self.progress,campaign_id=doc["id"])
         self.pixels = self.scanner.pixels
         if not self.pixels:
             raise ValueError("Все пиксели маскированы")
@@ -143,7 +158,10 @@ class Campaign:
             complete_group_wall_s_including_commit=sum(db.wall_s for db in databases),
             transport_sent=sum(db.commands_sent for db in databases) if self.backend.kind=="hardware" else None,
             transport_responses=sum(db.responses for db in databases) if self.backend.kind=="hardware" else None,
-            transport_uncertain=sum(db.uncertain for db in databases) if self.backend.kind=="hardware" else None))
+            transport_uncertain=sum(db.uncertain for db in databases) if self.backend.kind=="hardware" else None,
+            rejected_frames=sum(db.rejected for db in databases),
+            sqlite_save_s=sum(db.save_s for db in databases),
+            pipeline=self.backend.metrics() if hasattr(self.backend,"metrics") else None))
 
     def checkpoint(self,name):
         """Publish bounded work at major phase boundaries."""
@@ -248,7 +266,7 @@ class Campaign:
             transport_responses_session=sum(x.responses for x in databases) if self.backend.kind=="hardware" else None,
             transport_uncertain_session=sum(x.uncertain for x in databases) if self.backend.kind=="hardware" else None,
             recent_frame_s=frame_s, reference_eta_s=reference_eta, campaign_eta_s=campaign_eta,
-            reference=ref_progress,
+            reference=ref_progress, adaptive=scan.get("adaptive_progress"),
             campaign_eta_condition="audit_scenario_and_session_frame_average_before_reference_reuse",
             database_bytes=size, wal_bytes=wal, free_disk_bytes=used.free, rss_mib=rss_mib()))
 
@@ -291,9 +309,13 @@ class Campaign:
             self.saved_before_session += store.db.execute("SELECT COUNT(*) FROM shots").fetchone()[0]
             sealed = store.get("seal")
             if sealed is None:
-                scanner = Scanner(self.backend,store,self.prep,self.settings,self.limits,self.progress)
+                scanner = Scanner(self.backend,store,self.prep,self.settings,self.limits,self.progress,
+                                  campaign_id=self.doc["id"])
                 try:
-                    if plan.adaptive:
+                    if _adaptive_noise(self.settings):
+                        coverage = self.adaptive_reference_v04(mode,plan,scanner)
+                        n_shots = coverage["frames"]
+                    elif plan.adaptive:
                         coverage = self.adaptive_reference(mode,plan,scanner)
                         n_shots = coverage["first"] + coverage["second"]
                     else:
@@ -311,7 +333,8 @@ class Campaign:
                     self.reference_points = self.reference_progress = None
                 if store.db.execute("PRAGMA quick_check").fetchone()[0] != "ok":
                     raise RuntimeError("Нарушена целостность базы эталона")
-                count = store.db.execute("SELECT COUNT(*) FROM shots WHERE sample_count=?",
+                predicate = "sample_count BETWEEN 1 AND ?" if _adaptive_noise(self.settings) else "sample_count=?"
+                count = store.db.execute("SELECT COUNT(*) FROM shots WHERE "+predicate,
                                          (len(self.pixels),)).fetchone()[0]
                 if count != n_shots or store.db.execute("SELECT COUNT(*) FROM shots").fetchone()[0]!=n_shots:
                     raise RuntimeError("Нарушен состав подтвержденных кадров эталона")
@@ -326,6 +349,26 @@ class Campaign:
         previous = self.refs.publish(path,compatibility,n_shots,doc["id"])
         self.store.put(f"reference/{key(mode)}",previous)
         return previous
+
+    def adaptive_reference_v04(self, mode, plan, scanner):
+        db=scanner.store
+        sampler=AdaptiveNoiseScanner(scanner)
+        scans={}
+        for trim in plan.trims:
+            name=f"full/{trim:02d}"
+            p=sampler.acquire(name,mode,np.full(len(self.pixels),trim),codes=plan.codes,
+                              expand=plan.expand_anchor and trim==plan.anchor)
+            info=db.get("noise_state/"+name)[0]
+            f=noise_features(p)
+            scans[name]=dict(info["coverage"],
+                quantitative=int(np.isfinite(f["center"]).sum()),
+                strict_fit=int((f["fit_status"]==FIT_OK).sum()))
+            if scans[name]["unavailable_frames"]:
+                raise RuntimeError(f"Исчерпан бюджет попыток эталона {name}")
+        return dict(frames=sum(s["frames"] for s in scans.values()),
+                    readouts=sum(s["readouts"] for s in scans.values()),
+                    inferred_zeros=sum(s["inferred_zeros"] for s in scans.values()),
+                    scans=scans,anchor_num=plan.anchor,step=1,protocol="noise-v04")
 
     def adaptive_reference(self, mode, plan, scanner):
         db = scanner.store
@@ -380,7 +423,7 @@ class Campaign:
         saved = self.store.get(f"pilot/{slug}")
         if saved:
             return saved
-        p = self.scanner.bounded(f"pilot/{slug}/noise16",mode,self.base,
+        p = self.scanner.noise(f"pilot/{slug}/noise16",mode,self.base,
                                  self.limits.pilot_points,self.settings.fast_repeats)
         f = noise_features(p)
         means, _, _ = p.aggregate()
@@ -395,6 +438,12 @@ class Campaign:
         metadata = dict(mode=mode, positive=int(positive.sum()), resolved=int(strict.sum()),
                         typical_center=_finite(median), fallback_peak_only=not strict.any(),
                         source=self.backend.kind)
+        if "profile_complete" in f:
+            metadata.update(complete=int(f["profile_complete"].sum()),
+                            descriptive=int(np.isfinite(f["peak_center"]).sum()),
+                            strict_fit=int((f["fit_status"]==FIT_OK).sum()),
+                            anomalous=int(f["anomalous_profile"].sum()),
+                            no_response=int((~positive).sum()))
         if math.isfinite(median):
             grid = nearest_candidates(volts,self.limits.globals,median,3)
             metadata["functional"] = self.check_window(mode,self.base,grid,f"pilot/{slug}/window")
@@ -480,11 +529,17 @@ class Campaign:
         means = np.full((len(self.pixels),32,len(grid)),np.nan)
         sem = means.copy()
         sat = np.zeros_like(means,dtype=int)
+        means_available=means.copy()
         for t in self.limits.trims:
-            p = self.scanner.scan(f"fast/{slug}/counts/{t:02d}",mode,np.full(len(self.pixels),t),
-                                  grid,self.settings.fast_repeats)
+            p = self.scanner.count_scan(f"fast/{slug}/counts/{t:02d}",mode,np.full(len(self.pixels),t),grid)
             mu, se, _ = p.aggregate(allow_saturation=True)
-            means[:,t],sem[:,t],sat[:,t] = mu.T,se.T,p.saturated.sum(axis=1).T
+            means_available[:,t] = mu.T
+            if self.settings.adaptive_counts:
+                # The shared ranking uses shot 0 for every NUM. Shot 1 is
+                # conditional and has a different sampling distribution.
+                means[:,t],sat[:,t] = p.counts[:,0].T,p.saturated[:,0].T
+            else:
+                means[:,t],sem[:,t],sat[:,t] = mu.T,se.T,p.saturated.sum(axis=1).T
         count = Counts(means,sat,sem)
         ranks,votes,positive,ambiguous,orders,saturated = maj_table(count,grid,volts[list(grid)],nominal)
         f = grid.index(fixed)
@@ -507,7 +562,15 @@ class Campaign:
                 self.store_map(mode,"maj_auto_holdout",np.where(positive[:,j],votes[:,j],-1),
                                volts[split],nominal,count_points=len(grid),global_grid=grid,
                                evaluation_px=np.flatnonzero(~development).tolist())
-        self.store.put(f"count_ranking/{slug}",dict(mode=mode,nominal=nominal,chosen=chosen,rows=ranks),
+        sensitivity={}
+        if self.settings.adaptive_counts:
+            alternate=Counts(means_available,sat,sem)
+            rows,choices,*_=maj_table(alternate,grid,volts[list(grid)],nominal)
+            sensitivity.update(ranking_statistic="first_physical_observation_for_all_NUM",
+                conditional_average_changed=int(np.count_nonzero(choices!=votes)),
+                conditional_average_chosen=pick_target(rows,self.limits.auto_limit_mv))
+        self.store.put(f"count_ranking/{slug}",dict(mode=mode,nominal=nominal,chosen=chosen,rows=ranks,
+                                                  **sensitivity),
                        votes=votes,positive=positive,ambiguous=ambiguous,saturated=saturated)
         representative = "maj_abstain"
         for n,names in ((2,("sum","peak","center","balance")),
@@ -522,7 +585,12 @@ class Campaign:
                 method = f"count{n}_{scoring}"
                 self.store_map(mode,method,order[:,0],nominal,nominal,count_points=n,
                                global_grid=which)
-                self.store.put(f"count_flags/{slug}/{method}",dict(mode=mode),order=order,
+                detail=dict(mode=mode)
+                if self.settings.adaptive_counts:
+                    conditional=Counts(means_available[:,:,where],sat[:,:,where],sem[:,:,where])
+                    alt_order,*_=rank(conditional,volts[which],nominal,scoring,.10)
+                    detail["conditional_average_changed"]=int(np.count_nonzero(order[:,0]!=alt_order[:,0]))
+                self.store.put(f"count_flags/{slug}/{method}",detail,order=order,
                                support=support,ambiguous=amb)
                 if method == "count2_center":
                     representative = method
@@ -536,7 +604,7 @@ class Campaign:
         if np.any(data["codes"]<0):
             self.stat_reserve(mode,representative,data["codes"],use,nominal)
         pilot_trim = self.store.get(f"map/{slug}/count2_reserve16")[1]["installed"]
-        pilot = self.scanner.bounded(f"current_pilot/{slug}",mode,pilot_trim,self.limits.verify_points,
+        pilot = self.scanner.noise(f"current_pilot/{slug}",mode,pilot_trim,self.limits.verify_points,
                                     self.settings.fast_repeats,center=nominal,prior_halfwidth=35.)
         self.store.put(f"current_pilot/{slug}",dict(mode=mode,target=nominal,method="count2_reserve16"),
                        **noise_features(pilot))
@@ -651,6 +719,17 @@ class Campaign:
             self.store.put(f"skip/{slug}/models",dict(reason="incompatible_coordinate",mode=mode))
             return
         self.store_map(mode,"initial",self.base,nominal,nominal)
+        anchor=f"shared_anchor/{slug}/live_NUM16"
+        shared=None
+        if _adaptive_noise(self.settings) and any(not self.store.has_item(f"trace/{slug}/live/{m}") for m in methods):
+            saved=self.store.get(anchor)
+            if saved:
+                shared=saved[1]
+            else:
+                q=Query(self.scanner,mode,nominal,f"models/{slug}/common_NUM16",coord)
+                shared=q(1,np.arange(len(self.pixels)),self.base)
+                self.store.put(anchor,dict(mode=mode,nominal=nominal,method="physical_common_first_query",
+                                           shared_by=methods),**shared)
         with Store(self.refs.path_for(reference),read_only=True) as raw:
             replay = Replay(raw,self.prep,self.settings,self.limits)
             for status in ("live","offline"):
@@ -663,19 +742,27 @@ class Campaign:
                         if status == "live" and not self.store.get(f"map/{slug}/{method}"):
                             self.model_map(mode,method,nominal,existing[1])
                         continue
-                    samples_before = replay.requested_samples,replay.unavailable_samples
+                    fields=("requested_samples","unavailable_samples","inferred_samples","skipped_samples",
+                            "outside_samples","invalid_samples")
+                    samples_before={name:getattr(replay,name) for name in fields}
                     with Store(":memory:",volatile_frames=True) as temporary:
                         sc = (self.scanner if status == "live" else
                               Scanner(replay,temporary,self.prep,self.settings,self.limits))
-                        q = Query(sc,mode,nominal,f"models/{slug}/{status}/{method}",coord)
+                        q = Query(sc,mode,nominal,f"models/{slug}/{status}/{method}",coord,
+                                  shared_anchor=shared if status=="live" else None)
                         meta,data = trajectory(self.models,method,q,mode,nominal,coord,
                                                self.limits.tolerance_mv,stop=method not in ABLATIONS)
                         if status == "offline":
                             meta["simulated_exposures"] = temporary.db.execute(
                                 "SELECT COUNT(*) FROM shots").fetchone()[0]
                             if "reference_protocol" in reference["compatibility"]:
-                                meta["requested_pixel_samples"] = replay.requested_samples-samples_before[0]
-                                meta["unavailable_pixel_samples"] = replay.unavailable_samples-samples_before[1]
+                                meta["requested_pixel_samples"] = replay.requested_samples-samples_before["requested_samples"]
+                                meta["unavailable_pixel_samples"] = replay.unavailable_samples-samples_before["unavailable_samples"]
+                            if reference["compatibility"].get("reference_protocol",{}).get("revision")=="noise-v04":
+                                meta["replay_observation_scope"]={name:getattr(replay,name)-before
+                                    for name,before in samples_before.items()}
+                        if status=="live" and shared is not None:
+                            meta["shared_physical_NUM16"] = anchor
                     self.store.put(name,dict(meta,mode=mode,method=method,target=nominal,
                                              tolerance=self.limits.tolerance_mv,status=status),**data)
                     if status == "live":
@@ -700,22 +787,18 @@ class Campaign:
             self.store.put(alias,dict(mode=mode,method=method,ref=path))
             if self.store.has_item(path):
                 continue
-            usable = self.scanner.bounded(path,mode,codes,self.limits.verify_points,
-                                          self.settings.verification_repeats,
-                                          center=meta["nominal"],prior_halfwidth=45.)
-            frames = [(name,n) for name in (path+"/base", path+"/fine")
-                      if (n := self.store.frame_count(name))]
-            self.store.put(path,dict(mode=mode,map_digest=checksum,
-                threshold_estimator=THRESHOLD_ESTIMATOR,frames=frames),**noise_features(usable))
+            self.verify_one(mode,meta,codes,checksum)
 
     def signal(self, mode, methods=None):
         comp = mode[0]
         slug = key(mode)
+        adaptive=self.settings.signal_policy=="adaptive" and not self.settings.legacy_protocol
         if not self.maps(mode):
             baseline = self.target(comp)
             if baseline is not None:
                 self.store_map(mode,"initial",self.base,baseline,baseline)
-        groups = build_injection_groups(self.pixels,self.limits.tile_pattern)
+        pattern=self.settings.injection_pattern if adaptive else self.limits.tile_pattern
+        groups = build_injection_groups(self.pixels,pattern)
         lookup = self.prep["voltage"][comp]
         for meta,data in self.maps(mode):
             if methods is not None and meta["method"] not in methods:
@@ -727,18 +810,40 @@ class Campaign:
                 continue
             trim = data["installed"]
             self.verify_one(mode,meta,trim,checksum)
-            fitted = self.store.get(f"verification/{slug}/{checksum}")[1]["center"]
-            features, window = [], []
+            if adaptive:
+                self.store.put(f"verify_map/{slug}/{meta['method']}",dict(
+                    mode=mode,method=meta["method"],ref=f"verification/{slug}/{checksum}"))
+            verified=self.store.get(f"verification/{slug}/{checksum}")[1]
+            fitted=verified["center"]
+            features, window, states = [], [], []
             for group in groups:
                 pix = group.active_pixels
                 ix = np.array([self.scanner.index[p] for p in pix])
                 center = fitted[ix]
                 for a,pulse in enumerate(self.prep["pulses"]):
+                    name = f"{path}/q{a}/{group.group_id}"
+                    common = dict(pixels=pix,amplitude=a,tile=pix)
+                    if adaptive:
+                        _,info=AdaptiveScurveScanner(self.scanner).acquire(
+                            name,mode,trim,pix,a,center,meta["nominal"],
+                            noise_amplitude=verified["amplitude"][ix],noise_width=verified["width"][ix])
+                        states.append("scurve_state/"+name)
+                        if group==groups[0] and np.isfinite(info["v50_mv"]).any():
+                            selected=[np.median(v[np.isfinite(v)]) for v in info["v50_mv"] if np.isfinite(v).any()]
+                            g=tuple(dict.fromkeys(int(np.nanargmin(abs(lookup-v))) for v in selected))
+                            d=self.check_window(mode,trim,g,name+"/window",**common)
+                            window.append(dict(amplitude=a,**d))
+                        for side,sign in enumerate((-1,1)):
+                            for j,p in enumerate(ix):
+                                good=info["profile_complete"][j] and bool(info["complete"][side,j])
+                                height=info["plateau"][side,j] if good else np.nan
+                                features.append((p,a,sign,info["v50_mv"][side,j] if good else np.nan,
+                                    info["width_mv"][side,j] if good else np.nan,height,
+                                    height/self.prep["nominal_n"],info["sample_count"][side,j],0 if good else 1))
+                        continue
                     g = self.signal_grid(mode,lookup,meta["nominal"],center)
                     if not g:
                         continue
-                    name = f"{path}/q{a}/{group.group_id}"
-                    common = dict(pixels=pix,amplitude=a,tile=pix)
                     bg, sig = self.signal_profile(name,mode,trim,g,common,lookup,center)
                     # Compare near the observed transition and plateau on one
                     # representative injection phase at each amplitude.
@@ -752,7 +857,8 @@ class Campaign:
                     for j,side,half,width,plateau,ratio,points,status in fit:
                         features.append((int(ix[j]),a,side,half,width,plateau,ratio,points,
                                          0 if status=="ok" else 1 if status=="unresolved_crossing" else 2))
-            self.store.put(path,dict(mode=mode, window=window, pulses=list(self.prep["pulses"]),
+            labels=dict(measurement_kernel="v04",states=states,injection_pattern=pattern) if adaptive else {}
+            self.store.put(path,dict(mode=mode, window=window, pulses=list(self.prep["pulses"]),**labels,
                                      nominal_n=self.prep["nominal_n"], exposure_s=self.settings.exposure_s,
                                      frequency_khz=self.prep["config"].pwm_frequency_khz,
                                      high_time_ns=self.prep["config"].pwm_high_time_ns),
@@ -762,10 +868,16 @@ class Campaign:
         path = f"verification/{key(mode)}/{checksum}"
         if self.store.get(path):
             return
-        p = self.scanner.bounded(path,mode,trim,self.limits.verify_points,
+        p = self.scanner.noise(path,mode,trim,self.limits.verify_points,
                                  self.settings.verification_repeats,center=meta["nominal"],
                                  prior_halfwidth=45.)
-        self.store.put(path,dict(mode=mode,map_digest=checksum),**noise_features(p))
+        names=(path,) if not self.settings.legacy_protocol else (path+"/base",path+"/fine")
+        if not self.store.frame_count(path):
+            names=(path+"/base",path+"/fine")
+        frames=[(name,n) for name in names if (n:=self.store.frame_count(name))]
+        self.store.put(path,dict(mode=mode,map_digest=checksum,frames=frames,
+            threshold_estimator=V04_NOISE_ESTIMATOR if _adaptive_noise(self.settings) else THRESHOLD_ESTIMATOR),
+            **noise_features(p))
 
     def signal_grid(self,mode,lookup,nominal,center):
         valid = center[np.isfinite(center)]
@@ -853,7 +965,8 @@ class Campaign:
                 self.stage(f"fast/{key(m)}",self.fast,m)
             for c in SPECS:
                 self.stage(f"current_selection/{c}",self.optimal_current,c)
-            self.doc["verification_mode"] = "common_nominal_center_bounded_independent_repeats"
+            self.doc["verification_mode"] = ("independent_step_one_v04" if not self.settings.legacy_protocol
+                                              else "common_nominal_center_bounded_independent_repeats")
             self.checkpoint("fast_and_current_pilot")
             if mode == "fast":
                 for m in FULL:
@@ -902,6 +1015,7 @@ def _config_signature(settings,limits,prep,kind,currents):
     t = _physical_reference_spec(("CMP_B",600),settings,limits,prep,kind)
     v01 = read_json(ROOT/"calibration_campaign"/"release_v01.json")
     v03 = read_json(ROOT/"calibration_campaign"/"release_v03.json")
+    v04 = read_json(ROOT/"calibration_campaign"/"release_v04.json")
     release = read_json(ROOT/"calibration_campaign"/"release_v02.json")
     native_code = {name:sha256(ROOT/name) for name in v01["native_code"]}
     transport_hash = sha256(ROOT/"mgpd.py")
@@ -913,10 +1027,11 @@ def _config_signature(settings,limits,prep,kind,currents):
     physical = digest(dict(t, signal_lut=_lut_hashes(prep),
                            all_fixed={c:SPECS[c].fixed_threshold_codes(prep["upper"][c]) for c in SPECS},
                            native_code=native_code,
-                           signal_protocol=list(settings.scurve_amplitudes_mv),
+                           signal_protocol=sorted(settings.scurve_amplitudes_mv),
                            signal_nominal=prep["nominal_n"]))
     options = asdict(settings)
-    for k in ("results_dir","resume","generate_plots","export_analysis_archive",*RUNTIME_OPTIONS,*REFERENCE_OPTIONS):
+    for k in ("results_dir","resume","generate_plots","export_analysis_archive","legacy_protocol",
+              *RUNTIME_OPTIONS,*REFERENCE_OPTIONS,*V04_OPTIONS):
         options.pop(k)
     if settings.mode in ("fast","full_all","allinclusive"):
         options.pop("single_comparator")
@@ -930,11 +1045,15 @@ def _config_signature(settings,limits,prep,kind,currents):
             sha256(ROOT/name) != expected for name,expected in v01["frozen_weights"].items()):
         raise ValueError("Контрольные суммы замороженных моделей или содержимое манифеста изменились")
     plan = ReferencePlan.from_settings(settings,limits)
-    legacy_mode = plan.historical_fixed(limits) or settings.mode in ("fast","verification","scurves")
-    if not legacy_mode:
+    reference_in_mode=settings.mode not in ("fast","verification","scurves")
+    if reference_in_mode and not plan.historical_fixed(limits):
         options["reference"] = dict(plan.signature(),grid=plan.codes,trims=plan.trims)
-    if legacy_mode and code == v03["campaign_code"] and not settings.experimental_delta_tiles:
-        code = v01["campaign_code"]
+    if settings.legacy_protocol and v04 and code==v04["campaign_code"]:
+        code = v03["campaign_code"]
+        if (not reference_in_mode or plan.historical_fixed(limits)) and not settings.experimental_delta_tiles:
+            code = v01["campaign_code"]
+    elif not settings.legacy_protocol:
+        options["measurement_v04"]={k:getattr(settings,k) for k in V04_OPTIONS}
     return physical,digest(dict(physical=physical,options=options,limits=asdict(limits),
                                 modes=list(currents),code=code,models=model_hash))
 
@@ -944,7 +1063,8 @@ def _new_campaign(root,settings,limits,prep,kind,physical,signature):
     path = root/"campaigns"/name
     (path/"metadata").mkdir(parents=True)
     doc = dict(id=name, schema=SCHEMA, software_version=SOFTWARE_VERSION,
-               measurement_protocol=MEASUREMENT_PROTOCOL, threshold_estimator=THRESHOLD_ESTIMATOR,
+               measurement_protocol=MEASUREMENT_PROTOCOL if settings.legacy_protocol else "kpx-v04",
+               threshold_estimator=V04_NOISE_ESTIMATOR if _adaptive_noise(settings) else THRESHOLD_ESTIMATOR,
                scientific_method=SCIENTIFIC_METHOD, created=utc(), source=kind, mode=settings.mode,
                reference_plan=ReferencePlan.from_settings(settings,limits).signature(),
                config=asdict(settings), limits=asdict(limits), signature=signature,
@@ -969,7 +1089,7 @@ def _new_campaign(root,settings,limits,prep,kind,physical,signature):
         "lut_sha256":_lut_hashes(prep), "target_policy":"600 NUM16 pilot, frozen across currents",
         "auto_policy":"maximum positive coverage; fewer saturated; larger code reserve; closest nominal; code",
         "current_policy":"hits at 2 mV, coverage, RMSE, edge codes, saturation, median width, bias code",
-        "features":"log-quadratic Gaussian lobe in voltage and bracketed signal levels", "schema":SCHEMA})
+        "features":doc["threshold_estimator"], "schema":SCHEMA})
     return path,doc
 
 
@@ -999,7 +1119,6 @@ def execute(mode, *, config=None, backend=None, limits=None, currents=CURRENTS,
     if (limits != Limits() or tuple(currents)!=CURRENTS) and backend is None:
         raise ValueError("Сокращенные сетки доступны только программному backend")
     kind = backend.kind if backend is not None else "hardware"
-    prepared = prepare(settings,limits)
     with lock(root/".campaign.lock"):
         found = read_campaigns(root)
         if resume_from:
@@ -1009,7 +1128,19 @@ def execute(mode, *, config=None, backend=None, limits=None, currents=CURRENTS,
             if original.get("software_version") in (None,"v01","v02"):
                 settings = legacy_settings(settings)
             else:
-                settings = replace(settings,**{k:original["config"][k] for k in REFERENCE_OPTIONS})
+                options=original["config"]
+                restored={k:options[k] for k in REFERENCE_OPTIONS if k in options}
+                if original["software_version"]=="v03":
+                    restored.update(measurement_profile="strict" if options.get("reference_repeat_policy")=="fixed"
+                                    and options.get("reference_global_code_min")==0
+                                    and options.get("reference_global_code_max")==1023 else "bounded",
+                                    noise_profile=None,scurve_profile=None,count_repeat_policy=None,legacy_protocol=True)
+                else:
+                    restored.update({k:options[k] for k in (*V04_OPTIONS,"legacy_protocol") if k in options})
+                restored["scurve_amplitudes_mv"]=tuple(options.get("scurve_amplitudes_mv",(20,40,80)))
+                settings=replace(settings,**restored)
+        settings.validate()
+        prepared = prepare(settings,limits)
         physical,signature = _config_signature(settings,limits,prepared,kind,currents)
         resumed = [(p,d) for p,d in found if d["signature"]==signature and d["analysis_status"]!="complete"]
         if resume_from:
@@ -1087,7 +1218,9 @@ def execute(mode, *, config=None, backend=None, limits=None, currents=CURRENTS,
                                if backend is None and not references_only else nullcontext())
                 instrument_context = (nullcontext(backend or SimpleNamespace(kind=kind)) if references_only
                                       else backend_context(prepared,settings,limits,backend))
-                with native_lock, instrument_context as instrument:
+                with native_lock, pipeline(instrument_context,
+                        settings.enable_pipeline and not references_only and not settings.legacy_protocol,
+                        settings.compute_workers) as instrument:
                     with Store(path/"raw"/"campaign.sqlite") as db:
                         c = Campaign(path,root,doc,db,instrument,prepared,settings,limits)
                         c.refs = refs

@@ -15,8 +15,8 @@ from PyQt6.QtWidgets import (QCheckBox, QComboBox, QDoubleSpinBox, QFrame, QGrid
     QHBoxLayout, QLabel, QMainWindow, QProgressBar, QPushButton, QScrollArea, QSizePolicy,
     QTableWidget, QTableWidgetItem, QToolTip, QVBoxLayout, QWidget)
 
-from .monitor_data import (LAYERS, MISSING, PIXEL_INDEX, STATE_TEXT, Reader, campaign_list,
-                           interpret, since)
+from .monitor_data import (LAYERS, MISSING, PIXEL_INDEX, Reader, campaign_list,
+                           interpret, layer_label, since)
 from .settings import CURRENTS
 
 
@@ -132,6 +132,9 @@ class Matrix(QWidget):
         if layer=="state":
             palette = np.array([QColor(c).getRgb()[:3] for c in COLORS],dtype=np.uint8)
             image[finite] = palette[values[finite].astype(int).clip(0,7)]
+        elif layer in ("automaton","origin","fit_status"):
+            palette=colormaps["tab20"](np.linspace(0,1,20),bytes=True)[:,:3]
+            image[finite]=palette[values[finite].astype(int).clip(0,19)]
         elif layer in ("response","saturation"):
             palette = np.array([[46,69,101],[73,191,163] if layer=="response" else [240,174,79]],np.uint8)
             image[finite] = palette[(values[finite]>0).astype(int)]
@@ -143,6 +146,8 @@ class Matrix(QWidget):
         self.raster = QImage(raster.data,16,32,48,QImage.Format.Format_RGB888).copy()
         if layer == "state":
             self.scale = "0 ноль · 1 отклик · 2 насыщение · 3 ошибка · 4 порог · 5 край · 6 готов · 7 маска"
+        elif layer in ("automaton","origin","fit_status"):
+            self.scale="Состояние и причина доступны при наведении"
         elif layer in ("response","saturation"):
             self.scale = "0 - нет   1 - да   N/A - нет данных"
         else:
@@ -203,9 +208,8 @@ class Matrix(QWidget):
                f"{mode[0]} / {mode[1]} | цель {display(self.data.get('target'))} мВ"]
         for name,(title,units,_) in LAYERS.items():
             value = layers.get(name,MISSING)[i]
-            if name=="state" and np.isfinite(value):
-                value = STATE_TEXT[int(value)]
-            out.append(f"{title} · {display(value)} {units}")
+            if np.isfinite(value):
+                out.append(f"{title} · {display(layer_label(self.data,name,value))} {units}")
         stamp = self.data.get("progress",{}).get("utc","N/A")
         out.append(f"Обновление · {escape(stamp)}")
         QToolTip.showText(event.globalPosition().toPoint(),"<br>".join(out),self)
@@ -236,7 +240,9 @@ class Graphs(FigureCanvasQTAgg):
                           b.plot([],[],"o-",color=CYAN,ms=3,label="Измерено")[0],
                           b.plot([],[],":",color=PURPLE,label="Прогноз")[0],
                           b.plot([],[],"--",color=YELLOW,label="Цель")[0],
-                          b.plot([],[],"o",color=GREEN,ms=8,label="Рекомендованный NUM")[0])
+                          b.plot([],[],"o",color=GREEN,ms=8,label="Рекомендованный NUM")[0],
+                          a.plot([],[],"o",mfc="none",mec=PURPLE,ms=3,label="Расчетный ноль")[0],
+                          a.plot([],[],"+",color=GREEN,ms=4,label="Фоновый контроль")[0])
             a.set_xlabel("Глобальный код G")
             a.set_ylabel("Счет, событий")
             b.set_xlabel("Локальный код NUM")
@@ -265,6 +271,9 @@ class Graphs(FigureCanvasQTAgg):
             c=np.asarray(c)
             for i,mask in enumerate((repeat==0,repeat>0)):
                 self.lines[i].set_data(x[mask],c[mask])
+            for line,value in zip(self.lines[6:],(-1,-2)):
+                mask=repeat==value
+                line.set_data(x[mask],c[mask])
             self.axes[0].set_xlabel("Порог по LUT, мВ" if voltage_axis else "Глобальный код G")
             self.axes[0].set_ylabel("Сигнальный счет" if data.get("scan",{}).get("signal") else "Шумовой счет")
             for line,k in zip(self.lines[2:4],("measured","forecast")):
@@ -277,7 +286,14 @@ class Graphs(FigureCanvasQTAgg):
             self.lines[5].set_data([num],[y[int(num)]]) if np.isfinite(num) and y is not None else self.lines[5].set_data([],[])
         for ax in self.axes:
             ax.relim()
+            ax.set_autoscalex_on(True)
             ax.autoscale_view()
+        if not self.overview and data.get("scan",{}).get("role","").startswith("signal"):
+            positive=np.isfinite(x)&(c>0)&(repeat>=0)
+            if positive.any():
+                lo,hi=x[positive].min(),x[positive].max()
+                margin=max((hi-lo)*.15,1.)
+                self.axes[0].set_xlim(lo-margin,hi+margin)
         self.draw_idle()
 
 
@@ -350,6 +366,10 @@ class Monitor(QMainWindow):
         self.timing=label("N/A","muted")
         self.timing.setWordWrap(True)
         layout.addWidget(self.timing)
+        self.adaptive_info=label("","muted")
+        self.adaptive_info.setWordWrap(True)
+        self.adaptive_info.hide()
+        layout.addWidget(self.adaptive_info)
         grid.addWidget(info,1,0,1,3)
 
         matrix_card,ml=card("Матрица 32 × 16")
@@ -563,6 +583,22 @@ class Monitor(QMainWindow):
         self.timing.setText(f"Длительность {duration(age)}    ·    кадр {display(p.get('recent_frame_s'),3)} с    ·    "
                             f"ETA скана {duration(p.get('eta_s'))}    ·    ETA кампании {duration(p.get('campaign_eta_s'))}    ·    "
                             f"данные {p.get('utc','N/A')}")
+        a=p.get("adaptive") or {}
+        self.adaptive_info.setVisible(bool(a))
+        if a:
+            states=a.get("states",{})
+            total=a.get("group",0)
+            reduction=a.get("skipped_readouts",0)/max(1,a.get("readouts",0)+a.get("skipped_readouts",0))
+            self.adaptive_info.setText(
+                f"Группа чтения {a.get('read_slots',0)}/{total} · исследовано {a.get('examined',0)} · осталось {a.get('left',0)} · "
+                f"кадры {a.get('frames',0)} · исключено GET_PIXEL {a.get('skipped_readouts',0)} ({reduction:.1%}) · "
+                f"исключено shutter {a.get('skipped_shots',0)} · пропущено повторов {a.get('skipped_repeats',0)}\n"
+                f"Поиск {states.get('search',0)} · максимум {states.get('peak',0)} · спад {states.get('falling',0)} · "
+                f"готово {states.get('complete',0)} · аномалия {states.get('anomalous',0)} · "
+                f"без отклика {states.get('no_response',0)} · неполных {states.get('incomplete_profile',states.get('incomplete',0))}\n"
+                f"Обмен {display(a.get('hardware_s'),3)} с · решения {display(a.get('compute_s'),3)} с · "
+                f"ожидание вычислений {display(a.get('float_wait_s'),3)} с · "
+                f"работники {a.get('workers_busy',0)} · очередь записи {a.get('save_queue',0)}")
         self.events.setText(data.get("warning") or meta.get("last_error") or meta.get("analysis_error") or
                             f"{state} · {stage} · обновление {p.get('utc','N/A')}")
         self.update_modes(data)
@@ -638,6 +674,11 @@ class Monitor(QMainWindow):
         den=self.snapshot.get("trim_denominator")
         if den:
             quality+=f" · исследовано NUM {den}"
+        value=layer.get("automaton",MISSING)[i]
+        if np.isfinite(value):
+            quality+=f"\n{layer_label(self.snapshot,'automaton',value)} · "
+            quality+=f"G окончания {display(layer.get('g_end',MISSING)[i],0)} · "
+            quality+=f"отсчеты {display(layer.get('real_reads',MISSING)[i],0)}"
         self.pixel_title.setText(f"Столбец {self.pixel[0]} · строка {self.pixel[1]} · {self.snapshot.get('method') or 'N/A'}")
         self.details.setText(quality+" · "+self.snapshot.get("fit_source","N/A"))
 

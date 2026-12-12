@@ -105,6 +105,16 @@ CREATE INDEX IF NOT EXISTS failed_attempts ON attempts(status)
 """
 
 
+REJECTED_SQL = """
+CREATE TABLE IF NOT EXISTS rejected_shots (
+    attempt_id INTEGER PRIMARY KEY,
+    payload BLOB NOT NULL,
+    sample_count INTEGER NOT NULL,
+    metadata TEXT NOT NULL,
+    FOREIGN KEY (attempt_id) REFERENCES attempts(id));
+"""
+
+
 class Store:
     def __init__(self, path, read_only=False, *, frozen=False, profiler=None, volatile_frames=False):
         self.path = Path(path)
@@ -119,6 +129,9 @@ class Store:
         self.responses = self.uncertain = 0
         self.requested_pixel_reads = self.exposures_known = 0
         self.closed_failures = None
+        self.rejected = 0
+        self._reject_table = False
+        self.save_s = 0.
         if memory:
             self.db = sqlite3.connect(":memory:")
             self.db.executescript(SCHEMA_SQL)
@@ -180,7 +193,9 @@ class Store:
     def failure_count(self):
         if self.closed_failures is not None:
             return self.closed_failures
-        return self.db.execute("SELECT COUNT(*) FROM attempts WHERE status IN ('failed','uncertain')").fetchone()[0]
+        return self.db.execute(
+            "SELECT COUNT(*) FROM attempts WHERE status IN ('failed','uncertain','partial','started')"
+        ).fetchone()[0]
 
     def scan(self, name, metadata):
         value = canonical(metadata)
@@ -201,7 +216,10 @@ class Store:
     def present(self, name):
         return set(self.db.execute("SELECT global_code,repeat FROM shots WHERE scan=?", (name,)))
 
-    def take(self, name, code, repeat, n, action, backend_kind, *, assess=None):
+    def take(self, name, code, repeat, n, action, backend_kind, *, assess=None, reject_incomplete=False):
+        if reject_incomplete and not self._reject_table:
+            self.db.executescript(REJECTED_SQL)
+            self._reject_table = True
         started = time.monotonic()
         profile = self.profiler
         with self.db:
@@ -231,15 +249,22 @@ class Store:
             details = {**frame.details, **evidence, "source": backend_kind, "utc": utc(),
                        "n_valid": int(np.count_nonzero(frame.flags & VALID)), "n_requested": n,
                        "wall_s": elapsed, "acquire_s": encoding-acquired}
+            rejected = reject_incomplete and evidence.get("reference_frame_status")=="incomplete"
+            if rejected:
+                details["physical_outcome"] = "partial_readout"
             serialized = canonical(details)
             with self.db:
-                self.db.execute("INSERT INTO shots VALUES (?,?,?,?,?,?)",
-                                (name, code, repeat, payload, n, serialized))
-                self.db.execute("UPDATE attempts SET status='complete',seconds=?,metadata=? WHERE id=?",
-                                (elapsed, serialized, attempt))
+                if rejected:
+                    self.db.execute("INSERT INTO rejected_shots VALUES (?,?,?,?)",
+                                    (attempt,payload,n,serialized))
+                else:
+                    self.db.execute("INSERT INTO shots VALUES (?,?,?,?,?,?)",
+                                    (name, code, repeat, payload, n, serialized))
+                self.db.execute("UPDATE attempts SET status=?,seconds=?,metadata=? WHERE id=?",
+                                ("partial" if rejected else "complete",elapsed,serialized,attempt))
                 before_commit = time.monotonic()
             finished = time.monotonic()
-            if self.volatile_frames is not None:
+            if self.volatile_frames is not None and not rejected:
                 self.volatile_frames[name,code,repeat] = frame
             if profile:
                 profile.interval("acquire", encoding-acquired)
@@ -264,13 +289,21 @@ class Store:
             self.requested_pixel_reads += lost.get("get_pixel_requests",0)
             self.exposures_known += lost.get("upo_acquisition_attempt_count",0)
             raise
-        self.shots_saved += 1
-        self.samples_saved += n
+        self.shots_saved += int(not rejected)
+        self.samples_saved += n*int(not rejected)
+        self.rejected += int(rejected)
         self.wall_s += finished-started
+        self.save_s += acquired-started+finished-encoding
         self.record_transport(details.get("transport"))
         self.requested_pixel_reads += details.get("get_pixel_requests",0)
         self.exposures_known += details.get("upo_acquisition_attempt_count",0)
         return Frame(frame.count,frame.raw,frame.flags,details) if assess else frame
+
+    def partial_counts(self, name):
+        return {(g,r):n for g,r,n in self.db.execute(
+            "SELECT global_code,repeat,COUNT(*) FROM attempts WHERE scan=? AND status='partial' "
+            "GROUP BY global_code,repeat",(name,))} if self.db.execute(
+            "SELECT 1 FROM sqlite_master WHERE name='rejected_shots'").fetchone() else {}
 
     def shot_metadata(self, name):
         return {(g,r):json.loads(meta) for g,r,meta in self.db.execute(

@@ -47,7 +47,9 @@ class AdaptiveTests(TestCase):
         self.addCleanup(temp.cleanup)
         self.root=Path(temp.name)
         self.settings=Settings(results_dir=str(self.root),single_comparator="CMP_B",
-                               generate_plots=False,export_analysis_archive=False)
+                               generate_plots=False,export_analysis_archive=False,
+                               measurement_profile="bounded",legacy_protocol=True,
+                               scurve_amplitudes_mv=(20,40,80))
         self.limits=replace(Limits(),pixels=((16,0),(17,0),(16,1),(17,1)),
                             globals=(399,400,401,550,750,751,1023),trims=(0,16,31),
                             pilot_points=3,query_points=3,verify_points=3)

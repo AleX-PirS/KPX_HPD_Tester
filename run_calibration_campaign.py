@@ -7,12 +7,15 @@ import subprocess
 import sys
 from pathlib import Path
 
+for variable in ("OPENBLAS_NUM_THREADS","OMP_NUM_THREADS","MKL_NUM_THREADS","NUMEXPR_NUM_THREADS"):
+    os.environ.setdefault(variable,"1")
+
 from calibration_campaign import (
     run_allinclusive, run_analysis, run_fast, run_full_all, run_full_single,
     run_neural, run_scurves, run_semifull, run_statistical, run_verification,
 )
-from calibration_campaign.settings import Limits, MODES, Settings, full_plan
-from calibration_campaign.reference import ReferencePlan, legacy_settings
+from calibration_campaign.settings import Limits, MEASUREMENT_PROFILES, MODES, Settings, full_plan
+from calibration_campaign.reference import ReferencePlan
 
 RUN = dict(zip(MODES, (run_fast,run_full_single,run_full_all,run_statistical,run_neural,
                       run_scurves,run_verification,run_semifull,run_allinclusive,run_analysis)))
@@ -41,6 +44,9 @@ def main():
     parser.add_argument("--conservative",action="store_true",help="Отключить экспериментальную запись PX")
     parser.add_argument("--recompute-profiles",action="store_true",help="Выполнить подгонку из первичных кадров")
     parser.add_argument("--strict-reference",action="store_true",help="Эталон G=0-1023 и фиксированные повторы")
+    parser.add_argument("--profile",choices=MEASUREMENT_PROFILES,help="Общий протокол измерений")
+    parser.add_argument("--no-pipeline",action="store_true",help="Последовательные измерения для диагностики")
+    parser.add_argument("--new-estimator",action="store_true",help="Отдельный перерасчет прежних профилей при analysis")
     parser.add_argument("--no-gui",action="store_true",help="Запуск без монитора")
     args = parser.parse_args()
     settings = Settings.from_user()
@@ -52,16 +58,28 @@ def main():
         settings = replace(settings,experimental_delta_tiles=False)
     if args.no_gui:
         settings = replace(settings,enable_live_gui=False)
+    if args.profile:
+        settings=replace(settings,measurement_profile=args.profile)
     if args.strict_reference:
-        settings = legacy_settings(settings)
+        settings=replace(settings,noise_profile="strict")
+    if args.no_pipeline:
+        settings=replace(settings,enable_pipeline=False)
+    if args.new_estimator:
+        if (args.mode or settings.mode)!="analysis":
+            parser.error("--new-estimator действует только при --mode analysis")
+        settings=replace(settings,new_estimator=True)
     if args.plan:
         plan=ReferencePlan.from_settings(settings,Limits())
         points=len(plan.trims)*len(plan.codes)
         low=points if plan.adaptive else points*plan.repeats
         high=points*plan.repeats
         print(" | ".join(f"{c}/{i}" for c,i in full_plan()))
-        print(f"Уникальных точек на режим: {points:,}. Экспозиций FULL_ALL: "
-              f"{len(full_plan())*low:,}-{len(full_plan())*high:,}, до расширения NUM.")
+        if settings.noise_policy=="adaptive":
+            print(f"Плановых точек на режим: {points:,}. Верхняя граница FULL_ALL без расширения "
+                  f"и повторных попыток: {len(full_plan())*high:,} экспозиций.")
+        else:
+            print(f"Уникальных точек на режим: {points:,}. Экспозиций FULL_ALL: "
+                  f"{len(full_plan())*low:,}-{len(full_plan())*high:,}, до расширения NUM.")
         return 0
     mode = args.mode or settings.mode
     try:

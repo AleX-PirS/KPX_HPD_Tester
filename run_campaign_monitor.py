@@ -12,6 +12,7 @@ def main():
     parser.add_argument("--results-dir",type=Path,help="Корень результатов")
     parser.add_argument("--screenshot",type=Path,help="Сохранить PNG после загрузки и закрыть монитор")
     parser.add_argument("--layer",help="Начальный слой карты, например count или threshold")
+    parser.add_argument("--signal",action="store_true",help="Открыть доступную S-кривую выбранной карты")
     args = parser.parse_args()
     # Restrict native compute threads inside this process before importing NumPy.
     for name in ("OPENBLAS_NUM_THREADS","OMP_NUM_THREADS","MKL_NUM_THREADS","NUMEXPR_NUM_THREADS"):
@@ -38,6 +39,8 @@ def main():
         if index<0:
             parser.error("Неизвестный слой карты")
         window.layers.setCurrentIndex(index)
+    if args.signal:
+        window.signal.setChecked(True)
     window.show()
     return app.exec()
 

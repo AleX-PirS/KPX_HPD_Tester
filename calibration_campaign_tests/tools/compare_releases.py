@@ -187,8 +187,17 @@ if __name__ == "__main__":
     parser.add_argument("root",type=Path)
     parser.add_argument("--baseline",type=Path)
     parser.add_argument("--generate",choices=CASES)
+    parser.add_argument("--clean-readouts",action="store_true",help="Disable deterministic decoder faults in the emulator")
     opt = parser.parse_args()
     if opt.generate:
+        if opt.clean_readouts:
+            from calibration_campaign.backend import INVALID_DECODE, VALID
+            acquire=Emulator.acquire
+            def consistent_readout(self,*args,**kwargs):
+                frame=acquire(self,*args,**kwargs)
+                frame.flags[(frame.flags&INVALID_DECODE)!=0]=VALID
+                return frame
+            Emulator.acquire=consistent_readout
         generate(opt.root,opt.generate)
     else:
         validate(opt.baseline.resolve(),opt.root.resolve())

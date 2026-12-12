@@ -398,20 +398,21 @@ with Store(sys.argv[1]) as db:
 
     def test_fast_query_resume_checkpoint(self):
         from calibration_campaign.strategies import Query
-        prep=prepare(self.cfg,self.small)
+        settings=legacy_settings(self.cfg)
+        prep=prepare(settings,self.small)
         file=self.root/"adaptive.sqlite"
         fault=Emulator(prep,self.cfg,self.small,interrupt=4,reconnect_at=2)
         arguments=(1,np.array([0,1]),np.array([16,24]))
         qn=("CMP_C",200)
         v=float(prep["voltage"]["CMP_C"][574])
         with Store(file) as s:
-            query=Query(Scanner(fault,s,prep,self.cfg,self.small),qn,v,"ad",Coordinate(v,-1))
+            query=Query(Scanner(fault,s,prep,settings,self.small),qn,v,"ad",Coordinate(v,-1))
             with self.assertRaises(ConnectionError):
                 query(*arguments)
             self.assertEqual(len(s.present("ad/r1/bin+0/base")),4)
         emu=Emulator(prep,self.cfg,self.small)
         with Store(file) as s:
-            query=Query(Scanner(emu,s,prep,self.cfg,self.small),qn,v,"ad",Coordinate(v,-1))
+            query=Query(Scanner(emu,s,prep,settings,self.small),qn,v,"ad",Coordinate(v,-1))
             got=query(*arguments)
             calls=list(s.attempt_rows())
         paid=len(emu.calls)+4

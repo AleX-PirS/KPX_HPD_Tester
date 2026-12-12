@@ -145,14 +145,17 @@ class Models:
 
 class Query:
     """Expose measurements, without access to any unrequested effective threshold."""
-    def __init__(self, scanner, mode, grid_center, namespace, coordinate):
+    def __init__(self, scanner, mode, grid_center, namespace, coordinate, *, shared_anchor=None):
         self.scanner, self.mode, self.center = scanner, mode, grid_center
         self.namespace = namespace
         self.coordinate = coordinate
         self.active_codes = np.array(scanner.limits.trims)
         self.all_pixels = scanner.pixels
+        self.shared_anchor=shared_anchor
 
     def __call__(self, round_id, rows, requested, predicted=None):
+        if self.shared_anchor is not None and round_id==1 and np.all(requested==16):
+            return {k:v[rows] for k,v in self.shared_anchor.items()}
         n = len(rows)
         trim = np.full(len(self.all_pixels), 16)
         trim[rows] = requested
@@ -168,10 +171,13 @@ class Query:
             j = np.flatnonzero(bins == group)
             pixels = tuple(self.all_pixels[rows[k]] for k in j)
             name = f"{self.namespace}/r{round_id}/bin{group:+d}"
-            q = self.scanner.bounded(name,self.mode,trim,self.scanner.limits.query_points,repeats,
-                                     pixels=pixels,center=self.center+24*group,prior_halfwidth=23.)
-            for key, value in noise_features(q).items():
-                reply[key][j] = value
+            center=(physical[j] if self.scanner.settings.noise_policy=="adaptive"
+                    and not self.scanner.settings.legacy_protocol else self.center+24*group)
+            q = self.scanner.noise(name,self.mode,trim,self.scanner.limits.query_points,repeats,
+                                   pixels=pixels,center=center,prior_halfwidth=23.)
+            measured=noise_features(q)
+            for key in FEATURES:
+                reply[key][j]=measured[key]
         return reply
 
 
@@ -266,7 +272,7 @@ def estimate_coordinate(scanner, mode, nominal, models, name):
         for code in pair:
             if code not in reused:
                 trim = np.full(len(scanner.pixels),code)
-                profile = scanner.bounded(f"{name}/orientation/{code}",mode,trim,
+                profile = scanner.noise(f"{name}/orientation/{code}",mode,trim,
                     scanner.limits.query_points,scanner.settings.fast_repeats,
                     center=nominal,prior_halfwidth=63.)
                 reused[code] = noise_features(profile)["center"]
