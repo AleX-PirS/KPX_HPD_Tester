@@ -45,6 +45,7 @@ def main():
     parser.add_argument("--recompute-profiles",action="store_true",help="Выполнить подгонку из первичных кадров")
     parser.add_argument("--strict-reference",action="store_true",help="Эталон G=0-1023 и фиксированные повторы")
     parser.add_argument("--profile",choices=MEASUREMENT_PROFILES,help="Общий протокол измерений")
+    parser.add_argument("--scurve-protocol",choices=("v04","v05"),help="Алгоритм адаптивного измерения S-кривых")
     parser.add_argument("--no-pipeline",action="store_true",help="Последовательные измерения для диагностики")
     parser.add_argument("--new-estimator",action="store_true",help="Отдельный перерасчет прежних профилей при analysis")
     parser.add_argument("--no-gui",action="store_true",help="Запуск без монитора")
@@ -60,6 +61,8 @@ def main():
         settings = replace(settings,enable_live_gui=False)
     if args.profile:
         settings=replace(settings,measurement_profile=args.profile)
+    if args.scurve_protocol:
+        settings=replace(settings,scurve_protocol=args.scurve_protocol)
     if args.strict_reference:
         settings=replace(settings,noise_profile="strict")
     if args.no_pipeline:

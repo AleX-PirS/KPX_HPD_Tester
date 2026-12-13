@@ -13,6 +13,8 @@ def main():
     parser.add_argument("--screenshot",type=Path,help="Сохранить PNG после загрузки и закрыть монитор")
     parser.add_argument("--layer",help="Начальный слой карты, например count или threshold")
     parser.add_argument("--signal",action="store_true",help="Открыть доступную S-кривую выбранной карты")
+    parser.add_argument("--amplitude",type=int,choices=(80,40,20),help="Амплитуда отображаемой S-кривой, мВ")
+    parser.add_argument("--voltage-axis",action="store_true",help="Ось подробного графика в мВ")
     args = parser.parse_args()
     # Restrict native compute threads inside this process before importing NumPy.
     for name in ("OPENBLAS_NUM_THREADS","OMP_NUM_THREADS","MKL_NUM_THREADS","NUMEXPR_NUM_THREADS"):
@@ -34,6 +36,8 @@ def main():
     app=QApplication([sys.argv[0]])
     campaign=args.campaign.resolve() if args.campaign else None
     window=Monitor(result_root(settings),campaign,settings,args.screenshot)
+    if args.screenshot and args.signal:
+        window.resize(1450,980)
     if args.layer:
         index=window.layers.findData(args.layer)
         if index<0:
@@ -41,6 +45,10 @@ def main():
         window.layers.setCurrentIndex(index)
     if args.signal:
         window.signal.setChecked(True)
+    if args.amplitude:
+        window.amplitude.setCurrentIndex(window.amplitude.findData(args.amplitude))
+    if args.voltage_axis:
+        window.mv.setChecked(True)
     window.show()
     return app.exec()
 

@@ -20,7 +20,7 @@ MODES = ("fast", "full_single", "full_all", "statistical", "neural", "scurves",
 TOLERANCES = (.5, 1., 2., 5.)
 BUDGETS = (2, 3, 4, 6)
 SCHEMA = 1
-SOFTWARE_VERSION = "v04"
+SOFTWARE_VERSION = "v05"
 MEASUREMENT_PROTOCOL = "kpx-v01"
 THRESHOLD_ESTIMATOR = "log-quadratic-v01"
 SCIENTIFIC_METHOD = "campaign-v01"
@@ -38,6 +38,9 @@ V04_OPTIONS = (
     "scurve_search_step", "scurve_adaptive_background", "scurve_individual_pixel_completion",
 )
 V04_NOISE_ESTIMATOR = "measured-lobe-v04"
+V05_OPTIONS = ("scurve_protocol","scurve_detail_strategy","scurve_fine_margin_coarse_steps",
+               "scurve_plateau_points","scurve_noise_search_step","scurve_fine_repeats",
+               "scurve_fine_repeats_max","scurve_continuous_fallback")
 
 
 @dataclass(frozen=True)
@@ -97,6 +100,15 @@ class Settings:
     compute_workers: int = 4
     legacy_protocol: bool = False
     new_estimator: bool = False
+    scurve_protocol: str = "v05"
+    scurve_detail_strategy: str = "auto"
+    scurve_fine_margin_coarse_steps: int = 1
+    scurve_plateau_points: int = 2
+    scurve_noise_search_step: int = 2
+    scurve_fine_repeats: int = 2
+    scurve_fine_repeats_max: int = 4
+    scurve_continuous_fallback: bool = True
+    resume_v04: bool = False
 
     @property
     def noise_policy(self):
@@ -167,6 +179,13 @@ class Settings:
                 raise ValueError("Недопустимый бюджет подтверждения, повторов или вычислений")
         if not math.isfinite(self.noise_guard_mv) or not .1 <= self.noise_guard_mv <= 10:
             raise ValueError("Запас завершения должен быть в пределах 0,1-10 мВ")
+        if self.scurve_protocol not in ("v04","v05") or self.scurve_detail_strategy not in ("auto","separated","continuous"):
+            raise ValueError("Недопустимый протокол или стратегия уточнения S-кривых")
+        for value,lower,upper in ((self.scurve_fine_margin_coarse_steps,0,3),
+                                  (self.scurve_plateau_points,2,3),(self.scurve_noise_search_step,1,4),
+                                  (self.scurve_fine_repeats,2,2),(self.scurve_fine_repeats_max,2,4)):
+            if type(value) is not int or not lower<=value<=upper:
+                raise ValueError("Недопустимый запас, шаг поиска или число повторов S-кривых")
 
 
 @dataclass(frozen=True)

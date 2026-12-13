@@ -1,0 +1,1758 @@
+{
+  "v04_archive_reproduced": {
+    "campaign": "20261213T000928-4db4c2",
+    "software": "v04",
+    "sqlite_bytes": 8388608,
+    "seconds": 5.578890013000006,
+    "rows": [
+      {
+        "name": "signal/B600/d68e1200665b6baa/q0/all",
+        "amplitude_mv": 80,
+        "n": 32,
+        "physical": 32,
+        "strict_both": 21,
+        "states": {
+          "v04_accepted": 21,
+          "v04_anomalous": 11,
+          "v04_rejected_other": 0
+        },
+        "sides_with_complete_bracket": [
+          32,
+          32
+        ],
+        "strict_sides": null,
+        "descriptive_sides_only": null,
+        "profile_both_without_bg": 32,
+        "bg_high": 11,
+        "bg_valid": 32,
+        "missing_plateau_per_side": [
+          0,
+          0
+        ],
+        "plateau_without_crossing_per_side": [
+          0,
+          0
+        ],
+        "v04_low_global_coverage": [
+          250,
+          265
+        ],
+        "detail_mode": {},
+        "reasons": {},
+        "bytes_payload": 7784,
+        "shot_by_stage": {
+          "search": 129,
+          "sig": 136,
+          "bg_sparse": 59,
+          "check_window": 8
+        },
+        "pixel_by_stage": {
+          "search": 4128,
+          "sig": 4127,
+          "bg_sparse": 569,
+          "check_window": 256
+        },
+        "estimated_s": 9.766,
+        "cshot_physical": 10.375,
+        "cpixel_physical": 283.75,
+        "cshot_strict": 15.80952380952381,
+        "cpixel_strict": 432.3809523809524,
+        "get_shot": 332,
+        "get_pixel": 9080,
+        "config": 256,
+        "threshold_writes": 252,
+        "backend_elapsed_s": 0.07084344800021825,
+        "partial": 0
+      },
+      {
+        "name": "signal/B600/d68e1200665b6baa/q1/all",
+        "amplitude_mv": 40,
+        "n": 32,
+        "physical": 30,
+        "strict_both": 6,
+        "states": {
+          "v04_accepted": 6,
+          "v04_anomalous": 24,
+          "v04_rejected_other": 2
+        },
+        "sides_with_complete_bracket": [
+          32,
+          30
+        ],
+        "strict_sides": null,
+        "descriptive_sides_only": null,
+        "profile_both_without_bg": 30,
+        "bg_high": 24,
+        "bg_valid": 32,
+        "missing_plateau_per_side": [
+          0,
+          2
+        ],
+        "plateau_without_crossing_per_side": [
+          0,
+          0
+        ],
+        "v04_low_global_coverage": [
+          220,
+          2048
+        ],
+        "detail_mode": {},
+        "reasons": {},
+        "bytes_payload": 31021,
+        "shot_by_stage": {
+          "search": 129,
+          "sig": 106,
+          "sig_extension": 1828,
+          "bg_sparse": 49,
+          "check_window": 8
+        },
+        "pixel_by_stage": {
+          "search": 4128,
+          "sig": 2912,
+          "sig_extension": 3656,
+          "bg_sparse": 690,
+          "check_window": 256
+        },
+        "estimated_s": 50.05525,
+        "cshot_physical": 70.66666666666667,
+        "cpixel_physical": 388.06666666666666,
+        "cshot_strict": 353.3333333333333,
+        "cpixel_strict": 1940.3333333333333,
+        "get_shot": 2120,
+        "get_pixel": 11642,
+        "config": 1202,
+        "threshold_writes": 1197,
+        "backend_elapsed_s": 0.3612082360001523,
+        "partial": 0
+      },
+      {
+        "name": "signal/B600/d68e1200665b6baa/q2/all",
+        "amplitude_mv": 20,
+        "n": 32,
+        "physical": 0,
+        "strict_both": 0,
+        "states": {
+          "v04_accepted": 0,
+          "v04_anomalous": 2,
+          "v04_rejected_other": 30
+        },
+        "sides_with_complete_bracket": [
+          1,
+          5
+        ],
+        "strict_sides": null,
+        "descriptive_sides_only": null,
+        "profile_both_without_bg": 0,
+        "bg_high": 2,
+        "bg_valid": 32,
+        "missing_plateau_per_side": [
+          31,
+          27
+        ],
+        "plateau_without_crossing_per_side": [
+          0,
+          0
+        ],
+        "v04_low_global_coverage": [
+          2048,
+          2048
+        ],
+        "detail_mode": {},
+        "reasons": {},
+        "bytes_payload": 33651,
+        "shot_by_stage": {
+          "search": 129,
+          "sig": 76,
+          "sig_extension": 1843,
+          "bg_sparse": 28,
+          "check_window": 8
+        },
+        "pixel_by_stage": {
+          "search": 4128,
+          "sig": 2432,
+          "sig_extension": 58976,
+          "bg_sparse": 222,
+          "check_window": 256
+        },
+        "estimated_s": 62.84125,
+        "cshot_physical": null,
+        "cpixel_physical": null,
+        "cshot_strict": null,
+        "cpixel_strict": null,
+        "get_shot": 2084,
+        "get_pixel": 66014,
+        "config": 1178,
+        "threshold_writes": 1173,
+        "backend_elapsed_s": 0.3422622010001959,
+        "partial": 0
+      }
+    ],
+    "rss_mib": 111.44921875,
+    "analysis_and_export_bound_s": 0.429022443000008,
+    "sessions": [
+      {
+        "backend": "emulator",
+        "complete_group_wall_s_including_commit": 4.306802008999753,
+        "native_or_emulated_exposures_known": 4856,
+        "pipeline": {
+          "compute_wait_s": 0.0322901849999937,
+          "hardware_overlap_s": 0.004780057999965948,
+          "hardware_s": 0.6939424819994287,
+          "jobs": 16,
+          "peak_pending": 3,
+          "worker_cpu_elapsed_sum_s": 0.10040424400000347,
+          "worker_wall_union_s": 0.07930185099999676
+        },
+        "pixel_read_requests_known": 96720,
+        "rejected_frames": 0,
+        "saved_exposures": 4856,
+        "saved_pixel_samples": 96720,
+        "sqlite_save_s": 3.4752397769991177,
+        "started_elapsed_s": 5.149867569999998,
+        "transport_responses": null,
+        "transport_sent": null,
+        "transport_uncertain": null
+      }
+    ]
+  },
+  "v04": {
+    "campaign": "20261213T002335-0f433b",
+    "software": "v05",
+    "sqlite_bytes": 8388608,
+    "seconds": 4.896447745000046,
+    "rows": [
+      {
+        "name": "signal/B600/d68e1200665b6baa/q0/all",
+        "amplitude_mv": 80,
+        "n": 32,
+        "physical": 32,
+        "strict_both": 21,
+        "states": {
+          "v04_accepted": 21,
+          "v04_anomalous": 11,
+          "v04_rejected_other": 0
+        },
+        "sides_with_complete_bracket": [
+          32,
+          32
+        ],
+        "strict_sides": null,
+        "descriptive_sides_only": null,
+        "profile_both_without_bg": 32,
+        "bg_high": 11,
+        "bg_valid": 32,
+        "missing_plateau_per_side": [
+          0,
+          0
+        ],
+        "plateau_without_crossing_per_side": [
+          0,
+          0
+        ],
+        "v04_low_global_coverage": [
+          250,
+          265
+        ],
+        "detail_mode": {},
+        "reasons": {},
+        "bytes_payload": 7784,
+        "shot_by_stage": {
+          "search": 129,
+          "sig": 136,
+          "bg_sparse": 59,
+          "check_window": 8
+        },
+        "pixel_by_stage": {
+          "search": 4128,
+          "sig": 4127,
+          "bg_sparse": 569,
+          "check_window": 256
+        },
+        "estimated_s": 9.766,
+        "cshot_physical": 10.375,
+        "cpixel_physical": 283.75,
+        "cshot_strict": 15.80952380952381,
+        "cpixel_strict": 432.3809523809524,
+        "get_shot": 332,
+        "get_pixel": 9080,
+        "config": 256,
+        "threshold_writes": 252,
+        "backend_elapsed_s": 0.054009480999525294,
+        "partial": 0
+      },
+      {
+        "name": "signal/B600/d68e1200665b6baa/q1/all",
+        "amplitude_mv": 40,
+        "n": 32,
+        "physical": 30,
+        "strict_both": 6,
+        "states": {
+          "v04_accepted": 6,
+          "v04_anomalous": 24,
+          "v04_rejected_other": 2
+        },
+        "sides_with_complete_bracket": [
+          32,
+          30
+        ],
+        "strict_sides": null,
+        "descriptive_sides_only": null,
+        "profile_both_without_bg": 30,
+        "bg_high": 24,
+        "bg_valid": 32,
+        "missing_plateau_per_side": [
+          0,
+          2
+        ],
+        "plateau_without_crossing_per_side": [
+          0,
+          0
+        ],
+        "v04_low_global_coverage": [
+          220,
+          2048
+        ],
+        "detail_mode": {},
+        "reasons": {},
+        "bytes_payload": 31021,
+        "shot_by_stage": {
+          "search": 129,
+          "sig": 106,
+          "sig_extension": 1828,
+          "bg_sparse": 49,
+          "check_window": 8
+        },
+        "pixel_by_stage": {
+          "search": 4128,
+          "sig": 2912,
+          "sig_extension": 3656,
+          "bg_sparse": 690,
+          "check_window": 256
+        },
+        "estimated_s": 50.05525,
+        "cshot_physical": 70.66666666666667,
+        "cpixel_physical": 388.06666666666666,
+        "cshot_strict": 353.3333333333333,
+        "cpixel_strict": 1940.3333333333333,
+        "get_shot": 2120,
+        "get_pixel": 11642,
+        "config": 1202,
+        "threshold_writes": 1197,
+        "backend_elapsed_s": 0.315602993001562,
+        "partial": 0
+      },
+      {
+        "name": "signal/B600/d68e1200665b6baa/q2/all",
+        "amplitude_mv": 20,
+        "n": 32,
+        "physical": 0,
+        "strict_both": 0,
+        "states": {
+          "v04_accepted": 0,
+          "v04_anomalous": 2,
+          "v04_rejected_other": 30
+        },
+        "sides_with_complete_bracket": [
+          1,
+          5
+        ],
+        "strict_sides": null,
+        "descriptive_sides_only": null,
+        "profile_both_without_bg": 0,
+        "bg_high": 2,
+        "bg_valid": 32,
+        "missing_plateau_per_side": [
+          31,
+          27
+        ],
+        "plateau_without_crossing_per_side": [
+          0,
+          0
+        ],
+        "v04_low_global_coverage": [
+          2048,
+          2048
+        ],
+        "detail_mode": {},
+        "reasons": {},
+        "bytes_payload": 33651,
+        "shot_by_stage": {
+          "search": 129,
+          "sig": 76,
+          "sig_extension": 1843,
+          "bg_sparse": 28,
+          "check_window": 8
+        },
+        "pixel_by_stage": {
+          "search": 4128,
+          "sig": 2432,
+          "sig_extension": 58976,
+          "bg_sparse": 222,
+          "check_window": 256
+        },
+        "estimated_s": 62.84125,
+        "cshot_physical": null,
+        "cpixel_physical": null,
+        "cshot_strict": null,
+        "cpixel_strict": null,
+        "get_shot": 2084,
+        "get_pixel": 66014,
+        "config": 1178,
+        "threshold_writes": 1173,
+        "backend_elapsed_s": 0.3151981699979842,
+        "partial": 0
+      }
+    ],
+    "rss_mib": 123.984375,
+    "analysis_and_export_bound_s": 0.4058595740000328,
+    "sessions": [
+      {
+        "backend": "emulator",
+        "complete_group_wall_s_including_commit": 3.6997271740008273,
+        "native_or_emulated_exposures_known": 4856,
+        "pipeline": {
+          "compute_wait_s": 0.038762053999789714,
+          "hardware_overlap_s": 0.00414326000031906,
+          "hardware_s": 0.6096381169991218,
+          "jobs": 16,
+          "peak_pending": 3,
+          "worker_cpu_elapsed_sum_s": 0.10770711800012123,
+          "worker_wall_union_s": 0.08914394200007791
+        },
+        "pixel_read_requests_known": 96720,
+        "rejected_frames": 0,
+        "saved_exposures": 4856,
+        "saved_pixel_samples": 96720,
+        "sqlite_save_s": 2.96127826700058,
+        "started_elapsed_s": 4.490588171000013,
+        "transport_responses": null,
+        "transport_sent": null,
+        "transport_uncertain": null
+      }
+    ]
+  },
+  "v05_auto": {
+    "campaign": "20261213T002340-dca800",
+    "software": "v05",
+    "sqlite_bytes": 2273280,
+    "seconds": 2.1106775199999674,
+    "rows": [
+      {
+        "name": "signal/B600/d68e1200665b6baa/q0/all",
+        "amplitude_mv": 80,
+        "n": 32,
+        "physical": 32,
+        "strict_both": 32,
+        "states": {
+          "COMPLETE_AND_VALID": 32
+        },
+        "sides_with_complete_bracket": [
+          32,
+          32
+        ],
+        "strict_sides": [
+          32,
+          32
+        ],
+        "descriptive_sides_only": 0,
+        "profile_both_without_bg": 32,
+        "bg_high": 0,
+        "bg_valid": 32,
+        "missing_plateau_per_side": [
+          0,
+          0
+        ],
+        "plateau_without_crossing_per_side": [
+          0,
+          0
+        ],
+        "v04_low_global_coverage": null,
+        "detail_mode": {
+          "CONTINUOUS": 32
+        },
+        "reasons": {
+          "measured_bracket": 64
+        },
+        "bytes_payload": 8024,
+        "shot_by_stage": {
+          "search": 129,
+          "sig": 146,
+          "bg_sparse": 60,
+          "check_window": 8
+        },
+        "pixel_by_stage": {
+          "search": 4128,
+          "sig": 4432,
+          "bg_sparse": 627,
+          "check_window": 256
+        },
+        "estimated_s": 10.094,
+        "cshot_physical": 10.71875,
+        "cpixel_physical": 295.09375,
+        "cshot_strict": 10.71875,
+        "cpixel_strict": 295.09375,
+        "get_shot": 343,
+        "get_pixel": 9443,
+        "config": 258,
+        "threshold_writes": 254,
+        "backend_elapsed_s": 0.05601399600197965,
+        "partial": 0
+      },
+      {
+        "name": "signal/B600/d68e1200665b6baa/q1/all",
+        "amplitude_mv": 40,
+        "n": 32,
+        "physical": 32,
+        "strict_both": 5,
+        "states": {
+          "COMPLETE_BUT_AMBIGUOUS": 27,
+          "COMPLETE_AND_VALID": 5
+        },
+        "sides_with_complete_bracket": [
+          32,
+          32
+        ],
+        "strict_sides": [
+          18,
+          17
+        ],
+        "descriptive_sides_only": 29,
+        "profile_both_without_bg": 32,
+        "bg_high": 0,
+        "bg_valid": 32,
+        "missing_plateau_per_side": [
+          0,
+          0
+        ],
+        "plateau_without_crossing_per_side": [
+          0,
+          0
+        ],
+        "v04_low_global_coverage": null,
+        "detail_mode": {
+          "CONTINUOUS": 32
+        },
+        "reasons": {
+          "measured_bracket": 35,
+          "narrow_plateau": 29
+        },
+        "bytes_payload": 7456,
+        "shot_by_stage": {
+          "search": 129,
+          "sig": 114,
+          "bg_sparse": 52,
+          "check_window": 8
+        },
+        "pixel_by_stage": {
+          "search": 4128,
+          "sig": 3136,
+          "bg_sparse": 715,
+          "check_window": 256
+        },
+        "estimated_s": 8.89125,
+        "cshot_physical": 9.46875,
+        "cpixel_physical": 257.34375,
+        "cshot_strict": 60.6,
+        "cpixel_strict": 1647.0,
+        "get_shot": 303,
+        "get_pixel": 8235,
+        "config": 230,
+        "threshold_writes": 225,
+        "backend_elapsed_s": 0.048286480001024756,
+        "partial": 0
+      },
+      {
+        "name": "signal/B600/d68e1200665b6baa/q2/all",
+        "amplitude_mv": 20,
+        "n": 32,
+        "physical": 32,
+        "strict_both": 0,
+        "states": {
+          "COMPLETE_WITH_OVERLAP": 32
+        },
+        "sides_with_complete_bracket": [
+          5,
+          27
+        ],
+        "strict_sides": [
+          0,
+          0
+        ],
+        "descriptive_sides_only": 32,
+        "profile_both_without_bg": 0,
+        "bg_high": 0,
+        "bg_valid": 32,
+        "missing_plateau_per_side": [
+          27,
+          5
+        ],
+        "plateau_without_crossing_per_side": [
+          0,
+          0
+        ],
+        "v04_low_global_coverage": null,
+        "detail_mode": {
+          "CONTINUOUS": 32
+        },
+        "reasons": {
+          "narrow_plateau": 32,
+          "plateau_overlaps_noise_or_is_unresolved": 32
+        },
+        "bytes_payload": 6326,
+        "shot_by_stage": {
+          "search": 129,
+          "noise_probe": 15,
+          "sig": 82,
+          "bg_sparse": 39
+        },
+        "pixel_by_stage": {
+          "search": 4128,
+          "noise_probe": 75,
+          "sig": 2624,
+          "bg_sparse": 493
+        },
+        "estimated_s": 7.8305,
+        "cshot_physical": 8.28125,
+        "cpixel_physical": 228.75,
+        "cshot_strict": null,
+        "cpixel_strict": null,
+        "get_shot": 265,
+        "get_pixel": 7320,
+        "config": 214,
+        "threshold_writes": 211,
+        "backend_elapsed_s": 0.042500011000811355,
+        "partial": 0
+      }
+    ],
+    "rss_mib": 123.51953125,
+    "analysis_and_export_bound_s": 0.21381257599989567,
+    "sessions": [
+      {
+        "backend": "emulator",
+        "complete_group_wall_s_including_commit": 1.1728052839984002,
+        "native_or_emulated_exposures_known": 1231,
+        "pipeline": {
+          "compute_wait_s": 0.4038444329999038,
+          "hardware_overlap_s": 0.004271568000149273,
+          "hardware_s": 0.16777187600303023,
+          "jobs": 84,
+          "peak_pending": 8,
+          "worker_cpu_elapsed_sum_s": 1.5901957209998727,
+          "worker_wall_union_s": 0.4407903879997548
+        },
+        "pixel_read_requests_known": 34982,
+        "rejected_frames": 0,
+        "saved_exposures": 1231,
+        "saved_pixel_samples": 34982,
+        "sqlite_save_s": 0.9704565829944158,
+        "started_elapsed_s": 1.8968649440000718,
+        "transport_responses": null,
+        "transport_sent": null,
+        "transport_uncertain": null
+      }
+    ]
+  },
+  "v05_split": {
+    "campaign": "20261213T002342-b11ece",
+    "software": "v05",
+    "sqlite_bytes": 2273280,
+    "seconds": 2.20855713200001,
+    "rows": [
+      {
+        "name": "signal/B600/d68e1200665b6baa/q0/all",
+        "amplitude_mv": 80,
+        "n": 32,
+        "physical": 32,
+        "strict_both": 32,
+        "states": {
+          "COMPLETE_AND_VALID": 32
+        },
+        "sides_with_complete_bracket": [
+          32,
+          32
+        ],
+        "strict_sides": [
+          32,
+          32
+        ],
+        "descriptive_sides_only": 0,
+        "profile_both_without_bg": 32,
+        "bg_high": 0,
+        "bg_valid": 32,
+        "missing_plateau_per_side": [
+          0,
+          0
+        ],
+        "plateau_without_crossing_per_side": [
+          0,
+          0
+        ],
+        "v04_low_global_coverage": null,
+        "detail_mode": {
+          "CONTINUOUS": 32
+        },
+        "reasons": {
+          "measured_bracket": 64
+        },
+        "bytes_payload": 8024,
+        "shot_by_stage": {
+          "search": 129,
+          "sig": 146,
+          "bg_sparse": 60,
+          "check_window": 8
+        },
+        "pixel_by_stage": {
+          "search": 4128,
+          "sig": 4432,
+          "bg_sparse": 627,
+          "check_window": 256
+        },
+        "estimated_s": 10.094,
+        "cshot_physical": 10.71875,
+        "cpixel_physical": 295.09375,
+        "cshot_strict": 10.71875,
+        "cpixel_strict": 295.09375,
+        "get_shot": 343,
+        "get_pixel": 9443,
+        "config": 258,
+        "threshold_writes": 254,
+        "backend_elapsed_s": 0.06414691199859135,
+        "partial": 0
+      },
+      {
+        "name": "signal/B600/d68e1200665b6baa/q1/all",
+        "amplitude_mv": 40,
+        "n": 32,
+        "physical": 32,
+        "strict_both": 5,
+        "states": {
+          "COMPLETE_BUT_AMBIGUOUS": 27,
+          "COMPLETE_AND_VALID": 5
+        },
+        "sides_with_complete_bracket": [
+          32,
+          32
+        ],
+        "strict_sides": [
+          18,
+          17
+        ],
+        "descriptive_sides_only": 29,
+        "profile_both_without_bg": 32,
+        "bg_high": 0,
+        "bg_valid": 32,
+        "missing_plateau_per_side": [
+          0,
+          0
+        ],
+        "plateau_without_crossing_per_side": [
+          0,
+          0
+        ],
+        "v04_low_global_coverage": null,
+        "detail_mode": {
+          "CONTINUOUS": 32
+        },
+        "reasons": {
+          "measured_bracket": 35,
+          "narrow_plateau": 29
+        },
+        "bytes_payload": 7456,
+        "shot_by_stage": {
+          "search": 129,
+          "sig": 114,
+          "bg_sparse": 52,
+          "check_window": 8
+        },
+        "pixel_by_stage": {
+          "search": 4128,
+          "sig": 3136,
+          "bg_sparse": 715,
+          "check_window": 256
+        },
+        "estimated_s": 8.89125,
+        "cshot_physical": 9.46875,
+        "cpixel_physical": 257.34375,
+        "cshot_strict": 60.6,
+        "cpixel_strict": 1647.0,
+        "get_shot": 303,
+        "get_pixel": 8235,
+        "config": 230,
+        "threshold_writes": 225,
+        "backend_elapsed_s": 0.056542981000006876,
+        "partial": 0
+      },
+      {
+        "name": "signal/B600/d68e1200665b6baa/q2/all",
+        "amplitude_mv": 20,
+        "n": 32,
+        "physical": 32,
+        "strict_both": 0,
+        "states": {
+          "COMPLETE_WITH_OVERLAP": 32
+        },
+        "sides_with_complete_bracket": [
+          5,
+          27
+        ],
+        "strict_sides": [
+          0,
+          0
+        ],
+        "descriptive_sides_only": 32,
+        "profile_both_without_bg": 0,
+        "bg_high": 0,
+        "bg_valid": 32,
+        "missing_plateau_per_side": [
+          27,
+          5
+        ],
+        "plateau_without_crossing_per_side": [
+          0,
+          0
+        ],
+        "v04_low_global_coverage": null,
+        "detail_mode": {
+          "CONTINUOUS": 32
+        },
+        "reasons": {
+          "narrow_plateau": 32,
+          "plateau_overlaps_noise_or_is_unresolved": 32
+        },
+        "bytes_payload": 6326,
+        "shot_by_stage": {
+          "search": 129,
+          "noise_probe": 15,
+          "sig": 82,
+          "bg_sparse": 39
+        },
+        "pixel_by_stage": {
+          "search": 4128,
+          "noise_probe": 75,
+          "sig": 2624,
+          "bg_sparse": 493
+        },
+        "estimated_s": 7.8305,
+        "cshot_physical": 8.28125,
+        "cpixel_physical": 228.75,
+        "cshot_strict": null,
+        "cpixel_strict": null,
+        "get_shot": 265,
+        "get_pixel": 7320,
+        "config": 214,
+        "threshold_writes": 211,
+        "backend_elapsed_s": 0.04369723800027714,
+        "partial": 0
+      }
+    ],
+    "rss_mib": 122.60546875,
+    "analysis_and_export_bound_s": 0.27014042600001176,
+    "sessions": [
+      {
+        "backend": "emulator",
+        "complete_group_wall_s_including_commit": 1.2257345670029736,
+        "native_or_emulated_exposures_known": 1231,
+        "pipeline": {
+          "compute_wait_s": 0.39175216399962665,
+          "hardware_overlap_s": 0.00407659700010754,
+          "hardware_s": 0.18754326999874138,
+          "jobs": 84,
+          "peak_pending": 8,
+          "worker_cpu_elapsed_sum_s": 1.5784793940002828,
+          "worker_wall_union_s": 0.425175925999838
+        },
+        "pixel_read_requests_known": 34982,
+        "rejected_frames": 0,
+        "saved_exposures": 1231,
+        "saved_pixel_samples": 34982,
+        "sqlite_save_s": 1.0045920930044758,
+        "started_elapsed_s": 1.9384167059999982,
+        "transport_responses": null,
+        "transport_sent": null,
+        "transport_uncertain": null
+      }
+    ]
+  },
+  "v05_continuous": {
+    "campaign": "20261213T002344-0901f7",
+    "software": "v05",
+    "sqlite_bytes": 2244608,
+    "seconds": 2.170887154999946,
+    "rows": [
+      {
+        "name": "signal/B600/d68e1200665b6baa/q0/all",
+        "amplitude_mv": 80,
+        "n": 32,
+        "physical": 32,
+        "strict_both": 32,
+        "states": {
+          "COMPLETE_AND_VALID": 32
+        },
+        "sides_with_complete_bracket": [
+          32,
+          32
+        ],
+        "strict_sides": [
+          32,
+          32
+        ],
+        "descriptive_sides_only": 0,
+        "profile_both_without_bg": 32,
+        "bg_high": 0,
+        "bg_valid": 32,
+        "missing_plateau_per_side": [
+          0,
+          0
+        ],
+        "plateau_without_crossing_per_side": [
+          0,
+          0
+        ],
+        "v04_low_global_coverage": null,
+        "detail_mode": {
+          "CONTINUOUS": 32
+        },
+        "reasons": {
+          "measured_bracket": 64
+        },
+        "bytes_payload": 8024,
+        "shot_by_stage": {
+          "search": 129,
+          "sig": 146,
+          "bg_sparse": 60,
+          "check_window": 8
+        },
+        "pixel_by_stage": {
+          "search": 4128,
+          "sig": 4432,
+          "bg_sparse": 627,
+          "check_window": 256
+        },
+        "estimated_s": 10.094,
+        "cshot_physical": 10.71875,
+        "cpixel_physical": 295.09375,
+        "cshot_strict": 10.71875,
+        "cpixel_strict": 295.09375,
+        "get_shot": 343,
+        "get_pixel": 9443,
+        "config": 258,
+        "threshold_writes": 254,
+        "backend_elapsed_s": 0.05721452399973259,
+        "partial": 0
+      },
+      {
+        "name": "signal/B600/d68e1200665b6baa/q1/all",
+        "amplitude_mv": 40,
+        "n": 32,
+        "physical": 32,
+        "strict_both": 5,
+        "states": {
+          "COMPLETE_BUT_AMBIGUOUS": 27,
+          "COMPLETE_AND_VALID": 5
+        },
+        "sides_with_complete_bracket": [
+          32,
+          32
+        ],
+        "strict_sides": [
+          18,
+          17
+        ],
+        "descriptive_sides_only": 29,
+        "profile_both_without_bg": 32,
+        "bg_high": 0,
+        "bg_valid": 32,
+        "missing_plateau_per_side": [
+          0,
+          0
+        ],
+        "plateau_without_crossing_per_side": [
+          0,
+          0
+        ],
+        "v04_low_global_coverage": null,
+        "detail_mode": {
+          "CONTINUOUS": 32
+        },
+        "reasons": {
+          "measured_bracket": 35,
+          "narrow_plateau": 29
+        },
+        "bytes_payload": 7456,
+        "shot_by_stage": {
+          "search": 129,
+          "sig": 114,
+          "bg_sparse": 52,
+          "check_window": 8
+        },
+        "pixel_by_stage": {
+          "search": 4128,
+          "sig": 3136,
+          "bg_sparse": 715,
+          "check_window": 256
+        },
+        "estimated_s": 8.89125,
+        "cshot_physical": 9.46875,
+        "cpixel_physical": 257.34375,
+        "cshot_strict": 60.6,
+        "cpixel_strict": 1647.0,
+        "get_shot": 303,
+        "get_pixel": 8235,
+        "config": 230,
+        "threshold_writes": 225,
+        "backend_elapsed_s": 0.046876830000087466,
+        "partial": 0
+      },
+      {
+        "name": "signal/B600/d68e1200665b6baa/q2/all",
+        "amplitude_mv": 20,
+        "n": 32,
+        "physical": 32,
+        "strict_both": 0,
+        "states": {
+          "COMPLETE_WITH_OVERLAP": 32
+        },
+        "sides_with_complete_bracket": [
+          5,
+          27
+        ],
+        "strict_sides": [
+          0,
+          0
+        ],
+        "descriptive_sides_only": 32,
+        "profile_both_without_bg": 0,
+        "bg_high": 0,
+        "bg_valid": 32,
+        "missing_plateau_per_side": [
+          27,
+          5
+        ],
+        "plateau_without_crossing_per_side": [
+          0,
+          0
+        ],
+        "v04_low_global_coverage": null,
+        "detail_mode": {
+          "CONTINUOUS": 32
+        },
+        "reasons": {
+          "narrow_plateau": 32,
+          "plateau_overlaps_noise_or_is_unresolved": 32
+        },
+        "bytes_payload": 6047,
+        "shot_by_stage": {
+          "search": 129,
+          "sig": 82,
+          "bg_sparse": 39
+        },
+        "pixel_by_stage": {
+          "search": 4128,
+          "sig": 2624,
+          "bg_sparse": 487
+        },
+        "estimated_s": 7.46525,
+        "cshot_physical": 7.8125,
+        "cpixel_physical": 226.21875,
+        "cshot_strict": null,
+        "cpixel_strict": null,
+        "get_shot": 250,
+        "get_pixel": 7239,
+        "config": 199,
+        "threshold_writes": 196,
+        "backend_elapsed_s": 0.03961053800003356,
+        "partial": 0
+      }
+    ],
+    "rss_mib": 122.60546875,
+    "analysis_and_export_bound_s": 0.22059093299992583,
+    "sessions": [
+      {
+        "backend": "emulator",
+        "complete_group_wall_s_including_commit": 1.2274465380024822,
+        "native_or_emulated_exposures_known": 1216,
+        "pipeline": {
+          "compute_wait_s": 0.41402623099986613,
+          "hardware_overlap_s": 0.001549563000139642,
+          "hardware_s": 0.16238223999880574,
+          "jobs": 84,
+          "peak_pending": 8,
+          "worker_cpu_elapsed_sum_s": 1.6371958730001097,
+          "worker_wall_union_s": 0.45370474300023034
+        },
+        "pixel_read_requests_known": 34901,
+        "rejected_frames": 0,
+        "saved_exposures": 1216,
+        "saved_pixel_samples": 34901,
+        "sqlite_save_s": 1.0318913050022047,
+        "started_elapsed_s": 1.95029622200002,
+        "transport_responses": null,
+        "transport_sent": null,
+        "transport_uncertain": null
+      }
+    ]
+  },
+  "v05_dense": {
+    "campaign": "20261213T002346-859acf",
+    "software": "v05",
+    "sqlite_bytes": 2408448,
+    "seconds": 2.340314171999921,
+    "rows": [
+      {
+        "name": "signal/B600/d68e1200665b6baa/q0/all",
+        "amplitude_mv": 80,
+        "n": 32,
+        "physical": 32,
+        "strict_both": 32,
+        "states": {
+          "COMPLETE_AND_VALID": 32
+        },
+        "sides_with_complete_bracket": [
+          32,
+          32
+        ],
+        "strict_sides": [
+          32,
+          32
+        ],
+        "descriptive_sides_only": 0,
+        "profile_both_without_bg": 32,
+        "bg_high": 0,
+        "bg_valid": 32,
+        "missing_plateau_per_side": [
+          0,
+          0
+        ],
+        "plateau_without_crossing_per_side": [
+          0,
+          0
+        ],
+        "v04_low_global_coverage": null,
+        "detail_mode": {
+          "CONTINUOUS": 32
+        },
+        "reasons": {
+          "measured_bracket": 64
+        },
+        "bytes_payload": 9633,
+        "shot_by_stage": {
+          "search": 129,
+          "sig": 146,
+          "bg_sparse": 91,
+          "check_window": 8
+        },
+        "pixel_by_stage": {
+          "search": 4128,
+          "sig": 4432,
+          "bg_sparse": 2792,
+          "check_window": 256
+        },
+        "estimated_s": 11.33775,
+        "cshot_physical": 11.6875,
+        "cpixel_physical": 362.75,
+        "cshot_strict": 11.6875,
+        "cpixel_strict": 362.75,
+        "get_shot": 374,
+        "get_pixel": 11608,
+        "config": 283,
+        "threshold_writes": 279,
+        "backend_elapsed_s": 0.05702653299977101,
+        "partial": 0
+      },
+      {
+        "name": "signal/B600/d68e1200665b6baa/q1/all",
+        "amplitude_mv": 40,
+        "n": 32,
+        "physical": 32,
+        "strict_both": 5,
+        "states": {
+          "COMPLETE_BUT_AMBIGUOUS": 27,
+          "COMPLETE_AND_VALID": 5
+        },
+        "sides_with_complete_bracket": [
+          32,
+          32
+        ],
+        "strict_sides": [
+          18,
+          17
+        ],
+        "descriptive_sides_only": 29,
+        "profile_both_without_bg": 32,
+        "bg_high": 0,
+        "bg_valid": 32,
+        "missing_plateau_per_side": [
+          0,
+          0
+        ],
+        "plateau_without_crossing_per_side": [
+          0,
+          0
+        ],
+        "v04_low_global_coverage": null,
+        "detail_mode": {
+          "CONTINUOUS": 32
+        },
+        "reasons": {
+          "measured_bracket": 35,
+          "narrow_plateau": 29
+        },
+        "bytes_payload": 8507,
+        "shot_by_stage": {
+          "search": 129,
+          "sig": 114,
+          "bg_sparse": 75,
+          "check_window": 8
+        },
+        "pixel_by_stage": {
+          "search": 4128,
+          "sig": 3136,
+          "bg_sparse": 2144,
+          "check_window": 256
+        },
+        "estimated_s": 9.77575,
+        "cshot_physical": 10.1875,
+        "cpixel_physical": 302.0,
+        "cshot_strict": 65.2,
+        "cpixel_strict": 1932.8,
+        "get_shot": 326,
+        "get_pixel": 9664,
+        "config": 252,
+        "threshold_writes": 247,
+        "backend_elapsed_s": 0.05192796800031374,
+        "partial": 0
+      },
+      {
+        "name": "signal/B600/d68e1200665b6baa/q2/all",
+        "amplitude_mv": 20,
+        "n": 32,
+        "physical": 32,
+        "strict_both": 0,
+        "states": {
+          "COMPLETE_WITH_OVERLAP": 32
+        },
+        "sides_with_complete_bracket": [
+          5,
+          27
+        ],
+        "strict_sides": [
+          0,
+          0
+        ],
+        "descriptive_sides_only": 32,
+        "profile_both_without_bg": 0,
+        "bg_high": 0,
+        "bg_valid": 32,
+        "missing_plateau_per_side": [
+          27,
+          5
+        ],
+        "plateau_without_crossing_per_side": [
+          0,
+          0
+        ],
+        "v04_low_global_coverage": null,
+        "detail_mode": {
+          "CONTINUOUS": 32
+        },
+        "reasons": {
+          "narrow_plateau": 32,
+          "plateau_overlaps_noise_or_is_unresolved": 32
+        },
+        "bytes_payload": 7551,
+        "shot_by_stage": {
+          "search": 129,
+          "noise_probe": 15,
+          "sig": 82,
+          "bg_sparse": 59
+        },
+        "pixel_by_stage": {
+          "search": 4128,
+          "noise_probe": 75,
+          "sig": 2624,
+          "bg_sparse": 1888
+        },
+        "estimated_s": 8.6305,
+        "cshot_physical": 8.90625,
+        "cpixel_physical": 272.34375,
+        "cshot_strict": null,
+        "cpixel_strict": null,
+        "get_shot": 285,
+        "get_pixel": 8715,
+        "config": 229,
+        "threshold_writes": 226,
+        "backend_elapsed_s": 0.049176047001083134,
+        "partial": 0
+      }
+    ],
+    "rss_mib": 122.85546875,
+    "analysis_and_export_bound_s": 0.228118236999876,
+    "sessions": [
+      {
+        "backend": "emulator",
+        "complete_group_wall_s_including_commit": 1.3433840029990733,
+        "native_or_emulated_exposures_known": 1305,
+        "pipeline": {
+          "compute_wait_s": 0.43302490199960175,
+          "hardware_overlap_s": 0.004398951000212037,
+          "hardware_s": 0.18220704099803697,
+          "jobs": 84,
+          "peak_pending": 8,
+          "worker_cpu_elapsed_sum_s": 1.734555067000656,
+          "worker_wall_union_s": 0.4783620109997173
+        },
+        "pixel_read_requests_known": 39971,
+        "rejected_frames": 0,
+        "saved_exposures": 1305,
+        "saved_pixel_samples": 39971,
+        "sqlite_save_s": 1.1245384799977955,
+        "started_elapsed_s": 2.112195935000045,
+        "transport_responses": null,
+        "transport_sent": null,
+        "transport_uncertain": null
+      }
+    ]
+  },
+  "v05_full_read": {
+    "campaign": "20261213T002349-12765a",
+    "software": "v05",
+    "sqlite_bytes": 2277376,
+    "seconds": 2.3039332989999366,
+    "rows": [
+      {
+        "name": "signal/B600/d68e1200665b6baa/q0/all",
+        "amplitude_mv": 80,
+        "n": 32,
+        "physical": 32,
+        "strict_both": 32,
+        "states": {
+          "COMPLETE_AND_VALID": 32
+        },
+        "sides_with_complete_bracket": [
+          32,
+          32
+        ],
+        "strict_sides": [
+          32,
+          32
+        ],
+        "descriptive_sides_only": 0,
+        "profile_both_without_bg": 32,
+        "bg_high": 0,
+        "bg_valid": 32,
+        "missing_plateau_per_side": [
+          0,
+          0
+        ],
+        "plateau_without_crossing_per_side": [
+          0,
+          0
+        ],
+        "v04_low_global_coverage": null,
+        "detail_mode": {
+          "CONTINUOUS": 32
+        },
+        "reasons": {
+          "measured_bracket": 64
+        },
+        "bytes_payload": 9000,
+        "shot_by_stage": {
+          "search": 129,
+          "sig": 146,
+          "bg_sparse": 62,
+          "check_window": 8
+        },
+        "pixel_by_stage": {
+          "search": 4128,
+          "sig": 4672,
+          "bg_sparse": 1984,
+          "check_window": 256
+        },
+        "estimated_s": 10.53575,
+        "cshot_physical": 10.78125,
+        "cpixel_physical": 345.0,
+        "cshot_strict": 10.78125,
+        "cpixel_strict": 345.0,
+        "get_shot": 345,
+        "get_pixel": 11040,
+        "config": 258,
+        "threshold_writes": 254,
+        "backend_elapsed_s": 0.07969633900086137,
+        "partial": 0
+      },
+      {
+        "name": "signal/B600/d68e1200665b6baa/q1/all",
+        "amplitude_mv": 40,
+        "n": 32,
+        "physical": 32,
+        "strict_both": 5,
+        "states": {
+          "COMPLETE_BUT_AMBIGUOUS": 27,
+          "COMPLETE_AND_VALID": 5
+        },
+        "sides_with_complete_bracket": [
+          32,
+          32
+        ],
+        "strict_sides": [
+          18,
+          17
+        ],
+        "descriptive_sides_only": 29,
+        "profile_both_without_bg": 32,
+        "bg_high": 0,
+        "bg_valid": 32,
+        "missing_plateau_per_side": [
+          0,
+          0
+        ],
+        "plateau_without_crossing_per_side": [
+          0,
+          0
+        ],
+        "v04_low_global_coverage": null,
+        "detail_mode": {
+          "CONTINUOUS": 32
+        },
+        "reasons": {
+          "measured_bracket": 35,
+          "narrow_plateau": 29
+        },
+        "bytes_payload": 8225,
+        "shot_by_stage": {
+          "search": 129,
+          "sig": 114,
+          "bg_sparse": 53,
+          "check_window": 8
+        },
+        "pixel_by_stage": {
+          "search": 4128,
+          "sig": 3648,
+          "bg_sparse": 1696,
+          "check_window": 256
+        },
+        "estimated_s": 9.28575,
+        "cshot_physical": 9.5,
+        "cpixel_physical": 304.0,
+        "cshot_strict": 60.8,
+        "cpixel_strict": 1945.6,
+        "get_shot": 304,
+        "get_pixel": 9728,
+        "config": 230,
+        "threshold_writes": 225,
+        "backend_elapsed_s": 0.05626660000052652,
+        "partial": 0
+      },
+      {
+        "name": "signal/B600/d68e1200665b6baa/q2/all",
+        "amplitude_mv": 20,
+        "n": 32,
+        "physical": 32,
+        "strict_both": 0,
+        "states": {
+          "COMPLETE_WITH_OVERLAP": 32
+        },
+        "sides_with_complete_bracket": [
+          5,
+          27
+        ],
+        "strict_sides": [
+          0,
+          0
+        ],
+        "descriptive_sides_only": 32,
+        "profile_both_without_bg": 0,
+        "bg_high": 0,
+        "bg_valid": 32,
+        "missing_plateau_per_side": [
+          27,
+          5
+        ],
+        "plateau_without_crossing_per_side": [
+          0,
+          0
+        ],
+        "v04_low_global_coverage": null,
+        "detail_mode": {
+          "CONTINUOUS": 32
+        },
+        "reasons": {
+          "narrow_plateau": 32,
+          "plateau_overlaps_noise_or_is_unresolved": 32
+        },
+        "bytes_payload": 7534,
+        "shot_by_stage": {
+          "search": 129,
+          "noise_probe": 15,
+          "sig": 82,
+          "bg_sparse": 43
+        },
+        "pixel_by_stage": {
+          "search": 4128,
+          "noise_probe": 480,
+          "sig": 2624,
+          "bg_sparse": 1376
+        },
+        "estimated_s": 8.2375,
+        "cshot_physical": 8.40625,
+        "cpixel_physical": 269.0,
+        "cshot_strict": null,
+        "cpixel_strict": null,
+        "get_shot": 269,
+        "get_pixel": 8608,
+        "config": 214,
+        "threshold_writes": 211,
+        "backend_elapsed_s": 0.04544749900105671,
+        "partial": 0
+      }
+    ],
+    "rss_mib": 123.10546875,
+    "analysis_and_export_bound_s": 0.22190102399997613,
+    "sessions": [
+      {
+        "backend": "emulator",
+        "complete_group_wall_s_including_commit": 1.3265153560046201,
+        "native_or_emulated_exposures_known": 1238,
+        "pipeline": {
+          "compute_wait_s": 0.42531828099981794,
+          "hardware_overlap_s": 0.004104646000087087,
+          "hardware_s": 0.20466997299945433,
+          "jobs": 84,
+          "peak_pending": 8,
+          "worker_cpu_elapsed_sum_s": 1.704976895999721,
+          "worker_wall_union_s": 0.46940416400013873
+        },
+        "pixel_read_requests_known": 39360,
+        "rejected_frames": 0,
+        "saved_exposures": 1238,
+        "saved_pixel_samples": 39360,
+        "sqlite_save_s": 1.0849486430018942,
+        "started_elapsed_s": 2.0820322749999605,
+        "transport_responses": null,
+        "transport_sent": null,
+        "transport_uncertain": null
+      }
+    ]
+  },
+  "v05_three_anchors": {
+    "campaign": "20261213T002351-3081ca",
+    "software": "v05",
+    "sqlite_bytes": 2273280,
+    "seconds": 2.0615421179999203,
+    "rows": [
+      {
+        "name": "signal/B600/d68e1200665b6baa/q0/all",
+        "amplitude_mv": 80,
+        "n": 32,
+        "physical": 32,
+        "strict_both": 32,
+        "states": {
+          "COMPLETE_AND_VALID": 32
+        },
+        "sides_with_complete_bracket": [
+          32,
+          32
+        ],
+        "strict_sides": [
+          32,
+          32
+        ],
+        "descriptive_sides_only": 0,
+        "profile_both_without_bg": 32,
+        "bg_high": 0,
+        "bg_valid": 32,
+        "missing_plateau_per_side": [
+          0,
+          0
+        ],
+        "plateau_without_crossing_per_side": [
+          0,
+          0
+        ],
+        "v04_low_global_coverage": null,
+        "detail_mode": {
+          "CONTINUOUS": 32
+        },
+        "reasons": {
+          "measured_bracket": 64
+        },
+        "bytes_payload": 8024,
+        "shot_by_stage": {
+          "search": 129,
+          "sig": 146,
+          "bg_sparse": 60,
+          "check_window": 8
+        },
+        "pixel_by_stage": {
+          "search": 4128,
+          "sig": 4432,
+          "bg_sparse": 627,
+          "check_window": 256
+        },
+        "estimated_s": 10.094,
+        "cshot_physical": 10.71875,
+        "cpixel_physical": 295.09375,
+        "cshot_strict": 10.71875,
+        "cpixel_strict": 295.09375,
+        "get_shot": 343,
+        "get_pixel": 9443,
+        "config": 258,
+        "threshold_writes": 254,
+        "backend_elapsed_s": 0.053989767000189204,
+        "partial": 0
+      },
+      {
+        "name": "signal/B600/d68e1200665b6baa/q1/all",
+        "amplitude_mv": 40,
+        "n": 32,
+        "physical": 32,
+        "strict_both": 5,
+        "states": {
+          "COMPLETE_BUT_AMBIGUOUS": 27,
+          "COMPLETE_AND_VALID": 5
+        },
+        "sides_with_complete_bracket": [
+          32,
+          32
+        ],
+        "strict_sides": [
+          18,
+          17
+        ],
+        "descriptive_sides_only": 29,
+        "profile_both_without_bg": 32,
+        "bg_high": 0,
+        "bg_valid": 32,
+        "missing_plateau_per_side": [
+          0,
+          0
+        ],
+        "plateau_without_crossing_per_side": [
+          0,
+          0
+        ],
+        "v04_low_global_coverage": null,
+        "detail_mode": {
+          "CONTINUOUS": 32
+        },
+        "reasons": {
+          "measured_bracket": 35,
+          "narrow_plateau": 29
+        },
+        "bytes_payload": 7456,
+        "shot_by_stage": {
+          "search": 129,
+          "sig": 114,
+          "bg_sparse": 52,
+          "check_window": 8
+        },
+        "pixel_by_stage": {
+          "search": 4128,
+          "sig": 3136,
+          "bg_sparse": 715,
+          "check_window": 256
+        },
+        "estimated_s": 8.89125,
+        "cshot_physical": 9.46875,
+        "cpixel_physical": 257.34375,
+        "cshot_strict": 60.6,
+        "cpixel_strict": 1647.0,
+        "get_shot": 303,
+        "get_pixel": 8235,
+        "config": 230,
+        "threshold_writes": 225,
+        "backend_elapsed_s": 0.05150808999860601,
+        "partial": 0
+      },
+      {
+        "name": "signal/B600/d68e1200665b6baa/q2/all",
+        "amplitude_mv": 20,
+        "n": 32,
+        "physical": 32,
+        "strict_both": 0,
+        "states": {
+          "COMPLETE_WITH_OVERLAP": 32
+        },
+        "sides_with_complete_bracket": [
+          5,
+          27
+        ],
+        "strict_sides": [
+          0,
+          0
+        ],
+        "descriptive_sides_only": 32,
+        "profile_both_without_bg": 0,
+        "bg_high": 0,
+        "bg_valid": 32,
+        "missing_plateau_per_side": [
+          27,
+          5
+        ],
+        "plateau_without_crossing_per_side": [
+          0,
+          0
+        ],
+        "v04_low_global_coverage": null,
+        "detail_mode": {
+          "CONTINUOUS": 32
+        },
+        "reasons": {
+          "narrow_plateau": 32,
+          "plateau_overlaps_noise_or_is_unresolved": 32
+        },
+        "bytes_payload": 6326,
+        "shot_by_stage": {
+          "search": 129,
+          "noise_probe": 15,
+          "sig": 82,
+          "bg_sparse": 39
+        },
+        "pixel_by_stage": {
+          "search": 4128,
+          "noise_probe": 75,
+          "sig": 2624,
+          "bg_sparse": 493
+        },
+        "estimated_s": 7.8305,
+        "cshot_physical": 8.28125,
+        "cpixel_physical": 228.75,
+        "cshot_strict": null,
+        "cpixel_strict": null,
+        "get_shot": 265,
+        "get_pixel": 7320,
+        "config": 214,
+        "threshold_writes": 211,
+        "backend_elapsed_s": 0.06289350599843146,
+        "partial": 0
+      }
+    ],
+    "rss_mib": 124.34765625,
+    "analysis_and_export_bound_s": 0.21135286999992786,
+    "sessions": [
+      {
+        "backend": "emulator",
+        "complete_group_wall_s_including_commit": 1.1141111120005007,
+        "native_or_emulated_exposures_known": 1231,
+        "pipeline": {
+          "compute_wait_s": 0.42039795200014396,
+          "hardware_overlap_s": 0.003183587000080479,
+          "hardware_s": 0.18974611000169261,
+          "jobs": 84,
+          "peak_pending": 8,
+          "worker_cpu_elapsed_sum_s": 1.6565540779998855,
+          "worker_wall_union_s": 0.4609902370002601
+        },
+        "pixel_read_requests_known": 34982,
+        "rejected_frames": 0,
+        "saved_exposures": 1231,
+        "saved_pixel_samples": 34982,
+        "sqlite_save_s": 0.8909948480040839,
+        "started_elapsed_s": 1.8501892479999924,
+        "transport_responses": null,
+        "transport_sent": null,
+        "transport_uncertain": null
+      }
+    ]
+  }
+}

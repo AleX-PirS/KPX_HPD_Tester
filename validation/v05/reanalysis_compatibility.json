@@ -1,0 +1,350 @@
+[
+  {
+    "elapsed_s": 20.89157723400001,
+    "source": "20261212T124231-e9e0a2",
+    "database_sha256": "da114640e8b31568462237b8a5157742c508d5aa358799bc598cf1027579086f",
+    "database_unchanged": true,
+    "byte_identical_tables": 19,
+    "checks": {
+      "diagnostics/decisions.csv": {
+        "published": true,
+        "sha256_equal": true
+      },
+      "diagnostics/maj_targets.csv": {
+        "published": true,
+        "sha256_equal": true
+      },
+      "features/effective_weights.csv": {
+        "published": true,
+        "sha256_equal": true
+      },
+      "features/forecasts_index.csv": {
+        "published": true,
+        "sha256_equal": true
+      },
+      "features/neighbor_steps.csv": {
+        "published": true,
+        "sha256_equal": true
+      },
+      "features/noise_profile_examples.csv": {
+        "published": true,
+        "sha256_equal": true
+      },
+      "features/noise_results.csv": {
+        "published": true,
+        "sha256_equal": true
+      },
+      "features/num_characteristics.csv": {
+        "published": true,
+        "sha256_equal": true
+      },
+      "features/reconstruction.csv": {
+        "published": true,
+        "sha256_equal": true
+      },
+      "maps/trim_maps.csv": {
+        "published": true,
+        "sha256_equal": true
+      },
+      "metrics/accuracy.csv": {
+        "published": true,
+        "sha256_equal": true
+      },
+      "metrics/first_hits.csv": {
+        "published": true,
+        "sha256_equal": true
+      },
+      "metrics/paired.csv": {
+        "published": true,
+        "sha256_equal": true
+      },
+      "scurves/gain.csv": {
+        "published": true,
+        "sha256_equal": true
+      },
+      "scurves/parameters.csv": {
+        "published": true,
+        "sha256_equal": true
+      },
+      "scurves/profile_examples.csv": {
+        "published": true,
+        "sha256_equal": true
+      },
+      "timing/operation_totals.csv": {
+        "published": true,
+        "sha256_equal": true
+      },
+      "timing/standalone_costs.csv": {
+        "published": true,
+        "sha256_equal": true
+      },
+      "timing/trajectory_actions.csv": {
+        "published": true,
+        "sha256_equal": true
+      }
+    }
+  },
+  {
+    "elapsed_s": 5.470131679000019,
+    "source": "20261212T132847-add700",
+    "database_sha256": "4ceec9f20216c2c9ebe7b6dd83e30f381cc3d6be4279b79817b191b47c0b78dd",
+    "database_unchanged": true,
+    "byte_identical_tables": 19,
+    "checks": {
+      "diagnostics/decisions.csv": {
+        "published": true,
+        "sha256_equal": true
+      },
+      "diagnostics/maj_targets.csv": {
+        "published": true,
+        "sha256_equal": true
+      },
+      "features/effective_weights.csv": {
+        "published": true,
+        "sha256_equal": true
+      },
+      "features/forecasts_index.csv": {
+        "published": true,
+        "sha256_equal": true
+      },
+      "features/neighbor_steps.csv": {
+        "published": true,
+        "sha256_equal": true
+      },
+      "features/noise_profile_examples.csv": {
+        "published": true,
+        "sha256_equal": true
+      },
+      "features/noise_results.csv": {
+        "published": true,
+        "sha256_equal": true
+      },
+      "features/num_characteristics.csv": {
+        "published": true,
+        "sha256_equal": true
+      },
+      "features/reconstruction.csv": {
+        "published": true,
+        "sha256_equal": true
+      },
+      "maps/trim_maps.csv": {
+        "published": true,
+        "sha256_equal": true
+      },
+      "metrics/accuracy.csv": {
+        "published": true,
+        "sha256_equal": true
+      },
+      "metrics/first_hits.csv": {
+        "published": true,
+        "sha256_equal": true
+      },
+      "metrics/paired.csv": {
+        "published": true,
+        "sha256_equal": true
+      },
+      "scurves/gain.csv": {
+        "published": true,
+        "sha256_equal": true
+      },
+      "scurves/parameters.csv": {
+        "published": true,
+        "sha256_equal": true
+      },
+      "scurves/profile_examples.csv": {
+        "published": true,
+        "sha256_equal": true
+      },
+      "timing/operation_totals.csv": {
+        "published": true,
+        "sha256_equal": true
+      },
+      "timing/standalone_costs.csv": {
+        "published": true,
+        "sha256_equal": true
+      },
+      "timing/trajectory_actions.csv": {
+        "published": true,
+        "sha256_equal": true
+      }
+    }
+  },
+  {
+    "elapsed_s": 5.448936318000051,
+    "source": "20261212T180703-3ca229",
+    "database_sha256": "25d328b147a270ca97cc7f3fff6efddaee74b77bde322d63c1307d6946353154",
+    "database_unchanged": true,
+    "byte_identical_tables": 19,
+    "checks": {
+      "diagnostics/decisions.csv": {
+        "published": true,
+        "sha256_equal": true
+      },
+      "diagnostics/maj_targets.csv": {
+        "published": true,
+        "sha256_equal": true
+      },
+      "features/effective_weights.csv": {
+        "published": true,
+        "sha256_equal": true
+      },
+      "features/forecasts_index.csv": {
+        "published": true,
+        "sha256_equal": true
+      },
+      "features/neighbor_steps.csv": {
+        "published": true,
+        "sha256_equal": true
+      },
+      "features/noise_profile_examples.csv": {
+        "published": true,
+        "sha256_equal": true
+      },
+      "features/noise_results.csv": {
+        "published": true,
+        "sha256_equal": true
+      },
+      "features/num_characteristics.csv": {
+        "published": true,
+        "sha256_equal": true
+      },
+      "features/reconstruction.csv": {
+        "published": true,
+        "sha256_equal": true
+      },
+      "maps/trim_maps.csv": {
+        "published": true,
+        "sha256_equal": true
+      },
+      "metrics/accuracy.csv": {
+        "published": true,
+        "sha256_equal": true
+      },
+      "metrics/first_hits.csv": {
+        "published": true,
+        "sha256_equal": true
+      },
+      "metrics/paired.csv": {
+        "published": true,
+        "sha256_equal": true
+      },
+      "scurves/gain.csv": {
+        "published": true,
+        "sha256_equal": true
+      },
+      "scurves/parameters.csv": {
+        "published": true,
+        "sha256_equal": true
+      },
+      "scurves/profile_examples.csv": {
+        "published": true,
+        "sha256_equal": true
+      },
+      "timing/operation_totals.csv": {
+        "published": true,
+        "sha256_equal": true
+      },
+      "timing/standalone_costs.csv": {
+        "published": true,
+        "sha256_equal": true
+      },
+      "timing/trajectory_actions.csv": {
+        "published": true,
+        "sha256_equal": true
+      }
+    }
+  },
+  {
+    "elapsed_s": 0.36210144300002867,
+    "source": "20261213T000928-4db4c2",
+    "database_sha256": "2a64e3b3291bfb09831f8204c6cbd47a0361c3c339ddbbdc430eeddd42f2b4b5",
+    "database_unchanged": true,
+    "byte_identical_tables": 21,
+    "checks": {
+      "diagnostics/decisions.csv": {
+        "published": true,
+        "sha256_equal": true
+      },
+      "diagnostics/maj_targets.csv": {
+        "published": true,
+        "sha256_equal": true
+      },
+      "features/adaptive_noise_v04.csv": {
+        "published": true,
+        "sha256_equal": true
+      },
+      "features/effective_weights.csv": {
+        "published": true,
+        "sha256_equal": true
+      },
+      "features/forecasts_index.csv": {
+        "published": true,
+        "sha256_equal": true
+      },
+      "features/neighbor_steps.csv": {
+        "published": true,
+        "sha256_equal": true
+      },
+      "features/noise_profile_examples.csv": {
+        "published": true,
+        "sha256_equal": true
+      },
+      "features/noise_results.csv": {
+        "published": true,
+        "sha256_equal": true
+      },
+      "features/num_characteristics.csv": {
+        "published": true,
+        "sha256_equal": true
+      },
+      "features/reconstruction.csv": {
+        "published": true,
+        "sha256_equal": true
+      },
+      "maps/trim_maps.csv": {
+        "published": true,
+        "sha256_equal": true
+      },
+      "metrics/accuracy.csv": {
+        "published": true,
+        "sha256_equal": true
+      },
+      "metrics/first_hits.csv": {
+        "published": true,
+        "sha256_equal": true
+      },
+      "metrics/paired.csv": {
+        "published": true,
+        "sha256_equal": true
+      },
+      "scurves/adaptive_detail_v04.csv": {
+        "published": true,
+        "sha256_equal": true
+      },
+      "scurves/gain.csv": {
+        "published": true,
+        "sha256_equal": true
+      },
+      "scurves/parameters.csv": {
+        "published": true,
+        "sha256_equal": true
+      },
+      "scurves/profile_examples.csv": {
+        "published": true,
+        "sha256_equal": true
+      },
+      "timing/operation_totals.csv": {
+        "published": true,
+        "sha256_equal": true
+      },
+      "timing/standalone_costs.csv": {
+        "published": true,
+        "sha256_equal": true
+      },
+      "timing/trajectory_actions.csv": {
+        "published": true,
+        "sha256_equal": true
+      }
+    }
+  }
+]

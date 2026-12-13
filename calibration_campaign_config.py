@@ -113,6 +113,19 @@ FRAME_RETRY_LIMIT = 1
 INJECTION_PATTERN = "all"
 # Поиск идет от 1023 к 0. В переходных областях шаг всегда 1.
 SCURVE_SEARCH_STEP = 8
+# Версия измерителя допускает прежнюю схему v04 для парного сравнения.
+SCURVE_PROTOCOL = "v05"
+# auto выбирает области по опорам. continuous уточняет весь интервал.
+# separated сохраняет раздельные интервалы там, где есть устойчивые опоры.
+SCURVE_DETAIL_STRATEGY = "auto"
+SCURVE_FINE_MARGIN_COARSE_STEPS = 1
+SCURVE_PLATEAU_POINTS = 2
+# Промежуточный поиск однократный. Шаг подробного измерения всегда 1.
+SCURVE_NOISE_SEARCH_STEP = 2
+SCURVE_FINE_REPEATS = 2
+# Третий и четвертый подробные отсчеты допускаются при локальном расхождении.
+SCURVE_FINE_REPEATS_MAX = 4
+SCURVE_CONTINUOUS_FALLBACK = True
 # Разреженный контроль окрестностей центра, переходов, плато и нулей.
 SCURVE_ADAPTIVE_BACKGROUND = True
 # По окончании информативного интервала прекращается чтение пикселя.

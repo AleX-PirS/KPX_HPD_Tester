@@ -1,0 +1,35 @@
+[
+  {
+    "amplitude_mv": 80,
+    "old_estimator_with_same_detail": 64,
+    "raw_crossing_with_new_brackets": 64,
+    "v05_strict": 64,
+    "paired_old_new": 64,
+    "old_vs_new_median_mv": 0.0,
+    "old_vs_new_max_mv": 0.31291141708106807,
+    "paired_raw_and_isotonic": 64,
+    "raw_vs_isotonic_max_mv": 0.0
+  },
+  {
+    "amplitude_mv": 40,
+    "old_estimator_with_same_detail": 62,
+    "raw_crossing_with_new_brackets": 64,
+    "v05_strict": 35,
+    "paired_old_new": 35,
+    "old_vs_new_median_mv": 0.0,
+    "old_vs_new_max_mv": 0.056347632598715336,
+    "paired_raw_and_isotonic": 35,
+    "raw_vs_isotonic_max_mv": 0.0
+  },
+  {
+    "amplitude_mv": 20,
+    "old_estimator_with_same_detail": 10,
+    "raw_crossing_with_new_brackets": 32,
+    "v05_strict": 0,
+    "paired_old_new": 0,
+    "old_vs_new_median_mv": null,
+    "old_vs_new_max_mv": null,
+    "paired_raw_and_isotonic": 0,
+    "raw_vs_isotonic_max_mv": null
+  }
+]

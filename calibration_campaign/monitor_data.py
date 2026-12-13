@@ -214,7 +214,7 @@ class Reader:
         return docs
 
     def read(self, source, root, wanted_mode=None, method=None, pix=None, *, status_only=False,
-             heavy=False, prefer_signal=False):
+             heavy=False, prefer_signal=False, signal_amplitude=None):
         meta = read_json(source/"metadata"/"campaign.json",{})
         progress = read_json(source/"metadata"/"progress.json",{})
         state = status(meta,progress)
@@ -236,6 +236,7 @@ class Reader:
             md,mapped = self.item(db,raw,f"map/{slug}/{selected}") if selected else ({},{})
             alias,_ = self.item(db,raw,f"verify_map/{slug}/{selected}") if selected else ({},{})
             signal,_ = self.item(db,raw,f"signal_map/{slug}/{selected}") if selected and prefer_signal else ({},{})
+            signal_run,_=self.item(db,raw,signal["ref"]) if signal else ({},{})
             pilots={name.split("/")[1] for (name,) in db.execute(
                 "SELECT id FROM items WHERE id>='pilot/' AND id<'pilot0'")}
             _,fit = self.item(db,raw,alias["ref"]) if alias else ({},{})
@@ -269,14 +270,18 @@ class Reader:
                             break
             if signal and pix in (active := [tuple(p) for p in meta.get("active_pixels",[])]):
                 index=active.index(pix)
+                amps=signal_run.get("pulses",[])
+                a=next((i for i,p in enumerate(amps) if round(p["requested_voltage_step_v"]*1000)==signal_amplitude),None)
+                match=f"/q{a}/*/" if a is not None else "/q*/*/"
                 for name,doc in db.execute("SELECT id,metadata FROM scans WHERE id GLOB ? ORDER BY id",
-                                           (signal["ref"]+"/q*/sig",)):
+                                           (signal["ref"]+match+"sig",)):
                     plan=json.loads(doc)
                     if index in plan["pixel_indices"]:
                         docs[name]=plan
                         selected_scan=name
                         break
             adapt,adapt_arrays,signal_md,signal_arrays={},{},{},{}
+            prior=None
             extras=[]
             if selected_scan:
                 scan = docs[selected_scan]
@@ -296,12 +301,19 @@ class Reader:
                 if scan.get("role","").startswith("signal"):
                     base=selected_scan.rsplit("/",1)[0]
                     signal_md,signal_arrays=self.item(db,target,"scurve_state/"+base)
-                    for suffix in ("search","sig","sig_extension","bg_sparse"):
+                    for suffix in ("search","sig","sig_extension","noise_probe","bg_sparse"):
                         other=base+"/"+suffix
                         lookup=docs.get(other)
                         if lookup and other!=selected_scan:
                             extra=self.profile_rows(db,target,other,lookup,progress)
                             extras.append((suffix,extra))
+                    origin=signal_md.get("noise_prior_source") or (alias.get("ref") if scan.get("scurve_protocol")=="v05" else None)
+                    if origin in docs and pix in (active := [tuple(p) for p in meta.get("active_pixels",[])]):
+                        lookup=docs[origin]
+                        index=active.index(pix)
+                        if index in lookup["pixel_indices"]:
+                            prior=(self.profile_rows(db,target,origin,lookup,progress),
+                                   lookup["pixel_indices"].index(index),len(lookup["pixel_indices"]))
             else:
                 scan,frame,profile = {},None,None
         if reference is not None and not voltage:
@@ -320,14 +332,15 @@ class Reader:
                     frame=frame_data,scan=scan,scan_name=selected_scan,profile=profile,voltage=voltage,
                     reference=entry,reference_table=table,references=references,pilots=pilots,heavy=heavy,pixel=pix,
                     adaptive_meta=adapt,adaptive_arrays=adapt_arrays,signal_meta=signal_md,
-                    signal_arrays=signal_arrays,extra_profiles=extras,global_code=frame[1] if frame else None)
+                    signal_arrays=signal_arrays,extra_profiles=extras,noise_prior_profile=prior,
+                    global_code=frame[1] if frame else None)
 
     def profile_rows(self, db, target, name, scan, progress):
         key = target,name
         if key not in self.profiles:
             self.profiles[key] = [0,{}]
         self.profiles.move_to_end(key)
-        while len(self.profiles)>4:
+        while len(self.profiles)>6:
             self.profiles.popitem(last=False)
         cursor, rows = self.profiles[key]
         # Never hold a cursor while decoding or fitting arrays.
@@ -485,6 +498,13 @@ def interpret(data, epsilon, profile_cache):
                  forecast=predicted[p] if predicted is not None and p is not None else None,target=target,
                  active_num=layers["active_num"][selected] if selected>=0 else np.nan,
                  recommended=layers["recommended"][selected] if selected>=0 else np.nan)
+    if local.size and data.get("signal_meta",{}).get("scurve_protocol")=="v05" and signal:
+        j=local[0]
+        curve["signal_detail"]=dict(intervals=signal["intervals"][j],anchor_codes=signal["anchor_codes"][j],
+            detail_mode=signal["detail_mode"][j],plan_reason=signal["plan_reason"][j],
+            side_status=signal["status"][:,j],side_reason=signal["reason"][:,j],
+            v10=signal["v10_mv"][:,j],v50=signal["v50_mv"][:,j],v90=signal["v90_mv"][:,j],
+            profile_status=signal["profile_status"][j],physical=bool(signal["physical_complete"][j]))
     return dict(data,layers=layers,stats=stats,curve=curve,target=target,trim_denominator=trim_denominator,
                 automaton_role=role,
                 fit_source=fit_source,
@@ -509,6 +529,7 @@ def profile_values(data, indices, local, cache):
     fit_ready = data["heavy"] and len(frames)>=5 and not data["fit"] and scan.get("measurement_kernel")!="v04"
     repeats_n = scan.get("repeats",1)
     codes = scan.get("grid",[])
+    v05=scan.get("scurve_protocol")=="v05"
     if fit_ready:
         from .scans import Profile, noise_features
         fit_values = np.full((len(codes),repeats_n,len(indices)),np.nan)
@@ -522,7 +543,7 @@ def profile_values(data, indices, local, cache):
         required = (1 if first.details.get("reference_frame_status")=="zero" else
                     repeats_n) if scan.get("repeat_policy")=="adaptive_nonzero" else repeats_n
         first_slots=read_slots(first.details,len(indices))
-        opportunities[first_slots]+=required
+        opportunities[first_slots]+=2 if v05 and scan.get("role")=="signal_fine" else required
         for r in range(repeats_n):
             frame = frames.get((g,r))
             if frame is None:
@@ -531,7 +552,11 @@ def profile_values(data, indices, local, cache):
             observed=read_slots(frame.details,len(indices))
             counts[observed]+=valid
             if local.size and (at:=np.flatnonzero(observed==local[0])).size and valid[at[0]]:
-                series.append((g,velocity[g] if len(velocity)>g else None,r,int(frame.count[at[0]])))
+                label=({"signal_search":-3,"signal_noise_probe":-4,"signal_background":-2}.get(scan.get("role"),r)
+                       if v05 else r)
+                series.append((g,velocity[g] if len(velocity)>g else None,label,int(frame.count[at[0]])))
+            if v05 and r>=2:
+                opportunities[observed]+=1
             if fit_ready:
                 fit_values[i,r] = frame.mean_input(allow_saturation=True)
                 saturated[i,r] = (frame.flags & SATURATED)!=0
@@ -559,13 +584,27 @@ def profile_values(data, indices, local, cache):
                 if shot not in extra:
                     extra[shot]=Store._decode(payload,n,metadata)
             for (g,r),frame in extra.items():
-                r=-2 if phase=="bg_sparse" else r
+                r=({"bg_sparse":-2,"search":-3,"noise_probe":-4}.get(phase,r)
+                   if v05 else -2 if phase=="bg_sparse" else r)
                 if (g,r) not in seen:
                     observed=read_slots(frame.details,len(indices))
                     at=np.flatnonzero(observed==local[0])
                     if at.size and frame.flags[at[0]]&VALID:
                         series.append((g,velocity[g] if len(velocity)>g else None,r,int(frame.count[at[0]])))
                         seen.add((g,r))
+        prior=data.get("noise_prior_profile")
+        if prior:
+            (_,raw),index,size=prior
+            known=cache.setdefault("prior_frames",{})
+            for (g,r),(payload,n,metadata) in raw:
+                if r:
+                    continue
+                if (g,r) not in known:
+                    known[g,r]=Store._decode(payload,n,metadata)
+                frame=known[g,r]
+                at=np.flatnonzero(read_slots(frame.details,size)==index)
+                if at.size and frame.flags[at[0]]&VALID:
+                    series.append((g,velocity[g] if len(velocity)>g else None,-5,int(frame.count[at[0]])))
     quality = np.divide(repeat_sum,repeats,out=np.full(len(indices),np.nan),where=repeats>0)
     estimates = cache.get("fits")
     if fit_ready and len(velocity) and len(frames) >= max(5,len(codes)):

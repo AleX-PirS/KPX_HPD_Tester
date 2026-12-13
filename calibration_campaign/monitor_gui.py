@@ -243,6 +243,15 @@ class Graphs(FigureCanvasQTAgg):
                           b.plot([],[],"o",color=GREEN,ms=8,label="Рекомендованный NUM")[0],
                           a.plot([],[],"o",mfc="none",mec=PURPLE,ms=3,label="Расчетный ноль")[0],
                           a.plot([],[],"+",color=GREEN,ms=4,label="Фоновый контроль")[0])
+            self.scurve_lines=(
+                a.plot([],[],"s",mfc="none",mec="#dceaf2",ms=4,label="Грубый поиск")[0],
+                a.plot([],[],":",color="#a9bad0",lw=1.,label="Шумовая опора")[0],
+                a.plot([],[],"^",color=PURPLE,ms=4,label="Поиск шума")[0],
+                a.plot([],[],"D",color="#e78166",ms=4,label="Доп. повтор")[0],
+                a.plot([],[],"v",mfc="none",mec="#f5d166",ms=6,label="Опорные G")[0],
+            )
+            self.band=[]
+            self.crossover=[]
             a.set_xlabel("Глобальный код G")
             a.set_ylabel("Счет, событий")
             b.set_xlabel("Локальный код NUM")
@@ -269,11 +278,39 @@ class Graphs(FigureCanvasQTAgg):
             x=np.array(v if voltage_axis else g,float)
             repeat=np.array(r)
             c=np.asarray(c)
-            for i,mask in enumerate((repeat==0,repeat>0)):
+            detail=curve.get("signal_detail")
+            v05=data.get("scan",{}).get("scurve_protocol")=="v05"
+            for i,mask in enumerate((repeat==0,repeat==1 if v05 else repeat>0)):
                 self.lines[i].set_data(x[mask],c[mask])
             for line,value in zip(self.lines[6:],(-1,-2)):
                 mask=repeat==value
                 line.set_data(x[mask],c[mask])
+            for artist in (*self.band,*self.crossover):
+                artist.remove()
+            self.band.clear()
+            self.crossover.clear()
+            for i,mask in enumerate((repeat==-3,repeat==-5,repeat==-4,repeat>=2)):
+                self.scurve_lines[i].set_data(x[mask],c[mask]) if v05 else self.scurve_lines[i].set_data([],[])
+            self.scurve_lines[4].set_data([],[])
+            if detail:
+                voltage=data.get("voltage",[])
+                def coord(g):
+                    return voltage[g] if voltage_axis and 0<=g<len(voltage) else g
+                for lo,hi in detail["intervals"]:
+                    if lo>=0 and all(p is not None for p in (coord(lo),coord(hi))):
+                        self.band.append(self.axes[0].axvspan(coord(lo),coord(hi),color=CYAN,alpha=.12))
+                anchor=np.isin(g,detail["anchor_codes"])&(repeat==-3)
+                self.scurve_lines[4].set_data(x[anchor],c[anchor])
+                if voltage_axis:
+                    for k in ("v10","v50","v90"):
+                        for val in detail[k]:
+                            if np.isfinite(val):
+                                self.crossover.append(self.axes[0].axvline(val,ls="--" if k=="v50" else ":",
+                                                                           color=YELLOW,alpha=.75,lw=.8))
+            handles,labels=self.axes[0].get_legend_handles_labels()
+            keep=[i for i,h in enumerate(handles) if len(h.get_xdata())]
+            self.axes[0].legend([handles[i] for i in keep],[labels[i] for i in keep],
+                                loc="best",facecolor=PANEL,edgecolor=BORDER,labelcolor=TEXT,fontsize=6)
             self.axes[0].set_xlabel("Порог по LUT, мВ" if voltage_axis else "Глобальный код G")
             self.axes[0].set_ylabel("Сигнальный счет" if data.get("scan",{}).get("signal") else "Шумовой счет")
             for line,k in zip(self.lines[2:4],("measured","forecast")):
@@ -289,7 +326,7 @@ class Graphs(FigureCanvasQTAgg):
             ax.set_autoscalex_on(True)
             ax.autoscale_view()
         if not self.overview and data.get("scan",{}).get("role","").startswith("signal"):
-            positive=np.isfinite(x)&(c>0)&(repeat>=0)
+            positive=np.isfinite(x)&(c>0)&((repeat>=0)|(repeat==-3))
             if positive.any():
                 lo,hi=x[positive].min(),x[positive].max()
                 margin=max((hi-lo)*.15,1.)
@@ -397,6 +434,11 @@ class Monitor(QMainWindow):
         self.signal=QCheckBox("S-кривая")
         self.signal.toggled.connect(self.recompute)
         pc.addWidget(self.signal)
+        self.amplitude=QComboBox()
+        for value in (80,40,20):
+            self.amplitude.addItem(f"{value} мВ",value)
+        self.amplitude.currentIndexChanged.connect(self.recompute)
+        pc.addWidget(self.amplitude)
         gl.addLayout(pc)
         self.details=label("N/A","muted")
         self.details.setWordWrap(True)
@@ -549,7 +591,8 @@ class Monitor(QMainWindow):
             self.last_heavy=now
         self.reading=(self.read_pool.submit(self.reader.read,self.selected,self.root,
                          None if self.follow else self.mode,self.method,self.pixel,
-                         status_only=not full,heavy=heavy,prefer_signal=self.signal.isChecked()),self.generation,not full,now)
+                         status_only=not full,heavy=heavy,prefer_signal=self.signal.isChecked(),
+                         signal_amplitude=self.amplitude.currentData()),self.generation,not full,now)
 
     def update_status(self,data):
         meta,p=data.get("meta",{}),data.get("progress",{})
@@ -599,6 +642,14 @@ class Monitor(QMainWindow):
                 f"Обмен {display(a.get('hardware_s'),3)} с · решения {display(a.get('compute_s'),3)} с · "
                 f"ожидание вычислений {display(a.get('float_wait_s'),3)} с · "
                 f"работники {a.get('workers_busy',0)} · очередь записи {a.get('save_queue',0)}")
+            if "separated" in a:
+                self.adaptive_info.setText(self.adaptive_info.text()+
+                    f"\nРаздельно {a['separated']} · сплошное {a['continuous']} · "
+                    f"переходы {a.get('first_complete',0)}/{a.get('second_complete',0)} · "
+                    f"физически полных {a.get('physical',0)} · неоднозначных {a.get('ambiguous',0)} · "
+                    f"доп. отсчетов {a.get('additional_repeats',0)} · фон {a.get('background_frames',0)}")
+                self.adaptive_info.setToolTip("\n".join(f"{key} · {value}" for key,value in
+                                                       a.get("reasons",{}).items()))
         self.events.setText(data.get("warning") or meta.get("last_error") or meta.get("analysis_error") or
                             f"{state} · {stage} · обновление {p.get('utc','N/A')}")
         self.update_modes(data)
@@ -679,6 +730,12 @@ class Monitor(QMainWindow):
             quality+=f"\n{layer_label(self.snapshot,'automaton',value)} · "
             quality+=f"G окончания {display(layer.get('g_end',MISSING)[i],0)} · "
             quality+=f"отсчеты {display(layer.get('real_reads',MISSING)[i],0)}"
+        detail=self.snapshot.get("curve",{}).get("signal_detail")
+        if detail:
+            quality+=f"\n{detail['detail_mode']} · {detail['plan_reason']} · {detail['profile_status']}"
+            quality+="\nV- / V+   "+" · ".join("/".join(display(k,2) for k in detail[x])+" мВ"
+                                                for x in ("v10","v50","v90"))
+            quality+="\n"+" / ".join(detail["side_reason"])
         self.pixel_title.setText(f"Столбец {self.pixel[0]} · строка {self.pixel[1]} · {self.snapshot.get('method') or 'N/A'}")
         self.details.setText(quality+" · "+self.snapshot.get("fit_source","N/A"))
 

@@ -1,0 +1,12 @@
+{
+  "version": "v04",
+  "resume_kept_folder": true,
+  "already_recorded": 500,
+  "issued_after_resume": 4356,
+  "physical_payload_matches": true,
+  "identical_tables": [
+    "scurves/adaptive_detail_v04.csv",
+    "scurves/parameters.csv",
+    "scurves/profile_examples.csv"
+  ]
+}

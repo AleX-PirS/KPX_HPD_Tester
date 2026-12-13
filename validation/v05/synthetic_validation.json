@@ -1,0 +1,287 @@
+[
+  {
+    "name": "wide_auto",
+    "n": 512,
+    "seconds": 2.634872216000076,
+    "shutter": 653,
+    "get_pixel": 167248,
+    "separated": 512,
+    "physical": 512,
+    "accepted": 512,
+    "totals": {
+      "background_frames": 102,
+      "background_reads": 6656,
+      "coarse_frames": 129,
+      "completed": 512,
+      "elapsed_s": 2.6269944520000763,
+      "issued_by_stage": {
+        "bg_sparse": 102,
+        "search": 129,
+        "sig": 422
+      },
+      "n_pixels": 512,
+      "noise_probe_frames": 0,
+      "physical_completed": 512,
+      "refined_points": 211,
+      "search_points": 129,
+      "signal_frames": 551,
+      "signal_reads": 160592,
+      "statistics_extra_frames": 0
+    },
+    "plan_reason": [
+      "confirmed_anchors",
+      "confirmed_anchors",
+      "confirmed_anchors",
+      "confirmed_anchors"
+    ],
+    "source": "declared_test_waveform"
+  },
+  {
+    "name": "wide_separated",
+    "n": 512,
+    "seconds": 2.4786704880000343,
+    "shutter": 653,
+    "get_pixel": 167248,
+    "separated": 512,
+    "physical": 512,
+    "accepted": 512,
+    "totals": {
+      "background_frames": 102,
+      "background_reads": 6656,
+      "coarse_frames": 129,
+      "completed": 512,
+      "elapsed_s": 2.4711592149999433,
+      "issued_by_stage": {
+        "bg_sparse": 102,
+        "search": 129,
+        "sig": 422
+      },
+      "n_pixels": 512,
+      "noise_probe_frames": 0,
+      "physical_completed": 512,
+      "refined_points": 211,
+      "search_points": 129,
+      "signal_frames": 551,
+      "signal_reads": 160592,
+      "statistics_extra_frames": 0
+    },
+    "plan_reason": [
+      "confirmed_anchors",
+      "confirmed_anchors",
+      "confirmed_anchors",
+      "confirmed_anchors"
+    ],
+    "source": "declared_test_waveform"
+  },
+  {
+    "name": "wide_continuous",
+    "n": 512,
+    "seconds": 2.915442305000056,
+    "shutter": 681,
+    "get_pixel": 260768,
+    "separated": 0,
+    "physical": 512,
+    "accepted": 512,
+    "totals": {
+      "background_frames": 102,
+      "background_reads": 6656,
+      "coarse_frames": 129,
+      "completed": 512,
+      "elapsed_s": 2.9079092800000126,
+      "issued_by_stage": {
+        "bg_sparse": 102,
+        "search": 129,
+        "sig": 450
+      },
+      "n_pixels": 512,
+      "noise_probe_frames": 0,
+      "physical_completed": 512,
+      "refined_points": 225,
+      "search_points": 129,
+      "signal_frames": 579,
+      "signal_reads": 254112,
+      "statistics_extra_frames": 0
+    },
+    "plan_reason": [
+      "forced_continuous",
+      "forced_continuous",
+      "forced_continuous",
+      "forced_continuous"
+    ],
+    "source": "declared_test_waveform"
+  },
+  {
+    "name": "wide_full_read",
+    "n": 512,
+    "seconds": 3.21148412499997,
+    "shutter": 653,
+    "get_pixel": 334336,
+    "separated": 512,
+    "physical": 512,
+    "accepted": 512,
+    "totals": {
+      "background_frames": 102,
+      "background_reads": 52224,
+      "coarse_frames": 129,
+      "completed": 512,
+      "elapsed_s": 3.2042072400000734,
+      "issued_by_stage": {
+        "bg_sparse": 102,
+        "search": 129,
+        "sig": 422
+      },
+      "n_pixels": 512,
+      "noise_probe_frames": 0,
+      "physical_completed": 512,
+      "refined_points": 211,
+      "search_points": 129,
+      "signal_frames": 551,
+      "signal_reads": 282112,
+      "statistics_extra_frames": 0
+    },
+    "plan_reason": [
+      "confirmed_anchors",
+      "confirmed_anchors",
+      "confirmed_anchors",
+      "confirmed_anchors"
+    ],
+    "source": "declared_test_waveform"
+  },
+  {
+    "name": "missed_transitions",
+    "n": 1,
+    "seconds": 0.05006423299994367,
+    "shutter": 340,
+    "get_pixel": 340,
+    "separated": 1,
+    "physical": 1,
+    "accepted": 1,
+    "totals": {
+      "background_frames": 13,
+      "background_reads": 13,
+      "coarse_frames": 129,
+      "completed": 1,
+      "elapsed_s": 0.047971285000016906,
+      "issued_by_stage": {
+        "bg_sparse": 13,
+        "search": 129,
+        "sig": 198
+      },
+      "n_pixels": 1,
+      "noise_probe_frames": 0,
+      "physical_completed": 1,
+      "refined_points": 99,
+      "search_points": 129,
+      "signal_frames": 327,
+      "signal_reads": 327,
+      "statistics_extra_frames": 0
+    },
+    "plan_reason": [
+      "confirmed_anchors"
+    ],
+    "source": "declared_test_waveform"
+  },
+  {
+    "name": "missed_noise",
+    "n": 1,
+    "seconds": 0.04485596600000008,
+    "shutter": 301,
+    "get_pixel": 301,
+    "separated": 1,
+    "physical": 1,
+    "accepted": 1,
+    "totals": {
+      "background_frames": 13,
+      "background_reads": 13,
+      "coarse_frames": 129,
+      "completed": 1,
+      "elapsed_s": 0.04283399600001303,
+      "issued_by_stage": {
+        "bg_sparse": 13,
+        "noise_probe": 9,
+        "search": 129,
+        "sig": 150
+      },
+      "n_pixels": 1,
+      "noise_probe_frames": 9,
+      "physical_completed": 1,
+      "refined_points": 75,
+      "search_points": 129,
+      "signal_frames": 288,
+      "signal_reads": 288,
+      "statistics_extra_frames": 0
+    },
+    "plan_reason": [
+      "confirmed_anchors_probe_peak"
+    ],
+    "source": "declared_test_waveform"
+  },
+  {
+    "name": "unresolved_overlap",
+    "n": 1,
+    "seconds": 0.03250825000009172,
+    "shutter": 218,
+    "get_pixel": 218,
+    "separated": 0,
+    "physical": 1,
+    "accepted": 0,
+    "totals": {
+      "background_frames": 7,
+      "background_reads": 7,
+      "coarse_frames": 129,
+      "completed": 0,
+      "elapsed_s": 0.0304652070000202,
+      "issued_by_stage": {
+        "bg_sparse": 7,
+        "search": 129,
+        "sig": 82
+      },
+      "n_pixels": 1,
+      "noise_probe_frames": 0,
+      "physical_completed": 1,
+      "refined_points": 41,
+      "search_points": 129,
+      "signal_frames": 211,
+      "signal_reads": 211,
+      "statistics_extra_frames": 0
+    },
+    "plan_reason": [
+      "plateau_unresolved"
+    ],
+    "source": "declared_test_waveform"
+  },
+  {
+    "name": "addressed_repeats",
+    "n": 1,
+    "seconds": 0.046826006999936,
+    "shutter": 310,
+    "get_pixel": 310,
+    "separated": 1,
+    "physical": 1,
+    "accepted": 1,
+    "totals": {
+      "background_frames": 13,
+      "background_reads": 13,
+      "coarse_frames": 129,
+      "completed": 1,
+      "elapsed_s": 0.044622653999908835,
+      "issued_by_stage": {
+        "bg_sparse": 13,
+        "search": 129,
+        "sig": 168
+      },
+      "n_pixels": 1,
+      "noise_probe_frames": 0,
+      "physical_completed": 1,
+      "refined_points": 83,
+      "search_points": 129,
+      "signal_frames": 297,
+      "signal_reads": 297,
+      "statistics_extra_frames": 2
+    },
+    "plan_reason": [
+      "confirmed_anchors"
+    ],
+    "source": "declared_test_waveform"
+  }
+]

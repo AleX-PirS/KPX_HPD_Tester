@@ -17,6 +17,7 @@ import EO_cfg
 from comparator_characterization.injection import build_injection_groups
 from .adaptive_noise import AdaptiveNoiseScanner, StopRule
 from .adaptive_scurve import AdaptiveScurveScanner
+from .scurve_v05 import ScurveScanner
 from .backend import backend_context
 from .pipeline import pipeline
 from .reference import REFERENCE_OPTIONS, ReferencePlan, legacy_settings, study_anchor
@@ -26,7 +27,7 @@ from .scans import (FEATURES, FIT_OK, Replay, Scanner, load_profile, noise_featu
 from .settings import (BUDGETS, CURRENTS, FULL, ROOT, SCHEMA, SPECS, Limits, Settings,
                        full_plan, prepare, result_root, MEASUREMENT_PROTOCOL, RUNTIME_OPTIONS,
                        SOFTWARE_VERSION, SCIENTIFIC_METHOD, THRESHOLD_ESTIMATOR,
-                       V04_NOISE_ESTIMATOR, V04_OPTIONS)
+                       V04_NOISE_ESTIMATOR, V04_OPTIONS, V05_OPTIONS)
 from .storage import References, Store, digest, fresh_id, lock, read_json, sha256, utc, write_json
 from .strategies import (ABLATIONS, NEURAL, STAT_MODELS, Coordinate, Models, Query,
                          estimate_coordinate, trajectory)
@@ -793,6 +794,7 @@ class Campaign:
         comp = mode[0]
         slug = key(mode)
         adaptive=self.settings.signal_policy=="adaptive" and not self.settings.legacy_protocol
+        v05=adaptive and self.settings.scurve_protocol=="v05"
         if not self.maps(mode):
             baseline = self.target(comp)
             if baseline is not None:
@@ -813,7 +815,9 @@ class Campaign:
             if adaptive:
                 self.store.put(f"verify_map/{slug}/{meta['method']}",dict(
                     mode=mode,method=meta["method"],ref=f"verification/{slug}/{checksum}"))
-            verified=self.store.get(f"verification/{slug}/{checksum}")[1]
+            verified_path=f"verification/{slug}/{checksum}"
+            verified=self.store.get(verified_path)[1]
+            prior=self.store.get("noise_state/"+verified_path) if v05 else None
             fitted=verified["center"]
             features, window, states = [], [], []
             for group in groups:
@@ -824,9 +828,14 @@ class Campaign:
                     name = f"{path}/q{a}/{group.group_id}"
                     common = dict(pixels=pix,amplitude=a,tile=pix)
                     if adaptive:
-                        _,info=AdaptiveScurveScanner(self.scanner).acquire(
-                            name,mode,trim,pix,a,center,meta["nominal"],
-                            noise_amplitude=verified["amplitude"][ix],noise_width=verified["width"][ix])
+                        noise=dict(noise_amplitude=verified["amplitude"][ix],noise_width=verified["width"][ix])
+                        scanner=ScurveScanner(self.scanner) if v05 else AdaptiveScurveScanner(self.scanner)
+                        if v05 and prior:
+                            ns=prior[1]
+                            bounds=np.column_stack((ns["left"],ns["right"])).astype(float)
+                            bounds[~ns["complete"]]=np.nan
+                            noise.update(noise_bounds=bounds[ix],noise_source=verified_path)
+                        _,info=scanner.acquire(name,mode,trim,pix,a,center,meta["nominal"],**noise)
                         states.append("scurve_state/"+name)
                         if group==groups[0] and np.isfinite(info["v50_mv"]).any():
                             selected=[np.median(v[np.isfinite(v)]) for v in info["v50_mv"] if np.isfinite(v).any()]
@@ -835,7 +844,8 @@ class Campaign:
                             window.append(dict(amplitude=a,**d))
                         for side,sign in enumerate((-1,1)):
                             for j,p in enumerate(ix):
-                                good=info["profile_complete"][j] and bool(info["complete"][side,j])
+                                good=bool(info["levels_reliable"][side,j]) if v05 else (
+                                     info["profile_complete"][j] and bool(info["complete"][side,j]))
                                 height=info["plateau"][side,j] if good else np.nan
                                 features.append((p,a,sign,info["v50_mv"][side,j] if good else np.nan,
                                     info["width_mv"][side,j] if good else np.nan,height,
@@ -858,6 +868,8 @@ class Campaign:
                         features.append((int(ix[j]),a,side,half,width,plateau,ratio,points,
                                          0 if status=="ok" else 1 if status=="unresolved_crossing" else 2))
             labels=dict(measurement_kernel="v04",states=states,injection_pattern=pattern) if adaptive else {}
+            if v05:
+                labels["scurve_protocol"]="v05"
             self.store.put(path,dict(mode=mode, window=window, pulses=list(self.prep["pulses"]),**labels,
                                      nominal_n=self.prep["nominal_n"], exposure_s=self.settings.exposure_s,
                                      frequency_khz=self.prep["config"].pwm_frequency_khz,
@@ -1016,6 +1028,7 @@ def _config_signature(settings,limits,prep,kind,currents):
     v01 = read_json(ROOT/"calibration_campaign"/"release_v01.json")
     v03 = read_json(ROOT/"calibration_campaign"/"release_v03.json")
     v04 = read_json(ROOT/"calibration_campaign"/"release_v04.json")
+    v05 = read_json(ROOT/"calibration_campaign"/"release_v05.json")
     release = read_json(ROOT/"calibration_campaign"/"release_v02.json")
     native_code = {name:sha256(ROOT/name) for name in v01["native_code"]}
     transport_hash = sha256(ROOT/"mgpd.py")
@@ -1030,8 +1043,8 @@ def _config_signature(settings,limits,prep,kind,currents):
                            signal_protocol=sorted(settings.scurve_amplitudes_mv),
                            signal_nominal=prep["nominal_n"]))
     options = asdict(settings)
-    for k in ("results_dir","resume","generate_plots","export_analysis_archive","legacy_protocol",
-              *RUNTIME_OPTIONS,*REFERENCE_OPTIONS,*V04_OPTIONS):
+    for k in ("results_dir","resume","generate_plots","export_analysis_archive","legacy_protocol","resume_v04",
+              *RUNTIME_OPTIONS,*REFERENCE_OPTIONS,*V04_OPTIONS,*V05_OPTIONS):
         options.pop(k)
     if settings.mode in ("fast","full_all","allinclusive"):
         options.pop("single_comparator")
@@ -1048,12 +1061,16 @@ def _config_signature(settings,limits,prep,kind,currents):
     reference_in_mode=settings.mode not in ("fast","verification","scurves")
     if reference_in_mode and not plan.historical_fixed(limits):
         options["reference"] = dict(plan.signature(),grid=plan.codes,trims=plan.trims)
+    if (settings.legacy_protocol or settings.resume_v04) and v05 and code==v05["campaign_code"]:
+        code=v04["campaign_code"]
     if settings.legacy_protocol and v04 and code==v04["campaign_code"]:
         code = v03["campaign_code"]
         if (not reference_in_mode or plan.historical_fixed(limits)) and not settings.experimental_delta_tiles:
             code = v01["campaign_code"]
     elif not settings.legacy_protocol:
         options["measurement_v04"]={k:getattr(settings,k) for k in V04_OPTIONS}
+        if not settings.resume_v04 and settings.mode in ("scurves","semifull","allinclusive"):
+            options["scurve_v05"]={k:getattr(settings,k) for k in V05_OPTIONS}
     return physical,digest(dict(physical=physical,options=options,limits=asdict(limits),
                                 modes=list(currents),code=code,models=model_hash))
 
@@ -1063,7 +1080,8 @@ def _new_campaign(root,settings,limits,prep,kind,physical,signature):
     path = root/"campaigns"/name
     (path/"metadata").mkdir(parents=True)
     doc = dict(id=name, schema=SCHEMA, software_version=SOFTWARE_VERSION,
-               measurement_protocol=MEASUREMENT_PROTOCOL if settings.legacy_protocol else "kpx-v04",
+               measurement_protocol=MEASUREMENT_PROTOCOL if settings.legacy_protocol else
+                   "kpx-v04" if settings.resume_v04 else "kpx-v05",
                threshold_estimator=V04_NOISE_ESTIMATOR if _adaptive_noise(settings) else THRESHOLD_ESTIMATOR,
                scientific_method=SCIENTIFIC_METHOD, created=utc(), source=kind, mode=settings.mode,
                reference_plan=ReferencePlan.from_settings(settings,limits).signature(),
@@ -1136,7 +1154,11 @@ def execute(mode, *, config=None, backend=None, limits=None, currents=CURRENTS,
                                     and options.get("reference_global_code_max")==1023 else "bounded",
                                     noise_profile=None,scurve_profile=None,count_repeat_policy=None,legacy_protocol=True)
                 else:
-                    restored.update({k:options[k] for k in (*V04_OPTIONS,"legacy_protocol") if k in options})
+                    restored.update({k:options[k] for k in (*V04_OPTIONS,*V05_OPTIONS,"legacy_protocol") if k in options})
+                    if original["software_version"]=="v04":
+                        restored.update(scurve_protocol="v04",resume_v04=True)
+                    elif options.get("resume_v04"):
+                        restored["resume_v04"]=True
                 restored["scurve_amplitudes_mv"]=tuple(options.get("scurve_amplitudes_mv",(20,40,80)))
                 settings=replace(settings,**restored)
         settings.validate()

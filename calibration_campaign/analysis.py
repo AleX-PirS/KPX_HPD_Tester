@@ -643,6 +643,23 @@ def collect_signal(path,db,active,scan_docs,volts,src):
             k = sorted(subset)[0]
             info = scan_docs[k]
             sig = load_profile(db,k,info,volts[mode[0]])
+            if md.get("scurve_protocol")=="v05":
+                base=k.removesuffix("/sig")
+                for tail,meaning in (("/search","coarse"),("/noise_probe","noise_probe"),
+                                     ("/sig","detailed"),("/sig_extension","extension"),
+                                     ("/bg_sparse","direct_background")):
+                    sid=base+tail
+                    if sid not in scan_docs:
+                        continue
+                    q=load_profile(db,sid,scan_docs[sid],volts[mode[0]]) if tail!="/sig" else sig
+                    for j,r in np.argwhere(np.isfinite(q.counts[:,:,0])):
+                        b=meaning=="direct_background"
+                        examples.append(dict(prefix,amplitude_mv=md["pulses"][amp]["voltage_step_v"]*1000,
+                            pixel=int(info["pixel_indices"][0]),global_code=int(q.codes[j]),voltage_mv=q.voltage[j],
+                            signal_count=np.nan if b else q.counts[j,r,0],
+                            background_count=q.counts[j,r,0] if b else np.nan,
+                            sample_role=meaning,repeat=int(r)))
+                continue
             if md.get("measurement_kernel")=="v04":
                 merged=sig.counts.copy()
                 sat=sig.saturated.copy()
@@ -716,6 +733,7 @@ def collect_example_profiles(db,scan_docs,volts,active,meta):
 def collect_v04(db,refs,active,volts,spool,tables,settings):
     from .adaptive_noise import DIAGNOSTICS, STATE_NAMES, estimator
     from .adaptive_scurve import SIDE_FIELDS, SIGNAL_STATES
+    from .scurve_estimation import DETAIL_FIELDS
 
     def save_noise(source):
         for name in source.names("noise_state/"):
@@ -729,6 +747,8 @@ def collect_v04(db,refs,active,volts,spool,tables,settings):
 
     noise=CsvBatches(spool/"adaptive_noise")
     signal=CsvBatches(spool/"adaptive_signal")
+    signal_v05=CsvBatches(spool/"three_stage_signal")
+    plan_v05=CsvBatches(spool/"three_stage_plan")
     save_noise(db)
     if settings.new_estimator:
         secondary=CsvBatches(spool/"additional_estimator")
@@ -756,6 +776,30 @@ def collect_v04(db,refs,active,volts,spool,tables,settings):
     for name in db.names("scurve_state/"):
         md,a=db.get(name)
         px=active[md["pixel_indices"]]
+        if md.get("scurve_protocol")=="v05":
+            common=dict(scan=name.removeprefix("scurve_state/"),comparator=md["mode"][0],bias_code=md["mode"][1],
+                        column=px[:,0],row=px[:,1],amplitude_index=md["amplitude"],
+                        noise_prior_source=md.get("noise_prior_source"),background_policy=md["background_policy"])
+            plan=dict(detail_mode=a["detail_mode"],plan_reason=a["plan_reason"],
+                      initial_plan_reason=a["initial_plan_reason"],center_code=a["center_code"],
+                      mandatory_codes=a["mandatory_codes"],probed_pixels=a["probed_pixels"])
+            for j,label in enumerate(("z1","p1","p1_inner","z1_margin","z2","p2","p2_inner","z2_margin")):
+                plan[label]=a["anchor_codes"][:,j]
+            for j in range(3):
+                plan[f"interval_{j+1}_lo"]=a["intervals"][:,j,0]
+                plan[f"interval_{j+1}_hi"]=a["intervals"][:,j,1]
+            plan_v05.append(dict(common,**plan))
+            for j,side in enumerate((-1,1)):
+                signal_v05.append(dict(common,side=side,
+                    **{k:a[k][j] for k in (*SIDE_FIELDS,*DETAIL_FIELDS,"status","reason","method")},
+                    plateau_to_nominal=a["plateau_to_nominal"][j] if "plateau_to_nominal" in a else
+                        a["plateau"][j]/md.get("nominal_n",np.nan),
+                    **{k:a[k] for k in ("physical_complete","profile_status","profile_complete","central_complete",
+                        "asymmetry","noise_center","noise_center_measured","noise_width","noise_amplitude",
+                        "background_measured","background_requested","background_valid","real_signal_points",
+                        "additional_repeats","unstable_points","central_signal_max")},
+                    **{k:a[k] for k in ("prior_noise_center","noise_center_source") if k in a}))
+            continue
         for j,side in enumerate((-1,1)):
             signal.append(dict(scan=name.removeprefix("scurve_state/"),comparator=md["mode"][0],
                 bias_code=md["mode"][1],column=px[:,0],row=px[:,1],side=side,amplitude_index=md["amplitude"],
@@ -767,6 +811,9 @@ def collect_v04(db,refs,active,volts,spool,tables,settings):
         tables["features/adaptive_noise_v04.csv"]=noise
     if not signal.empty:
         tables["scurves/adaptive_detail_v04.csv"]=signal
+    if not signal_v05.empty:
+        tables["scurves/detail_v05.csv"]=signal_v05
+        tables["scurves/plan_v05.csv"]=plan_v05
     if settings.new_estimator:
         tables["features/additional_estimator_v04.csv"]=secondary
 
