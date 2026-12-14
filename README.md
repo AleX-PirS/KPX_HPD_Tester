@@ -1,3 +1,12 @@
+# KPX_HPD_Tester v06.2
+
+- [Запуск сравнительного испытания на Windows](FIRST_RUN_WINDOWS_v06_2.md).
+- [Порядок измерений и критерии](docs/BACKEND_BENCHMARK_v06_2.md).
+- [Изменения относительно v06](CHANGES_v06_v06_2.md).
+- [Синтетический пример отчета](examples/backend_benchmark_synthetic/report/index.html).
+
+`python run_backend_benchmark.py plan --profile STANDARD` показывает предварительный бюджет. `start_kpx_v062.bat` открывает прежнюю панель управления с диалогом сравнения. Автономная проверка запускается через `python tools/test_backend_benchmark.py`.
+
 # KPX_HPD_Tester v06
 
 - [Первый запуск на Windows](FIRST_RUN_WINDOWS_v06.md).
