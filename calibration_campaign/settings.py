@@ -13,6 +13,8 @@ from comparator_characterization.injection import INJECTION_PATTERN_TILE_SIZE, n
 ROOT = Path(__file__).resolve().parents[1]
 SPECS = {s.comparator: s for s in WINDOW_SPECS.values()}
 CURRENTS = (100, 200, 300, 400, 500, 600)
+NOMINAL_BIAS_LSB = 300
+HISTORICAL_BIAS_LSB = 600
 PIXELS = tuple((c, r) for r in range(32) for c in range(16, 32))
 FULL = tuple((c, i) for c in SPECS for i in CURRENTS)
 MODES = ("fast", "full_single", "full_all", "statistical", "neural", "scurves",
@@ -20,7 +22,7 @@ MODES = ("fast", "full_single", "full_all", "statistical", "neural", "scurves",
 TOLERANCES = (.5, 1., 2., 5.)
 BUDGETS = (2, 3, 4, 6)
 SCHEMA = 1
-SOFTWARE_VERSION = "v05"
+SOFTWARE_VERSION = "v06"
 MEASUREMENT_PROTOCOL = "kpx-v01"
 THRESHOLD_ESTIMATOR = "log-quadratic-v01"
 SCIENTIFIC_METHOD = "campaign-v01"
@@ -109,6 +111,17 @@ class Settings:
     scurve_fine_repeats_max: int = 4
     scurve_continuous_fallback: bool = True
     resume_v04: bool = False
+    nominal_bias_lsb: int = NOMINAL_BIAS_LSB
+
+    @property
+    def nominal_bias(self):
+        if self.legacy_protocol or self.resume_v04:
+            return HISTORICAL_BIAS_LSB
+        return self.nominal_bias_lsb
+
+    @property
+    def exposure_us(self):
+        return round(self.exposure_s * 1_000_000)
 
     @property
     def noise_policy(self):
@@ -158,8 +171,11 @@ class Settings:
         for value in (self.chip_id, self.campaign_id):
             if value is not None and not re.fullmatch(r"[a-zA-Z0-9][a-zA-Z_0-9-]{0,47}", value):
                 raise ValueError("Идентификаторы должны состоять из латинских букв, цифр, - и _")
-        if self.exposure_s != .010:
-            raise ValueError("Зафиксирована экспозиция УПО 0,010 с")
+        if (not math.isfinite(self.exposure_s) or not 1e-6 <= self.exposure_s <= 1
+                or not math.isclose(self.exposure_s * 1_000_000, self.exposure_us, abs_tol=1e-8, rel_tol=0)):
+            raise ValueError("Экспозиция должна составлять целое число микросекунд от 1 до 1000000")
+        if type(self.nominal_bias_lsb) is not int or self.nominal_bias_lsb not in CURRENTS:
+            raise ValueError("Номинальный DAC_CMP_BIAS_LSB должен входить в набор исследуемых кодов")
         if not math.isfinite(self.threshold_settling_s) or self.threshold_settling_s < .001:
             raise ValueError("Пауза установления должна быть не менее 0,001 с")
         for n in (self.fast_repeats, self.full_repeats, self.verification_repeats):

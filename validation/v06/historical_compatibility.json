@@ -1,0 +1,123 @@
+{
+  "FAST": {
+    "v01": {
+      "software": "v01",
+      "read_only_source": true,
+      "common_csv": 17,
+      "matching_csv": 17,
+      "changed_csv": [],
+      "continued_same_directory": true,
+      "saved_before": 4,
+      "saved_preserved": true,
+      "matches_clean_payloads": true,
+      "new_shots": 14972,
+      "final": 14976,
+      "historical_reference_bias": {
+        "CMP_B": 600,
+        "CMP_C": 600,
+        "CMP_D": 600
+      }
+    },
+    "v02": {
+      "software": "v02",
+      "read_only_source": true,
+      "common_csv": 17,
+      "matching_csv": 17,
+      "changed_csv": [],
+      "continued_same_directory": true,
+      "saved_before": 4,
+      "saved_preserved": true,
+      "matches_clean_payloads": true,
+      "new_shots": 14972,
+      "final": 14976,
+      "historical_reference_bias": {
+        "CMP_B": 600,
+        "CMP_C": 600,
+        "CMP_D": 600
+      }
+    },
+    "v03": {
+      "software": "v03",
+      "read_only_source": true,
+      "common_csv": 17,
+      "matching_csv": 17,
+      "changed_csv": [],
+      "continued_same_directory": true,
+      "saved_before": 4,
+      "saved_preserved": true,
+      "matches_clean_payloads": true,
+      "new_shots": 14972,
+      "final": 14976,
+      "historical_reference_bias": {
+        "CMP_B": 600,
+        "CMP_C": 600,
+        "CMP_D": 600
+      }
+    },
+    "v04": {
+      "software": "v04",
+      "read_only_source": true,
+      "common_csv": 18,
+      "matching_csv": 18,
+      "changed_csv": [],
+      "continued_same_directory": true,
+      "saved_before": 4,
+      "saved_preserved": true,
+      "matches_clean_payloads": true,
+      "new_shots": 7965,
+      "new_attempts": 7965,
+      "final": 7657,
+      "historical_reference_bias": {
+        "CMP_B": 600,
+        "CMP_C": 600,
+        "CMP_D": 600
+      }
+    },
+    "v05": {
+      "software": "v05",
+      "read_only_source": true,
+      "common_csv": 18,
+      "matching_csv": 18,
+      "changed_csv": [],
+      "continued_same_directory": true,
+      "saved_before": 4,
+      "saved_preserved": true,
+      "matches_clean_payloads": true,
+      "new_shots": 7965,
+      "new_attempts": 7965,
+      "final": 7657,
+      "historical_reference_bias": {
+        "CMP_B": 600,
+        "CMP_C": 600,
+        "CMP_D": 600
+      }
+    }
+  },
+  "SCURVES": {
+    "v04": {
+      "version": "v04",
+      "resume_kept_folder": true,
+      "already_recorded": 500,
+      "issued_after_resume": 4356,
+      "physical_payload_matches": true,
+      "identical_tables": [
+        "scurves/adaptive_detail_v04.csv",
+        "scurves/parameters.csv",
+        "scurves/profile_examples.csv"
+      ]
+    },
+    "v05": {
+      "version": "v05",
+      "resume_kept_folder": true,
+      "already_recorded": 500,
+      "issued_after_resume": 731,
+      "physical_payload_matches": true,
+      "identical_tables": [
+        "scurves/detail_v05.csv",
+        "scurves/plan_v05.csv",
+        "scurves/parameters.csv",
+        "scurves/profile_examples.csv"
+      ]
+    }
+  }
+}

@@ -1,0 +1,16 @@
+{
+  "origin": "STATIC_IDEAL_TIMER_CALCULATION",
+  "server_version": "2.01",
+  "target_periods": 1000,
+  "server_accepts_explicit_period_count": false,
+  "timed_shutter_arg_ns": 10000000,
+  "assumed_timer_tick_ns": 10,
+  "pwm_frequency_khz": 100,
+  "pwm_high_ns": 5000,
+  "fixed_setup_ns": 10000,
+  "fixed_recovery_ns": 10000,
+  "ideal_shutter_ns": 10020000,
+  "ideal_estimated_periods": 1000,
+  "server_reported_estimate": null,
+  "hardware_confirmed_periods": null
+}

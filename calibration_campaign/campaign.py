@@ -27,7 +27,7 @@ from .scans import (FEATURES, FIT_OK, Replay, Scanner, load_profile, noise_featu
 from .settings import (BUDGETS, CURRENTS, FULL, ROOT, SCHEMA, SPECS, Limits, Settings,
                        full_plan, prepare, result_root, MEASUREMENT_PROTOCOL, RUNTIME_OPTIONS,
                        SOFTWARE_VERSION, SCIENTIFIC_METHOD, THRESHOLD_ESTIMATOR,
-                       V04_NOISE_ESTIMATOR, V04_OPTIONS, V05_OPTIONS)
+                       V04_NOISE_ESTIMATOR, V04_OPTIONS, V05_OPTIONS, HISTORICAL_BIAS_LSB)
 from .storage import References, Store, digest, fresh_id, lock, read_json, sha256, utc, write_json
 from .strategies import (ABLATIONS, NEURAL, STAT_MODELS, Coordinate, Models, Query,
                          estimate_coordinate, trajectory)
@@ -61,7 +61,7 @@ def _physical_reference_spec(mode, settings, limits, prep, backend_kind, hashes=
     defaults.update(DAC_CMP_VB5=limits.vb5, DAC_CMP_BIAS_LSB=mode[1],
                     DAC_CMP_BIAS_LSB_TR=limits.bias_tr)
     hashes = _lut_hashes(prep) if hashes is None else hashes
-    return dict(schema=SCHEMA, chip_id=settings.chip_id, comparator=mode[0], window=spec.name,
+    result = dict(schema=SCHEMA, chip_id=settings.chip_id, comparator=mode[0], window=spec.name,
                 counter=spec.inferred_counter_key, fixed_thresholds=fixed, eo=defaults,
                 pixels=[list(p) for p in limits.pixels], masked=[list(p) for p in prep["masked"]],
                 grid_global=list(limits.globals), grid_local=list(limits.trims),
@@ -75,6 +75,9 @@ def _physical_reference_spec(mode, settings, limits, prep, backend_kind, hashes=
                 lut={k: v for k,v in hashes.items() if k.startswith("DAC_CMP_")},
                 bad_pixel_file=sha256(prep["bad_pixel_mask"]) if prep["bad_pixel_mask"] else None,
                 source=backend_kind)
+    if prep.get("hardware_signature"):
+        result["hardware_profile"] = prep["hardware_signature"]
+    return result
 
 
 def _reference_spec(mode, settings, limits, prep, backend_kind, hashes=None):
@@ -494,7 +497,8 @@ class Campaign:
         saved = self.store.get(f"target/{comp}")
         if saved:
             return saved[0]["nominal"]
-        meta,_ = self.pilot((comp,600))
+        bias = self.settings.nominal_bias
+        meta,_ = self.pilot((comp,bias))
         typical = meta["typical_center"]
         nominal = None
         g = None
@@ -502,7 +506,7 @@ class Campaign:
             v = self.prep["voltage"][comp]
             g = nearest_candidates(v,self.limits.globals,typical,1)[0]
             nominal = float(v[g])
-        self.store.put(f"target/{comp}",dict(nominal=nominal,reference_bias=600,global_code=g,
+        self.store.put(f"target/{comp}",dict(nominal=nominal,reference_bias=bias,global_code=g,
                                            source="paid_NUM16_pilot_fixed_across_currents"))
         return nominal
 
@@ -704,7 +708,7 @@ class Campaign:
                                n_edge=edge, n_saturated=sat, population=n))
         ranked.sort(key=lambda r:(-r["hits_2"],r["missing"],r["rmse_mv"],r["n_edge"],
                                   r["n_saturated"],r["width_mv"],r["bias_code"]))
-        selection = ranked[0]["bias_code"] if ranked else 600
+        selection = ranked[0]["bias_code"] if ranked else self.settings.nominal_bias
         self.store.put(f"selected_current/{comp}",dict(bias_code=selection, rows=ranked,
                        status="paid_fixed_target_pilot" if ranked else "no_eligible_pilot_nominal_only"))
         return selection
@@ -986,9 +990,10 @@ class Campaign:
                 return
         if mode == "semifull":
             optimum = self.optimal_current(comp)
-            modes = tuple(dict.fromkeys([(comp,600),(comp,optimum)]))
+            nominal_bias = self.settings.nominal_bias
+            modes = tuple(dict.fromkeys([(comp,nominal_bias),(comp,optimum)]))
             self.doc["semifull_reference_plan"] = dict(modes=modes, optimum=optimum,
-                                                       deduplicated=optimum==600)
+                                                       deduplicated=optimum==nominal_bias)
             signal_keep = ("initial","maj_original","maj_auto","count2_reserve16",*STAT_MODELS,*NEURAL)
             signal_modes = tuple(dict.fromkeys([*((c,self.optimal_current(c)) for c in SPECS),*modes]))
             self.doc["progress_stages"] = dict(n_stages=39+2*len(modes)+len(signal_modes))
@@ -1023,8 +1028,8 @@ def read_campaigns(root):
     return [(p.parent.parent,read_json(p)) for p in paths]
 
 
-def _config_signature(settings,limits,prep,kind,currents):
-    t = _physical_reference_spec(("CMP_B",600),settings,limits,prep,kind)
+def _config_signature(settings,limits,prep,kind,currents,*,historical=None):
+    t = _physical_reference_spec(("CMP_B",settings.nominal_bias),settings,limits,prep,kind)
     v01 = read_json(ROOT/"calibration_campaign"/"release_v01.json")
     v03 = read_json(ROOT/"calibration_campaign"/"release_v03.json")
     v04 = read_json(ROOT/"calibration_campaign"/"release_v04.json")
@@ -1061,8 +1066,11 @@ def _config_signature(settings,limits,prep,kind,currents):
     reference_in_mode=settings.mode not in ("fast","verification","scurves")
     if reference_in_mode and not plan.historical_fixed(limits):
         options["reference"] = dict(plan.signature(),grid=plan.codes,trims=plan.trims)
-    if (settings.legacy_protocol or settings.resume_v04) and v05 and code==v05["campaign_code"]:
-        code=v04["campaign_code"]
+    if historical is not None or settings.legacy_protocol or settings.resume_v04:
+        from .release import verify_release
+        verify_release(science_only=True)
+        code = v04["campaign_code"] if settings.legacy_protocol or settings.resume_v04 else v05["campaign_code"]
+        options.pop("nominal_bias_lsb")
     if settings.legacy_protocol and v04 and code==v04["campaign_code"]:
         code = v03["campaign_code"]
         if (not reference_in_mode or plan.historical_fixed(limits)) and not settings.experimental_delta_tiles:
@@ -1091,6 +1099,8 @@ def _new_campaign(root,settings,limits,prep,kind,physical,signature):
                masked=prep["masked"], active_pixels=[p for p in limits.pixels if p not in prep["masked"]],
                window_specs={k:asdict(s) for k,s in SPECS.items()},
                exposure_source=prep["document"]["exposure_source"],
+               hardware_profile=prep.get("hardware_profile"),
+               nominal_bias_lsb=settings.nominal_bias,
                approximate_current_unit="bias_code_plus_nominal_nA_no_traceable_calibration")
     write_json(path/"metadata"/"campaign.json",doc)
     inputs = path/"metadata"/"luts"
@@ -1104,7 +1114,9 @@ def _new_campaign(root,settings,limits,prep,kind,physical,signature):
     write_json(path/"metadata"/"protocol.json",{
         "settings":prep["document"], "pulses":prep["pulses"],
         "nominal_pulses":prep["nominal_n"], "threshold_settling_s":settings.threshold_settling_s,
-        "lut_sha256":_lut_hashes(prep), "target_policy":"600 NUM16 pilot, frozen across currents",
+        "lut_sha256":_lut_hashes(prep),
+        "target_policy":f"{settings.nominal_bias} NUM16 pilot, frozen across currents",
+        "reference_bias":settings.nominal_bias,
         "auto_policy":"maximum positive coverage; fewer saturated; larger code reserve; closest nominal; code",
         "current_policy":"hits at 2 mV, coverage, RMSE, edge codes, saturation, median width, bias code",
         "features":doc["threshold_estimator"], "schema":SCHEMA})
@@ -1139,10 +1151,16 @@ def execute(mode, *, config=None, backend=None, limits=None, currents=CURRENTS,
     kind = backend.kind if backend is not None else "hardware"
     with lock(root/".campaign.lock"):
         found = read_campaigns(root)
+        historical = None
         if resume_from:
             original = next((doc for p,doc in found if p == selected),None)
             if original is None:
                 raise FileNotFoundError(f"Нет кампании {selected}")
+            if original.get("source") != kind or original.get("mode") != mode:
+                raise ValueError("Для продолжения нужны исходный аппаратный источник и режим кампании")
+            version = original.get("software_version") or "v01"
+            if version in ("v01","v02","v03","v04","v05"):
+                historical = version
             if original.get("software_version") in (None,"v01","v02"):
                 settings = legacy_settings(settings)
             else:
@@ -1161,9 +1179,25 @@ def execute(mode, *, config=None, backend=None, limits=None, currents=CURRENTS,
                         restored["resume_v04"]=True
                 restored["scurve_amplitudes_mv"]=tuple(options.get("scurve_amplitudes_mv",(20,40,80)))
                 settings=replace(settings,**restored)
+            original_config = original["config"]
+            restored = {name: original_config[name] for name in (
+                "chip_id","single_comparator","campaign_id","exposure_s","threshold_settling_s",
+                "fast_repeats","full_repeats","verification_repeats","reference_policy",
+            ) if name in original_config}
+            restored["nominal_bias_lsb"] = original_config.get("nominal_bias_lsb",HISTORICAL_BIAS_LSB)
+            settings = replace(settings, **restored)
         settings.validate()
         prepared = prepare(settings,limits)
-        physical,signature = _config_signature(settings,limits,prepared,kind,currents)
+        profile = getattr(backend,"hardware_profile",None)
+        if profile:
+            if profile.get("shutter_us") != settings.exposure_us:
+                raise ValueError("Экспозиция backend расходится с настройками научной кампании")
+            prepared["hardware_profile"] = profile
+            if not historical or kind != "hardware":
+                prepared["hardware_signature"] = backend.hardware_signature
+            prepared["document"]["exposure_source"] = profile["exposure_source"]
+            prepared["document"]["hardware_profile"] = profile
+        physical,signature = _config_signature(settings,limits,prepared,kind,currents,historical=historical)
         resumed = [(p,d) for p,d in found if d["signature"]==signature and d["analysis_status"]!="complete"]
         if resume_from:
             resumed = [(p,d) for p,d in resumed if p == selected]
@@ -1217,6 +1251,8 @@ def execute(mode, *, config=None, backend=None, limits=None, currents=CURRENTS,
             doc["process_host"] = socket.gethostname()
             doc["process_started_utc"] = utc()
             doc["execution_session"] = fresh_id()
+            if profile:
+                doc.setdefault("hardware_sessions",{})[doc["execution_session"]] = profile
             write_json(metadata,doc)
             if monitor is not None and settings.enable_live_gui:
                 try:
@@ -1236,7 +1272,8 @@ def execute(mode, *, config=None, backend=None, limits=None, currents=CURRENTS,
                             raise FileNotFoundError("Нет завершенных совместимых эталонов: "
                                                     + ", ".join(missing) + ". Полный скан по require не запущен.")
                         references_only = not missing and mode in ("full_single","full_all")
-                native_lock = (lock(ROOT/"results"/".calibration-stand.lock")
+                from .hardware_owner import physical_owner
+                native_lock = (physical_owner(legacy=True)
                                if backend is None and not references_only else nullcontext())
                 instrument_context = (nullcontext(backend or SimpleNamespace(kind=kind)) if references_only
                                       else backend_context(prepared,settings,limits,backend))

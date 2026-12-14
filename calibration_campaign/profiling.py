@@ -9,14 +9,15 @@ import numpy as np
 
 from comparator_characterization.injection import build_injection_groups
 
-from .backend import Emulator, open_stand
+from .backend import Emulator, backend_context, open_stand
+from .hardware_owner import physical_owner
 from .offline import analyze_saved
-from .settings import Limits, ROOT, prepare, result_root
-from .storage import Store, fresh_id, lock, write_json
+from .settings import Limits, prepare, result_root
+from .storage import Store, fresh_id, write_json
 from .telemetry import Profiler
 
 
-def profile(settings, *, hardware=False, samples=100, tcp_nodelay=False, analysis_source=None):
+def profile(settings, *, hardware=False, samples=100, tcp_nodelay=False, analysis_source=None, backend=None):
     settings.validate()
     if not 1 <= samples <= 10000:
         raise ValueError("--samples: допустимо 1-10000 кадров на серию")
@@ -37,15 +38,23 @@ def profile(settings, *, hardware=False, samples=100, tcp_nodelay=False, analysi
     stats = Profiler()
     stats.group = "session"
     path = destination/"profiling.sqlite"
-    stand = (open_stand(prepared,settings,limits,profiler=stats,tcp_nodelay=tcp_nodelay)
-             if hardware else nullcontext(Emulator(prepared,settings,limits)))
-    guard = lock(ROOT/"results"/".calibration-stand.lock") if hardware else nullcontext()
+    if backend is not None:
+        if backend.hardware_profile["shutter_us"] != settings.exposure_us:
+            raise ValueError("Экспозиция profiling расходится с настройками backend")
+        stand = backend.open(prepared, settings, limits, profiler=stats, tcp_nodelay=tcp_nodelay)
+    elif hardware:
+        stand = open_stand(prepared,settings,limits,profiler=stats,tcp_nodelay=tcp_nodelay)
+    else:
+        stand = nullcontext(Emulator(prepared,settings,limits))
+    guard = physical_owner(legacy=True) if hardware and backend is None else nullcontext()
     groups = ("fixed_full","fixed_32","fixed_8","vary_g","vary_num",
               "vary_current","vary_comparator","noise_signal","vary_tiles")
-    report = dict(backend="hardware" if hardware else "emulator",
+    report = dict(backend=backend.kind if backend is not None else "hardware" if hardware else "emulator",
                   samples_per_series=samples,tcp_nodelay=tcp_nodelay,
                   differential_tiles=settings.experimental_delta_tiles,
-                  exposure_nominal_s=settings.exposure_s)
+                  exposure_nominal_s=settings.exposure_s,
+                  nominal_bias_lsb=settings.nominal_bias,
+                  hardware_profile=None if backend is None else backend.hardware_profile)
     try:
         with guard, stand as instrument, Store(path,profiler=stats) as db:
             for series in groups:
@@ -66,7 +75,8 @@ def profile(settings, *, hardware=False, samples=100, tcp_nodelay=False, analysi
                     elif series == "vary_num":
                         trim = other_trim if j%2 else base_trim
                     elif series == "vary_current":
-                        mode = ("CMP_B",600 if j%2 else 100)
+                        baseline = settings.nominal_bias
+                        mode = ("CMP_B",baseline if j%2 else (100 if baseline!=100 else 200))
                     elif series == "vary_comparator":
                         mode = (("CMP_B","CMP_C","CMP_D")[j%3],100)
                     elif series == "noise_signal" and j%2:

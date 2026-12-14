@@ -1,0 +1,22 @@
+{
+  "checksums_passed": 30,
+  "windows_v205_exe_sha256": "3a9d73a0a4954e65b2527376626215da9694ca8573b49e551372fa207f915186",
+  "server_containers": [
+    {
+      "version": "2.00",
+      "server_sha256": "def3bab8dbb4705d89a507d72965c7898d7e412885770a0f2a656601d92e02d7",
+      "rootfs_sha256": "0646f13b4e5e8fd7690b1822dc1472b96710464a7c5bea158f70bac124e3975b",
+      "advertizer_sha256": "14e3ebc38c2b3974bad07c2a836c7ce42944922bf04325bf1cc66760c7a6d628",
+      "spidev_sha256": "4816ae4a8121789f1be0481c8eef7153f405fbc7a258d9bac664e702929f4e79",
+      "spidev_options": "# Set SPIDEV buffer to 8192 bytes to support MGPD multiplexor\noptions spidev bufsiz=8192"
+    },
+    {
+      "version": "2.01",
+      "server_sha256": "2914193794b898578a70716b9debcea6a7e8432ea0098d50217de862cfecff5b",
+      "rootfs_sha256": "e47e9cae2968f3bddc5a6eea50857d0726c4f4b1dbbdebbe47aa85e8e7d65922",
+      "advertizer_sha256": "14e3ebc38c2b3974bad07c2a836c7ce42944922bf04325bf1cc66760c7a6d628",
+      "spidev_sha256": "4816ae4a8121789f1be0481c8eef7153f405fbc7a258d9bac664e702929f4e79",
+      "spidev_options": "# Set SPIDEV buffer to 8192 bytes to support MGPD multiplexor\noptions spidev bufsiz=8192"
+    }
+  ]
+}

@@ -1,0 +1,11 @@
+{
+  "mode": "DIRECT_COMPAT",
+  "clocks": {
+    "configure": 25,
+    "exposure": 25,
+    "readout": 25,
+    "standby": 100,
+    "sclk": {"registers": 5, "config": 5, "fifo": 5}
+  },
+  "points": [{"label": "clock-candidate-background", "stimulus": false}]
+}

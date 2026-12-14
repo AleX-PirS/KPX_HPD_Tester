@@ -385,4 +385,6 @@ class Emulator:
 def backend_context(prepared, settings, limits, backend=None):
     if backend is None:
         return open_stand(prepared, settings, limits)
+    if callable(getattr(backend,"open",None)):
+        return backend.open(prepared,settings,limits)
     return nullcontext(backend)

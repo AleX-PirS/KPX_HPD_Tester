@@ -1,0 +1,335 @@
+Config pack / counter unpack
+VA 0x403dd0-0x403f30
+  403dd0:	41 57                	push   r15
+  403dd2:	41 56                	push   r14
+  403dd4:	41 55                	push   r13
+  403dd6:	41 54                	push   r12
+  403dd8:	55                   	push   rbp
+  403dd9:	57                   	push   rdi
+  403dda:	56                   	push   rsi
+  403ddb:	53                   	push   rbx
+  403ddc:	48 83 ec 28          	sub    rsp,0x28
+  403de0:	8b bc 24 90 00 00 00 	mov    edi,DWORD PTR [rsp+0x90]
+  403de7:	41 89 fe             	mov    r14d,edi
+  403dea:	4d 89 cc             	mov    r12,r9
+  403ded:	41 c1 e6 05          	shl    r14d,0x5
+  403df1:	85 ff                	test   edi,edi
+  403df3:	0f 8e a8 00 00 00    	jle    0x403ea1
+  403df9:	41 f7 d0             	not    r8d
+  403dfc:	4d 8b 11             	mov    r10,QWORD PTR [r9]
+  403dff:	45 31 ff             	xor    r15d,r15d
+  403e02:	45 31 ed             	xor    r13d,r13d
+  403e05:	43 8d 04 30          	lea    eax,[r8+r14*1]
+  403e09:	44 0f af f2          	imul   r14d,edx
+  403e0d:	bd 07 00 00 00       	mov    ebp,0x7
+  403e12:	41 01 c6             	add    r14d,eax
+  403e15:	eb 55                	jmp    0x403e6c
+  403e17:	66 0f 1f 84 00 00 00 	nop    WORD PTR [rax+rax*1+0x0]
+  403e1e:	00 00
+  403e20:	45 0f be 42 0b       	movsx  r8d,BYTE PTR [r10+0xb]
+  403e25:	4c 89 e1             	mov    rcx,r12
+  403e28:	41 8b 52 04          	mov    edx,DWORD PTR [r10+0x4]
+  403e2c:	41 c1 e8 1f          	shr    r8d,0x1f
+  403e30:	83 c2 01             	add    edx,0x1
+  403e33:	ff 15 bb 9b 12 00    	call   QWORD PTR [rip+0x129bbb]        # 0x52d9f4 <_ZN10QByteArray11reallocDataEj6QFlagsIN10QArrayData16AllocationOptionEE>
+  403e39:	4d 8b 14 24          	mov    r10,QWORD PTR [r12]
+  403e3d:	41 3b 5a 04          	cmp    ebx,DWORD PTR [r10+0x4]
+  403e41:	7d 1c                	jge    0x403e5f
+  403e43:	48 63 db             	movsxd rbx,ebx
+  403e46:	89 f1                	mov    ecx,esi
+  403e48:	4c 01 d3             	add    rbx,r10
+  403e4b:	49 03 5a 10          	add    rbx,QWORD PTR [r10+0x10]
+  403e4f:	0f be 03             	movsx  eax,BYTE PTR [rbx]
+  403e52:	d3 f8                	sar    eax,cl
+  403e54:	44 89 f9             	mov    ecx,r15d
+  403e57:	83 e0 01             	and    eax,0x1
+  403e5a:	d3 e0                	shl    eax,cl
+  403e5c:	41 09 c5             	or     r13d,eax
+  403e5f:	41 83 c7 01          	add    r15d,0x1
+  403e63:	41 83 ee 20          	sub    r14d,0x20
+  403e67:	44 39 ff             	cmp    edi,r15d
+  403e6a:	74 38                	je     0x403ea4
+  403e6c:	45 85 f6             	test   r14d,r14d
+  403e6f:	44 89 f2             	mov    edx,r14d
+  403e72:	89 ee                	mov    esi,ebp
+  403e74:	41 8d 5e 07          	lea    ebx,[r14+0x7]
+  403e78:	41 0f 49 de          	cmovns ebx,r14d
+  403e7c:	c1 fa 1f             	sar    edx,0x1f
+  403e7f:	c1 ea 1d             	shr    edx,0x1d
+  403e82:	41 8d 04 16          	lea    eax,[r14+rdx*1]
+  403e86:	c1 fb 03             	sar    ebx,0x3
+  403e89:	83 e0 07             	and    eax,0x7
+  403e8c:	29 d0                	sub    eax,edx
+  403e8e:	29 c6                	sub    esi,eax
+  403e90:	41 8b 02             	mov    eax,DWORD PTR [r10]
+  403e93:	83 f8 01             	cmp    eax,0x1
+  403e96:	77 88                	ja     0x403e20
+  403e98:	49 83 7a 10 18       	cmp    QWORD PTR [r10+0x10],0x18
+  403e9d:	75 81                	jne    0x403e20
+  403e9f:	eb 9c                	jmp    0x403e3d
+  403ea1:	45 31 ed             	xor    r13d,r13d
+  403ea4:	44 89 e8             	mov    eax,r13d
+  403ea7:	48 83 c4 28          	add    rsp,0x28
+  403eab:	5b                   	pop    rbx
+  403eac:	5e                   	pop    rsi
+  403ead:	5f                   	pop    rdi
+  403eae:	5d                   	pop    rbp
+  403eaf:	41 5c                	pop    r12
+  403eb1:	41 5d                	pop    r13
+  403eb3:	41 5e                	pop    r14
+  403eb5:	41 5f                	pop    r15
+  403eb7:	c3                   	ret
+  403eb8:	0f 1f 84 00 00 00 00 	nop    DWORD PTR [rax+rax*1+0x0]
+  403ebf:	00
+  403ec0:	89 d0                	mov    eax,edx
+  403ec2:	c3                   	ret
+  403ec3:	90                   	nop
+  403ec4:	66 90                	xchg   ax,ax
+  403ec6:	66 2e 0f 1f 84 00 00 	cs nop WORD PTR [rax+rax*1+0x0]
+  403ecd:	00 00 00
+  403ed0:	41 57                	push   r15
+  403ed2:	41 56                	push   r14
+  403ed4:	41 55                	push   r13
+  403ed6:	41 54                	push   r12
+  403ed8:	55                   	push   rbp
+  403ed9:	57                   	push   rdi
+  403eda:	56                   	push   rsi
+  403edb:	53                   	push   rbx
+  403edc:	48 83 ec 48          	sub    rsp,0x48
+  403ee0:	48 89 d3             	mov    rbx,rdx
+  403ee3:	4c 89 84 24 a0 00 00 	mov    QWORD PTR [rsp+0xa0],r8
+  403eea:	00
+  403eeb:	4c 89 c1             	mov    rcx,r8
+  403eee:	ff 15 18 9b 12 00    	call   QWORD PTR [rip+0x129b18]        # 0x52da0c <_ZN10QByteArray5clearEv>
+  403ef4:	48 8b 2d f9 9a 12 00 	mov    rbp,QWORD PTR [rip+0x129af9]        # 0x52d9f4 <_ZN10QByteArray11reallocDataEj6QFlagsIN10QArrayData16AllocationOptionEE>
+  403efb:	48 8d 43 40          	lea    rax,[rbx+0x40]
+  403eff:	48 89 44 24 30       	mov    QWORD PTR [rsp+0x30],rax
+  403f04:	48 8d 83 40 40 00 00 	lea    rax,[rbx+0x4040]
+  403f0b:	48 89 44 24 38       	mov    QWORD PTR [rsp+0x38],rax
+  403f10:	49 89 ee             	mov    r14,rbp
+  403f13:	49 89 ed             	mov    r13,rbp
+  403f16:	49 89 ec             	mov    r12,rbp
+  403f19:	c7 44 24 2c 1f 00 00 	mov    DWORD PTR [rsp+0x2c],0x1f
+  403f20:	00
+  403f21:	4c 8b 7c 24 30       	mov    r15,QWORD PTR [rsp+0x30]
+  403f26:	31 db                	xor    ebx,ebx
+  403f28:	31 f6                	xor    esi,esi
+  403f2a:	4c 89 ff             	mov    rdi,r15
+  403f2d:	e9 f3 00 00 00       	jmp    0x404025
+
+
+SPI command template
+VA 0x4051fd-0x405259
+  405203:	49 8b 01             	mov    rax,QWORD PTR [r9]
+  405206:	48 89 8c 24 e0 00 00 	mov    QWORD PTR [rsp+0xe0],rcx
+  40520d:	00
+  40520e:	4d 89 cf             	mov    r15,r9
+  405211:	89 d3                	mov    ebx,edx
+  405213:	44 89 c6             	mov    esi,r8d
+  405216:	48 8d 0d 7b 14 0e 00 	lea    rcx,[rip+0xe147b]        # 0x4e6698 b'SPI %1 CMD %2 ADDR %3 SIZE %4 FRQ %5 MHz\r\n'
+  40521d:	ba 2a 00 00 00       	mov    edx,0x2a
+  405222:	44 8b 60 04          	mov    r12d,DWORD PTR [rax+0x4]
+  405226:	ff 15 c8 8a 12 00    	call   QWORD PTR [rip+0x128ac8]        # 0x52dcf4 <_ZN7QString16fromAscii_helperEPKci>
+  40522c:	8b bc 24 00 01 00 00 	mov    edi,DWORD PTR [rsp+0x100]
+  405233:	4c 8d 6c 24 50       	lea    r13,[rsp+0x50]
+  405238:	48 89 44 24 48       	mov    QWORD PTR [rsp+0x48],rax
+  40523d:	48 8d 15 45 14 0e 00 	lea    rdx,[rip+0xe1445]        # 0x4e6689 b'READ'
+  405244:	4c 89 e9             	mov    rcx,r13
+  405247:	48 8d 05 40 14 0e 00 	lea    rax,[rip+0xe1440]        # 0x4e668e b'WRITE'
+  40524e:	85 ff                	test   edi,edi
+  405250:	48 0f 45 d0          	cmovne rdx,rax
+  405254:	e8 b7 3b 0c 00       	call   0x4c8e10
+  405259:	48 8d 44 24 48       	lea    rax,[rsp+0x48]
+
+
+Timed GPIO shutter template
+VA 0x404a48-0x404ab0
+  404a4a:	ba 1d 00 00 00       	mov    edx,0x1d
+  404a4f:	48 8d 74 24 40       	lea    rsi,[rsp+0x40]
+  404a54:	49 89 cc             	mov    r12,rcx
+  404a57:	48 8d 0d 03 1b 0e 00 	lea    rcx,[rip+0xe1b03]        # 0x4e6561 b'SET_PINS SHUTTER %1 TIME %2\r\n'
+  404a5e:	41 ff d5             	call   r13
+  404a61:	45 31 c0             	xor    r8d,r8d
+  404a64:	ba 20 00 00 00       	mov    edx,0x20
+  404a69:	85 db                	test   ebx,ebx
+  404a6b:	48 8d 5c 24 38       	lea    rbx,[rsp+0x38]
+  404a70:	41 0f 94 c0          	sete   r8b
+  404a74:	48 89 f1             	mov    rcx,rsi
+  404a77:	66 89 54 24 28       	mov    WORD PTR [rsp+0x28],dx
+  404a7c:	48 89 44 24 38       	mov    QWORD PTR [rsp+0x38],rax
+  404a81:	45 31 c9             	xor    r9d,r9d
+  404a84:	48 89 da             	mov    rdx,rbx
+  404a87:	48 8b 2d d6 95 12 00 	mov    rbp,QWORD PTR [rip+0x1295d6]        # 0x52e064 <_ZNK7QString3argExii5QChar>
+  404a8e:	c7 44 24 20 0a 00 00 	mov    DWORD PTR [rsp+0x20],0xa
+  404a95:	00
+  404a96:	ff d5                	call   rbp
+  404a98:	48 8d 7c 24 30       	lea    rdi,[rsp+0x30]
+  404a9d:	b8 20 00 00 00       	mov    eax,0x20
+  404aa2:	c7 44 24 20 0a 00 00 	mov    DWORD PTR [rsp+0x20],0xa
+  404aa9:	00
+  404aaa:	45 31 c9             	xor    r9d,r9d
+  404aad:	66 89 44 24 28       	mov    WORD PTR [rsp+0x28],ax
+
+
+Readout count-ready mask
+VA 0x40caa0-0x40cab3
+  40caa0:	83 f8 02             	cmp    eax,0x2
+  40caa3:	41 b8 15 00 00 00    	mov    r8d,0x15
+  40caa9:	0f 84 ae fe ff ff    	je     0x40c95d
+  40caaf:	48 8d 6c 24 48       	lea    rbp,[rsp+0x48]
+
+
+Cfg wait and four-byte append
+VA 0x40a366-0x40a3f2
+  40a366:	41 b9 15 00 00 00    	mov    r9d,0x15
+  40a36c:	48 89 f1             	mov    rcx,rsi
+  40a36f:	41 b8 3f 00 00 00    	mov    r8d,0x3f
+  40a375:	ba 10 00 00 00       	mov    edx,0x10
+  40a37a:	e8 b1 b9 ff ff       	call   0x405d30
+  40a37f:	84 c0                	test   al,al
+  40a381:	0f 85 93 00 00 00    	jne    0x40a41a
+  40a387:	48 8d 15 52 cb 0d 00 	lea    rdx,[rip+0xdcb52]        # 0x4e6ee0 b'ERROR: wait for BUffers STATUS==EMPTY.\r\n'
+  40a38e:	48 89 e9             	mov    rcx,rbp
+  40a391:	e8 7a ea 0b 00       	call   0x4c8e10
+  40a396:	48 89 ea             	mov    rdx,rbp
+  40a399:	48 89 f1             	mov    rcx,rsi
+  40a39c:	e8 8f 5f 08 00       	call   0x490330
+  40a3a1:	e9 49 ff ff ff       	jmp    0x40a2ef
+  40a3a6:	e9 7c ff ff ff       	jmp    0x40a327
+  40a3ab:	ff 15 5b 36 12 00    	call   QWORD PTR [rip+0x12365b]        # 0x52da0c <_ZN10QByteArray5clearEv>
+  40a3b1:	4d 89 f0             	mov    r8,r14
+  40a3b4:	4c 89 e2             	mov    rdx,r12
+  40a3b7:	48 89 f1             	mov    rcx,rsi
+  40a3ba:	e8 11 9b ff ff       	call   0x403ed0
+  40a3bf:	ba 0d 00 00 00       	mov    edx,0xd
+  40a3c4:	4c 89 f1             	mov    rcx,r14
+  40a3c7:	48 8b 1d 5e 36 12 00 	mov    rbx,QWORD PTR [rip+0x12365e]        # 0x52da2c <_ZN10QByteArray6appendEc>
+  40a3ce:	ff d3                	call   rbx
+  40a3d0:	ba 90 ff ff ff       	mov    edx,0xffffff90
+  40a3d5:	4c 89 f1             	mov    rcx,r14
+  40a3d8:	ff d3                	call   rbx
+  40a3da:	ba 0d 00 00 00       	mov    edx,0xd
+  40a3df:	4c 89 f1             	mov    rcx,r14
+  40a3e2:	ff d3                	call   rbx
+  40a3e4:	ba 90 ff ff ff       	mov    edx,0xffffff90
+  40a3e9:	4c 89 f1             	mov    rcx,r14
+  40a3ec:	ff d3                	call   rbx
+  40a3ee:	e9 94 fe ff ff       	jmp    0x40a287
+
+
+Auto shutter, wait and Qt signal
+VA 0x40d621-0x40d680
+  40d623:	e8 e8 b7 0b 00       	call   0x4c8e10
+  40d628:	48 89 f2             	mov    rdx,rsi
+  40d62b:	48 89 d9             	mov    rcx,rbx
+  40d62e:	e8 fd 2c 08 00       	call   0x490330
+  40d633:	e9 47 fb ff ff       	jmp    0x40d17f
+  40d638:	4c 69 83 80 81 00 00 	imul   r8,QWORD PTR [rbx+0x8180],0x3e8
+  40d63f:	e8 03 00 00
+  40d643:	ba 01 00 00 00       	mov    edx,0x1
+  40d648:	48 89 d9             	mov    rcx,rbx
+  40d64b:	e8 e0 73 ff ff       	call   0x404a30
+  40d650:	8b 8b 80 81 00 00    	mov    ecx,DWORD PTR [rbx+0x8180]
+  40d656:	ff 15 28 07 12 00    	call   QWORD PTR [rip+0x120728]        # 0x52dd84 <_ZN7QThread6usleepEm>
+  40d65c:	48 89 d9             	mov    rcx,rbx
+  40d65f:	e8 2c 2b 08 00       	call   0x490190
+  40d664:	e9 bb f5 ff ff       	jmp    0x40cc24
+  40d669:	48 8d 15 f0 9f 0d 00 	lea    rdx,[rip+0xd9ff0]        # 0x4e7660
+  40d670:	48 89 f1             	mov    rcx,rsi
+  40d673:	e8 98 b7 0b 00       	call   0x4c8e10
+  40d678:	48 89 f2             	mov    rdx,rsi
+  40d67b:	48 89 d9             	mov    rcx,rbx
+  40d67e:	e8 ad 2c 08 00       	call   0x490330
+
+
+GUI start helper and 50 ms
+VA 0x418470-0x4184c5
+  418470:	56                   	push   rsi
+  418471:	53                   	push   rbx
+  418472:	48 83 ec 28          	sub    rsp,0x28
+  418476:	31 d2                	xor    edx,edx
+  418478:	48 8b 35 05 69 11 00 	mov    rsi,QWORD PTR [rip+0x116905]        # 0x52ed84 <_ZN9QCheckBox13setCheckStateEN2Qt10CheckStateE>
+  41847f:	48 8b 41 30          	mov    rax,QWORD PTR [rcx+0x30]
+  418483:	48 89 cb             	mov    rbx,rcx
+  418486:	48 8b 48 30          	mov    rcx,QWORD PTR [rax+0x30]
+  41848a:	ff d6                	call   rsi
+  41848c:	48 8b 43 30          	mov    rax,QWORD PTR [rbx+0x30]
+  418490:	31 d2                	xor    edx,edx
+  418492:	48 8b 88 90 00 00 00 	mov    rcx,QWORD PTR [rax+0x90]
+  418499:	ff d6                	call   rsi
+  41849b:	45 31 c9             	xor    r9d,r9d
+  41849e:	45 31 c0             	xor    r8d,r8d
+  4184a1:	31 d2                	xor    edx,edx
+  4184a3:	48 89 d9             	mov    rcx,rbx
+  4184a6:	e8 15 f8 ff ff       	call   0x417cc0
+  4184ab:	b9 32 00 00 00       	mov    ecx,0x32
+  4184b0:	ff 15 c6 58 11 00    	call   QWORD PTR [rip+0x1158c6]        # 0x52dd7c <_ZN7QThread6msleepEm>
+  4184b6:	48 89 d9             	mov    rcx,rbx
+  4184b9:	48 83 c4 28          	add    rsp,0x28
+  4184bd:	5b                   	pop    rbx
+  4184be:	5e                   	pop    rsi
+  4184bf:	e9 2c 97 07 00       	jmp    0x491bf0
+  4184c4:	66 90                	xchg   ax,ax
+
+
+GET_SHOT config call and 500 ms
+VA 0x4271e5-0x427265
+  4271e5:	e8 86 18 ff ff       	call   0x418a70
+  4271ea:	84 c0                	test   al,al
+  4271ec:	0f 84 d3 01 00 00    	je     0x4273c5
+  4271f2:	83 bc 24 68 41 00 00 	cmp    DWORD PTR [rsp+0x4168],0xffffffff
+  4271f9:	ff
+  4271fa:	48 8d bc 24 e8 41 00 	lea    rdi,[rsp+0x41e8]
+  427201:	00
+  427202:	0f 85 fb fb ff ff    	jne    0x426e03
+  427208:	83 bc 24 6c 41 00 00 	cmp    DWORD PTR [rsp+0x416c],0xffffffff
+  42720f:	ff
+  427210:	0f 85 ed fb ff ff    	jne    0x426e03
+  427216:	c6 83 88 41 00 00 01 	mov    BYTE PTR [rbx+0x4188],0x1
+  42721d:	48 8d 94 24 70 41 00 	lea    rdx,[rsp+0x4170]
+  427224:	00
+  427225:	48 8d 4b 68          	lea    rcx,[rbx+0x68]
+  427229:	e8 22 ea 09 00       	call   0x4c5c50
+  42722e:	48 8b 43 30          	mov    rax,QWORD PTR [rbx+0x30]
+  427232:	ba 01 00 00 00       	mov    edx,0x1
+  427237:	48 8b 88 60 03 00 00 	mov    rcx,QWORD PTR [rax+0x360]
+  42723e:	ff 15 f8 77 10 00    	call   QWORD PTR [rip+0x1077f8]        # 0x52ea3c <_ZN15QAbstractButton10setCheckedEb>
+  427244:	48 89 d9             	mov    rcx,rbx
+  427247:	e8 14 ed fe ff       	call   0x415f60
+  42724c:	b9 f4 01 00 00       	mov    ecx,0x1f4
+  427251:	ff 15 25 6b 10 00    	call   QWORD PTR [rip+0x106b25]        # 0x52dd7c <_ZN7QThread6msleepEm>
+  427257:	48 89 d9             	mov    rcx,rbx
+  42725a:	e8 11 12 ff ff       	call   0x418470
+  42725f:	e9 97 fb ff ff       	jmp    0x426dfb
+  427264:	48 8d bc 24 80 00 00 	lea    rdi,[rsp+0x80]
+
+
+GET_SHOT callback actual response
+VA 0x4287ec-0x428860
+  4287f0:	48 89 d9             	mov    rcx,rbx
+  4287f3:	48 8d 15 65 72 0c 00 	lea    rdx,[rip+0xc7265]        # 0x4efa5f b'GET_SHOT OK'
+  4287fa:	ff 15 ec 54 10 00    	call   QWORD PTR [rip+0x1054ec]        # 0x52dcec <_ZN7QString15fromUtf8_helperEPKci>
+  428800:	48 89 da             	mov    rdx,rbx
+  428803:	48 89 f9             	mov    rcx,rdi
+  428806:	ff 15 e8 52 10 00    	call   QWORD PTR [rip+0x1052e8]        # 0x52daf4 <_ZN11QTextStreamlsERK7QString>
+  42880c:	48 8b 4c 24 38       	mov    rcx,QWORD PTR [rsp+0x38]
+  428811:	8b 01                	mov    eax,DWORD PTR [rcx]
+  428813:	85 c0                	test   eax,eax
+  428815:	0f 84 55 01 00 00    	je     0x428970
+  42881b:	83 f8 ff             	cmp    eax,0xffffffff
+  42881e:	74 0f                	je     0x42882f
+  428820:	f0 83 29 01          	lock sub DWORD PTR [rcx],0x1
+  428824:	48 8b 4c 24 38       	mov    rcx,QWORD PTR [rsp+0x38]
+  428829:	0f 84 41 01 00 00    	je     0x428970
+  42882f:	48 8b 4c 24 30       	mov    rcx,QWORD PTR [rsp+0x30]
+  428834:	80 79 20 00          	cmp    BYTE PTR [rcx+0x20],0x0
+  428838:	0f 85 52 01 00 00    	jne    0x428990
+  42883e:	48 89 f1             	mov    rcx,rsi
+  428841:	ff 15 ad 53 10 00    	call   QWORD PTR [rip+0x1053ad]        # 0x52dbf4 <_ZN6QDebugD1Ev>
+  428847:	48 8d 15 37 70 0c 00 	lea    rdx,[rip+0xc7037]        # 0x4ef885
+  42884e:	48 89 e9             	mov    rcx,rbp
+  428851:	ff 15 1d 56 10 00    	call   QWORD PTR [rip+0x10561d]        # 0x52de74 <_ZN9QIODevice5writeEPKc>
+  428857:	48 89 e9             	mov    rcx,rbp
+  42885a:	ff 15 74 5f 10 00    	call   QWORD PTR [rip+0x105f74]        # 0x52e7d4 <_ZN15QAbstractSocket5flushEv>
+  428860:	90                   	nop
+

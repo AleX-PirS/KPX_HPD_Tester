@@ -1,0 +1,303 @@
+{
+  "nested_intervals_not_additive": true,
+  "operations": {
+    "delay:500ms": {
+      "count": 102,
+      "failures": 0,
+      "received_bytes": 0,
+      "seconds": 8.806100277070072e-05,
+      "sent_bytes": 0
+    },
+    "delay:50ms": {
+      "count": 102,
+      "failures": 0,
+      "received_bytes": 0,
+      "seconds": 5.7108999499178026e-05,
+      "sent_bytes": 0
+    },
+    "delay:shutter": {
+      "count": 102,
+      "failures": 0,
+      "received_bytes": 0,
+      "seconds": 0.0001391240020893747,
+      "sent_bytes": 0
+    },
+    "fsm:after_stock_config_apply": {
+      "count": 107,
+      "failures": 0,
+      "received_bytes": 0,
+      "seconds": 0.03079903199977707,
+      "sent_bytes": 0
+    },
+    "fsm:after_stock_init_finish_clear": {
+      "count": 107,
+      "failures": 0,
+      "received_bytes": 0,
+      "seconds": 0.02782199499915805,
+      "sent_bytes": 0
+    },
+    "fsm:after_stock_init_finish_set": {
+      "count": 107,
+      "failures": 0,
+      "received_bytes": 0,
+      "seconds": 0.03146230599941191,
+      "sent_bytes": 0
+    },
+    "fsm:after_stock_reset": {
+      "count": 107,
+      "failures": 0,
+      "received_bytes": 0,
+      "seconds": 0.027691341999343422,
+      "sent_bytes": 0
+    },
+    "fsm:analog_idle": {
+      "count": 271,
+      "failures": 0,
+      "received_bytes": 0,
+      "seconds": 0.10315938700250626,
+      "sent_bytes": 0
+    },
+    "fsm:before_stock_config_enable": {
+      "count": 107,
+      "failures": 0,
+      "received_bytes": 0,
+      "seconds": 0.027072504000898334,
+      "sent_bytes": 0
+    },
+    "fsm:before_stock_reset": {
+      "count": 107,
+      "failures": 0,
+      "received_bytes": 0,
+      "seconds": 0.03159840499665734,
+      "sent_bytes": 0
+    },
+    "fsm:connect_idle": {
+      "count": 1,
+      "failures": 0,
+      "received_bytes": 0,
+      "seconds": 0.00021984599970892305,
+      "sent_bytes": 0
+    },
+    "fsm:new_data": {
+      "count": 102,
+      "failures": 0,
+      "received_bytes": 0,
+      "seconds": 0.02947722499993688,
+      "sent_bytes": 0
+    },
+    "fsm:post_readout": {
+      "count": 102,
+      "failures": 0,
+      "received_bytes": 0,
+      "seconds": 0.03178127300179767,
+      "sent_bytes": 0
+    },
+    "fsm:pre_shutter": {
+      "count": 102,
+      "failures": 0,
+      "received_bytes": 0,
+      "seconds": 0.027741012998831138,
+      "sent_bytes": 0
+    },
+    "fsm:readout_gate": {
+      "count": 102,
+      "failures": 0,
+      "received_bytes": 0,
+      "seconds": 0.011977026002568891,
+      "sent_bytes": 0
+    },
+    "fsm:stock_config_buffer_filled": {
+      "count": 107,
+      "failures": 0,
+      "received_bytes": 0,
+      "seconds": 0.037163790001159214,
+      "sent_bytes": 0
+    },
+    "fsm:stock_config_enable_before_payload": {
+      "count": 107,
+      "failures": 0,
+      "received_bytes": 0,
+      "seconds": 0.028406079000433238,
+      "sent_bytes": 0
+    },
+    "fsm:stock_reset_verified_before_dcr": {
+      "count": 107,
+      "failures": 0,
+      "received_bytes": 0,
+      "seconds": 0.029272323999975924,
+      "sent_bytes": 0
+    },
+    "journal:events.jsonl": {
+      "count": 1753,
+      "failures": 0,
+      "received_bytes": 0,
+      "seconds": 0.03194509300692516,
+      "sent_bytes": 0
+    },
+    "journal:points.jsonl": {
+      "count": 102,
+      "failures": 0,
+      "received_bytes": 0,
+      "seconds": 0.0043095270011690445,
+      "sent_bytes": 0
+    },
+    "journal:wire.jsonl": {
+      "count": 45766,
+      "failures": 0,
+      "received_bytes": 0,
+      "seconds": 0.626481041905663,
+      "sent_bytes": 0
+    },
+    "save:raw_frame": {
+      "count": 102,
+      "failures": 0,
+      "received_bytes": 0,
+      "seconds": 0.01830829300070036,
+      "sent_bytes": 0
+    },
+    "v05:scientific_settling": {
+      "count": 68,
+      "failures": 0,
+      "received_bytes": 0,
+      "seconds": 5.8367000292491866e-05,
+      "sent_bytes": 0
+    },
+    "v05:stand_acquire": {
+      "count": 102,
+      "failures": 0,
+      "received_bytes": 0,
+      "seconds": 4.316269711000132,
+      "sent_bytes": 0
+    },
+    "wire:CTRL": {
+      "count": 204,
+      "failures": 0,
+      "received_bytes": 3468,
+      "seconds": 0.02032056499410828,
+      "sent_bytes": 3468
+    },
+    "wire:GET_PINS": {
+      "count": 104,
+      "failures": 0,
+      "received_bytes": 5200,
+      "seconds": 0.008125128998017317,
+      "sent_bytes": 1040
+    },
+    "wire:I2C_SIZE_2": {
+      "count": 6300,
+      "failures": 0,
+      "received_bytes": 163800,
+      "seconds": 0.6317040150011053,
+      "sent_bytes": 176400
+    },
+    "wire:SHUTTER": {
+      "count": 102,
+      "failures": 0,
+      "received_bytes": 3468,
+      "seconds": 0.013663894000274013,
+      "sent_bytes": 3468
+    },
+    "wire:SPI_READ_CHIP_ID": {
+      "count": 3,
+      "failures": 0,
+      "received_bytes": 144,
+      "seconds": 0.0004198280003038235,
+      "sent_bytes": 132
+    },
+    "wire:SPI_READ_DCR": {
+      "count": 216,
+      "failures": 0,
+      "received_bytes": 12528,
+      "seconds": 0.0455401939989315,
+      "sent_bytes": 9504
+    },
+    "wire:SPI_READ_FIFO_HIGH": {
+      "count": 102,
+      "failures": 0,
+      "received_bytes": 213690,
+      "seconds": 0.06980358399914621,
+      "sent_bytes": 4794
+    },
+    "wire:SPI_READ_FIFO_LOW": {
+      "count": 102,
+      "failures": 0,
+      "received_bytes": 213690,
+      "seconds": 0.7643884980016082,
+      "sent_bytes": 4794
+    },
+    "wire:SPI_READ_FIFO_MID": {
+      "count": 102,
+      "failures": 0,
+      "received_bytes": 213690,
+      "seconds": 0.07268997999835847,
+      "sent_bytes": 4794
+    },
+    "wire:SPI_READ_ICR": {
+      "count": 3395,
+      "failures": 0,
+      "received_bytes": 149380,
+      "seconds": 0.4422301119811891,
+      "sent_bytes": 135800
+    },
+    "wire:SPI_READ_KIPIX": {
+      "count": 335,
+      "failures": 0,
+      "received_bytes": 35175,
+      "seconds": 0.05444545999489492,
+      "sent_bytes": 15075
+    },
+    "wire:SPI_READ_OMR": {
+      "count": 319,
+      "failures": 0,
+      "received_bytes": 14993,
+      "seconds": 0.03902985500099021,
+      "sent_bytes": 13079
+    },
+    "wire:SPI_WRITE_CFG": {
+      "count": 107,
+      "failures": 0,
+      "received_bytes": 5243,
+      "seconds": 0.3547449119973862,
+      "sent_bytes": 443943
+    },
+    "wire:SPI_WRITE_DCR": {
+      "count": 107,
+      "failures": 0,
+      "received_bytes": 4815,
+      "seconds": 0.011682040002597205,
+      "sent_bytes": 6313
+    },
+    "wire:SPI_WRITE_ICR": {
+      "count": 744,
+      "failures": 0,
+      "received_bytes": 30504,
+      "seconds": 0.09763488100270479,
+      "sent_bytes": 33480
+    },
+    "wire:SPI_WRITE_KIPIX_BYTE": {
+      "count": 71,
+      "failures": 0,
+      "received_bytes": 3266,
+      "seconds": 0.010261622996949882,
+      "sent_bytes": 3337
+    },
+    "wire:SPI_WRITE_OMR": {
+      "count": 107,
+      "failures": 0,
+      "received_bytes": 4494,
+      "seconds": 0.01533391099792425,
+      "sent_bytes": 5136
+    },
+    "wire:STATUS": {
+      "count": 3,
+      "failures": 0,
+      "received_bytes": 276,
+      "seconds": 0.0006150879994493152,
+      "sent_bytes": 24
+    }
+  },
+  "origin": "SIMULATED_BAGET",
+  "shots": 102,
+  "campaign_mode": "full_single_small_grid",
+  "clock_waits_advanced_without_sleep": true
+}

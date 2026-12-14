@@ -1,0 +1,11 @@
+{
+  "campaign_seconds": 84841.615,
+  "campaign_hours": 23.56711527777778,
+  "unattributed_seconds": 5801.546131490002,
+  "pooled_ols": {
+    "intercept_s": 1.0448261628646365,
+    "slope_s_per_pixel": 0.0001791367978066063,
+    "r_squared": 0.7498079924884108,
+    "groups": 54
+  }
+}

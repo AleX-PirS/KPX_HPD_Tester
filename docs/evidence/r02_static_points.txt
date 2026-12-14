@@ -1,0 +1,393 @@
+v2.00 ELF - GOODBYE flag and accepted-socket close
+VA 0x12000B254-0x12000B2D8
+12000b254: 2800d0df ld	$16, 40($fp)
+12000b258: 2800c3df ld	$3, 40($fp)
+12000b25c: 988082df ld	$2, -32616($gp)                  ; @120080000
+12000b260: 503d4564 daddiu	$5, $2, 15696                ; @120083d50 b'GOODBYE'
+12000b264: 25206000 move	$4, $3
+12000b268: 908082df ld	$2, -32624($gp)                  ; @12003b0d0 strstr
+12000b26c: 25c84000 move	$25, $2
+12000b270: 09f82003 jalr	$25
+12000b274: 00000000 nop
+12000b278: 4fff0216 bne	$16, $2, -704                   ; -> 12000afb8
+12000b27c: 00000000 nop
+12000b280: 408082df ld	$2, -32704($gp)                  ; @1200c0000
+12000b284: 01000324 addiu	$3, $zero, 1
+12000b288: d05343a0 sb	$3, 21456($2)
+12000b28c: 408082df ld	$2, -32704($gp)                  ; @1200c0000
+12000b290: d853428c lw	$2, 21464($2)
+12000b294: 25204000 move	$4, $2
+12000b298: 808182df ld	$2, -32384($gp)                  ; @120010ac0 __close,__libc_close,close
+12000b29c: 25c84000 move	$25, $2
+12000b2a0: 07161104 bal	22560                           ; -> 120010ac0
+12000b2a4: 00000000 nop
+12000b2a8: 408082df ld	$2, -32704($gp)                  ; @1200c0000
+12000b2ac: e053428c lw	$2, 21472($2)
+12000b2b0: 25204000 move	$4, $2
+12000b2b4: 808182df ld	$2, -32384($gp)                  ; @120010ac0 __close,__libc_close,close
+12000b2b8: 25c84000 move	$25, $2
+12000b2bc: 00161104 bal	22532                           ; -> 120010ac0
+12000b2c0: 00000000 nop
+12000b2c4: 408082df ld	$2, -32704($gp)                  ; @1200c0000
+12000b2c8: d0534290 lbu	$2, 21456($2)
+12000b2cc: 01004238 xori	$2, $2, 1
+12000b2d0: ff004230 andi	$2, $2, 255
+12000b2d4: 37004010 beqz	$2, 224                        ; -> 12000b3b4
+12000b2d8: 00000000 nop
+
+v2.00 ELF - link recovery and poweroff branches
+VA 0x12000B344-0x12000B3FC
+12000b344: 988082df ld	$2, -32616($gp)                  ; @120080000
+12000b348: b83a4464 daddiu	$4, $2, 15032                ; @120083ab8 b'eth0'
+12000b34c: b88182df ld	$2, -32328($gp)                  ; @120010000
+12000b350: e8a34264 daddiu	$2, $2, -23576
+12000b354: 25c84000 move	$25, $2
+12000b358: 23fc1104 bal	-3952                           ; -> 12000a3e8
+12000b35c: 00000000 nop
+12000b360: 25184000 move	$3, $2
+12000b364: 01000224 addiu	$2, $zero, 1
+12000b368: eeff6214 bne	$3, $2, -68                     ; -> 12000b324
+12000b36c: 00000000 nop
+12000b370: 988082df ld	$2, -32616($gp)                  ; @120080000
+12000b374: a83d4464 daddiu	$4, $2, 15784                ; @120083da8 b'...network ready...\r'
+12000b378: a08082df ld	$2, -32608($gp)                  ; @120020fa0 _IO_printf,__printf,printf
+12000b37c: 25c84000 move	$25, $2
+12000b380: 07571104 bal	89120                           ; -> 120020fa0
+12000b384: 00000000 nop
+12000b388: f08182df ld	$2, -32272($gp)                  ; @1200b97a8 stdout
+12000b38c: 000042dc ld	$2, 0($2)
+12000b390: 25204000 move	$4, $2
+12000b394: f88182df ld	$2, -32264($gp)                  ; @120027d70 _IO_fflush,fflush
+12000b398: 25c84000 move	$25, $2
+12000b39c: 74721104 bal	117204                          ; -> 120027d70
+12000b3a0: 00000000 nop
+12000b3a4: 408082df ld	$2, -32704($gp)                  ; @1200c0000
+12000b3a8: b45340ac sw	$zero, 21428($2)
+12000b3ac: 60fe0010 b	-1660                             ; -> 12000ad30
+12000b3b0: 00000000 nop
+12000b3b4: 408082df ld	$2, -32704($gp)                  ; @1200c0000
+12000b3b8: 03000324 addiu	$3, $zero, 3
+12000b3bc: b45343ac sw	$3, 21428($2)
+12000b3c0: 408082df ld	$2, -32704($gp)                  ; @1200c0000
+12000b3c4: 03000324 addiu	$3, $zero, 3
+12000b3c8: b05343ac sw	$3, 21424($2)
+12000b3cc: 02000424 addiu	$4, $zero, 2
+12000b3d0: 708282df ld	$2, -32144($gp)                  ; @12003dbd0 __sleep,sleep
+12000b3d4: 25c84000 move	$25, $2
+12000b3d8: 09f82003 jalr	$25
+12000b3dc: 00000000 nop
+12000b3e0: 988082df ld	$2, -32616($gp)                  ; @120080000
+12000b3e4: c03d4464 daddiu	$4, $2, 15808                ; @120083dc0 b'poweroff'
+12000b3e8: b88282df ld	$2, -32072($gp)                  ; @120020c28 __libc_system,system
+12000b3ec: 25c84000 move	$25, $2
+12000b3f0: 0d561104 bal	88120                           ; -> 120020c28
+12000b3f4: 00000000 nop
+12000b3f8: 0c00c2af sw	$2, 12($fp)
+12000b3fc: 0c00c28f lw	$2, 12($fp)
+
+v2.00 ELF - one I2C payload read and count check
+VA 0x120006414-0x120006460
+120006414: 1c00c48f lw	$4, 28($fp)
+120006418: 25308000 move	$6, $4
+12000641c: 25284000 move	$5, $2
+120006420: 25206000 move	$4, $3
+120006424: 408182df ld	$2, -32448($gp)                  ; @1200109c0 __libc_read,__read,read
+120006428: 25c84000 move	$25, $2
+12000642c: 64291104 bal	42388                           ; -> 1200109c0
+120006430: 00000000 nop
+120006434: 2000c2af sw	$2, 32($fp)
+120006438: 2000c28f lw	$2, 32($fp)
+12000643c: 09004010 beqz	$2, 40                         ; -> 120006464
+120006440: 00000000 nop
+120006444: 2000c38f lw	$3, 32($fp)
+120006448: ffff0224 addiu	$2, $zero, -1
+12000644c: 05006210 beq	$3, $2, 24                      ; -> 120006464
+120006450: 00000000 nop
+120006454: 2000c38f lw	$3, 32($fp)
+120006458: 1c00c28f lw	$2, 28($fp)
+12000645c: 17006210 beq	$3, $2, 96                      ; -> 1200064bc
+120006460: 00000000 nop
+
+v2.05 PE - GUI export raw word and optional override
+VA 0x429FE0-0x42A08A
+  429fe0:	48 8d 0d 1b 3c 0c 00 	lea    rcx,[rip+0xc3c1b]        # 0x4edc02 b'0x%1'
+  429fe7:	ba 04 00 00 00       	mov    edx,0x4
+  429fec:	41 ff d4             	call   r12
+  429fef:	48 89 84 24 30 01 00 	mov    QWORD PTR [rsp+0x130],rax
+  429ff6:	00
+  429ff7:	b8 30 00 00 00       	mov    eax,0x30
+  429ffc:	44 8b 46 0c          	mov    r8d,DWORD PTR [rsi+0xc]
+  42a000:	48 89 d9             	mov    rcx,rbx
+  42a003:	66 89 44 24 28       	mov    WORD PTR [rsp+0x28],ax
+  42a008:	41 b9 08 00 00 00    	mov    r9d,0x8
+  42a00e:	48 8b 54 24 58       	mov    rdx,QWORD PTR [rsp+0x58]
+  42a013:	c7 44 24 20 10 00 00 	mov    DWORD PTR [rsp+0x20],0x10
+  42a01a:	00
+  42a01b:	ff 15 4b 40 10 00    	call   QWORD PTR [rip+0x10404b]        # 0x52e06c <_ZNK7QString3argEyii5QChar>
+  42a021:	48 8b 84 24 b8 00 00 	mov    rax,QWORD PTR [rsp+0xb8]
+  42a028:	00
+  42a029:	48 8b 94 24 18 01 00 	mov    rdx,QWORD PTR [rsp+0x118]
+  42a030:	00
+  42a031:	48 89 84 24 18 01 00 	mov    QWORD PTR [rsp+0x118],rax
+  42a038:	00
+  42a039:	48 89 94 24 b8 00 00 	mov    QWORD PTR [rsp+0xb8],rdx
+  42a040:	00
+  42a041:	8b 10                	mov    edx,DWORD PTR [rax]
+  42a043:	85 d2                	test   edx,edx
+  42a045:	0f 84 95 07 00 00    	je     0x42a7e0
+  42a04b:	83 fa ff             	cmp    edx,0xffffffff
+  42a04e:	74 0a                	je     0x42a05a
+  42a050:	f0 83 28 01          	lock sub DWORD PTR [rax],0x1
+  42a054:	0f 84 86 07 00 00    	je     0x42a7e0
+  42a05a:	48 8b 8c 24 30 01 00 	mov    rcx,QWORD PTR [rsp+0x130]
+  42a061:	00
+  42a062:	8b 01                	mov    eax,DWORD PTR [rcx]
+  42a064:	85 c0                	test   eax,eax
+  42a066:	0f 84 9f 07 00 00    	je     0x42a80b
+  42a06c:	83 f8 ff             	cmp    eax,0xffffffff
+  42a06f:	74 12                	je     0x42a083
+  42a071:	f0 83 29 01          	lock sub DWORD PTR [rcx],0x1
+  42a075:	48 8b 8c 24 30 01 00 	mov    rcx,QWORD PTR [rsp+0x130]
+  42a07c:	00
+  42a07d:	0f 84 88 07 00 00    	je     0x42a80b
+  42a083:	48 8d 0d 06 63 0c 00 	lea    rcx,[rip+0xc6306]        # 0x4f0390 b'[%1 R%10 C%11] %2 %3 %4 %5 %6 %7 %8 %9 %12\r\n'
+  42a08a:	ba 2c 00 00 00       	mov    edx,0x2c
+
+v2.05 PE - GUI export record size and override flag
+VA 0x42A555-0x42A5D3
+  42a555:	48 83 44 24 40 01    	add    QWORD PTR [rsp+0x40],0x1
+  42a55b:	48 83 c6 10          	add    rsi,0x10
+  42a55f:	48 8b 44 24 40       	mov    rax,QWORD PTR [rsp+0x40]
+  42a564:	48 3d 00 04 00 00    	cmp    rax,0x400
+  42a56a:	0f 84 b5 02 00 00    	je     0x42a825
+  42a570:	8b 44 24 40          	mov    eax,DWORD PTR [rsp+0x40]
+  42a574:	0f b6 7e 01          	movzx  edi,BYTE PTR [rsi+0x1]
+  42a578:	44 0f b6 7e 02       	movzx  r15d,BYTE PTR [rsi+0x2]
+  42a57d:	89 44 24 48          	mov    DWORD PTR [rsp+0x48],eax
+  42a581:	0f b6 06             	movzx  eax,BYTE PTR [rsi]
+  42a584:	88 44 24 60          	mov    BYTE PTR [rsp+0x60],al
+  42a588:	0f b6 46 03          	movzx  eax,BYTE PTR [rsi+0x3]
+  42a58c:	88 44 24 68          	mov    BYTE PTR [rsp+0x68],al
+  42a590:	0f b6 46 07          	movzx  eax,BYTE PTR [rsi+0x7]
+  42a594:	88 44 24 74          	mov    BYTE PTR [rsp+0x74],al
+  42a598:	0f b6 46 05          	movzx  eax,BYTE PTR [rsi+0x5]
+  42a59c:	88 44 24 75          	mov    BYTE PTR [rsp+0x75],al
+  42a5a0:	0f b6 46 06          	movzx  eax,BYTE PTR [rsi+0x6]
+  42a5a4:	88 44 24 76          	mov    BYTE PTR [rsp+0x76],al
+  42a5a8:	0f b6 46 04          	movzx  eax,BYTE PTR [rsi+0x4]
+  42a5ac:	88 44 24 77          	mov    BYTE PTR [rsp+0x77],al
+  42a5b0:	48 8b 05 2d 34 10 00 	mov    rax,QWORD PTR [rip+0x10342d]        # 0x52d9e4 <_ZN10QArrayData11shared_nullE>
+  42a5b7:	48 89 84 24 b8 00 00 	mov    QWORD PTR [rsp+0xb8],rax
+  42a5be:	00
+  42a5bf:	8b 46 08             	mov    eax,DWORD PTR [rsi+0x8]
+  42a5c2:	85 c0                	test   eax,eax
+  42a5c4:	0f 85 16 fa ff ff    	jne    0x429fe0
+  42a5ca:	48 8d 0d 9f 42 0c 00 	lea    rcx,[rip+0xc429f]        # 0x4ee870
+  42a5d1:	31 d2                	xor    edx,edx
+  42a5d3:	41 ff d4             	call   r12
+
+v2.05 PE - DCR write and ICR bit 9 check
+VA 0x40A034-0x40A12C
+  40a034:	8b 54 24 34          	mov    edx,DWORD PTR [rsp+0x34]
+  40a038:	48 89 f1             	mov    rcx,rsi
+  40a03b:	83 ca 01             	or     edx,0x1
+  40a03e:	e8 8d bb ff ff       	call   0x405bd0
+  40a043:	84 c0                	test   al,al
+  40a045:	74 7d                	je     0x40a0c4
+  40a047:	8b 86 40 81 00 00    	mov    eax,DWORD PTR [rsi+0x8140]
+  40a04d:	c7 44 24 20 01 00 00 	mov    DWORD PTR [rsp+0x20],0x1
+  40a054:	00
+  40a055:	4d 8d 4c 24 20       	lea    r9,[r12+0x20]
+  40a05a:	48 89 f1             	mov    rcx,rsi
+  40a05d:	44 0f b7 44 24 78    	movzx  r8d,WORD PTR [rsp+0x78]
+  40a063:	ba 02 00 00 00       	mov    edx,0x2
+  40a068:	89 44 24 28          	mov    DWORD PTR [rsp+0x28],eax
+  40a06c:	e8 7f b1 ff ff       	call   0x4051f0
+  40a071:	84 c0                	test   al,al
+  40a073:	75 6e                	jne    0x40a0e3
+  40a075:	48 8d 15 fa cc 0d 00 	lea    rdx,[rip+0xdccfa]        # 0x4e6d76 b'ERROR: Unable to write DCR\r\n'
+  40a07c:	48 89 e9             	mov    rcx,rbp
+  40a07f:	e8 8c ed 0b 00       	call   0x4c8e10
+  40a084:	48 89 ea             	mov    rdx,rbp
+  40a087:	48 89 f1             	mov    rcx,rsi
+  40a08a:	e8 a1 62 08 00       	call   0x490330
+  40a08f:	e9 73 ff ff ff       	jmp    0x40a007
+  40a094:	48 8d 15 45 d0 0d 00 	lea    rdx,[rip+0xdd045]        # 0x4e70e0 b'ATTENTION: setup is in the demo mode. Unable to config the chip.\r\n\r\n'
+  40a09b:	4c 89 e1             	mov    rcx,r12
+  40a09e:	e8 6d ed 0b 00       	call   0x4c8e10
+  40a0a3:	48 8b 44 24 38       	mov    rax,QWORD PTR [rsp+0x38]
+  40a0a8:	4c 89 e1             	mov    rcx,r12
+  40a0ab:	48 8b 54 24 50       	mov    rdx,QWORD PTR [rsp+0x50]
+  40a0b0:	48 89 44 24 50       	mov    QWORD PTR [rsp+0x50],rax
+  40a0b5:	48 89 54 24 38       	mov    QWORD PTR [rsp+0x38],rdx
+  40a0ba:	e8 91 ed 0b 00       	call   0x4c8e50
+  40a0bf:	e9 77 fd ff ff       	jmp    0x409e3b
+  40a0c4:	48 8d 15 8e cc 0d 00 	lea    rdx,[rip+0xdcc8e]        # 0x4e6d59 b'ERROR: Unable to write ICR\r\n'
+  40a0cb:	48 89 e9             	mov    rcx,rbp
+  40a0ce:	e8 3d ed 0b 00       	call   0x4c8e10
+  40a0d3:	48 89 ea             	mov    rdx,rbp
+  40a0d6:	48 89 f1             	mov    rcx,rsi
+  40a0d9:	e8 52 62 08 00       	call   0x490330
+  40a0de:	e9 24 ff ff ff       	jmp    0x40a007
+  40a0e3:	48 8d 15 ae cc 0d 00 	lea    rdx,[rip+0xdccae]        # 0x4e6d98 b'Chip config 2: check INIT_COMPLETE bit and clear it if it is...\r\n'
+  40a0ea:	48 89 e9             	mov    rcx,rbp
+  40a0ed:	e8 1e ed 0b 00       	call   0x4c8e10
+  40a0f2:	48 89 ea             	mov    rdx,rbp
+  40a0f5:	48 89 f1             	mov    rcx,rsi
+  40a0f8:	e8 33 62 08 00       	call   0x490330
+  40a0fd:	48 89 e9             	mov    rcx,rbp
+  40a100:	e8 4b ed 0b 00       	call   0x4c8e50
+  40a105:	48 89 fa             	mov    rdx,rdi
+  40a108:	48 89 f1             	mov    rcx,rsi
+  40a10b:	e8 70 b7 ff ff       	call   0x405880
+  40a110:	84 c0                	test   al,al
+  40a112:	74 3b                	je     0x40a14f
+  40a114:	8b 54 24 34          	mov    edx,DWORD PTR [rsp+0x34]
+  40a118:	f6 c6 02             	test   dh,0x2
+  40a11b:	74 07                	je     0x40a124
+  40a11d:	80 ce 02             	or     dh,0x2
+  40a120:	89 54 24 34          	mov    DWORD PTR [rsp+0x34],edx
+  40a124:	48 89 f1             	mov    rcx,rsi
+  40a127:	e8 a4 ba ff ff       	call   0x405bd0
+  40a12c:	84 c0                	test   al,al
+
+v2.05 PE - one fill request and configuration write
+VA 0x40A240-0x40A2D1
+  40a240:	8b 54 24 34          	mov    edx,DWORD PTR [rsp+0x34]
+  40a244:	48 89 f1             	mov    rcx,rsi
+  40a247:	81 ca 00 00 00 10    	or     edx,0x10000000
+  40a24d:	e8 7e b9 ff ff       	call   0x405bd0
+  40a252:	84 c0                	test   al,al
+  40a254:	0f 84 99 01 00 00    	je     0x40a3f3
+  40a25a:	f6 86 38 81 00 00 02 	test   BYTE PTR [rsi+0x8138],0x2
+  40a261:	48 89 5c 24 40       	mov    QWORD PTR [rsp+0x40],rbx
+  40a266:	4c 89 f1             	mov    rcx,r14
+  40a269:	0f 84 3c 01 00 00    	je     0x40a3ab
+  40a26f:	ff 15 97 37 12 00    	call   QWORD PTR [rip+0x123797]        # 0x52da0c <_ZN10QByteArray5clearEv>
+  40a275:	41 b8 00 08 00 00    	mov    r8d,0x800
+  40a27b:	83 ca ff             	or     edx,0xffffffff
+  40a27e:	4c 89 f1             	mov    rcx,r14
+  40a281:	ff 15 7d 37 12 00    	call   QWORD PTR [rip+0x12377d]        # 0x52da04 <_ZN10QByteArray4fillEci>
+  40a287:	48 8d 15 c2 cb 0d 00 	lea    rdx,[rip+0xdcbc2]        # 0x4e6e50 b'Chip config 5: Upload Matrix Config...\r\n'
+  40a28e:	48 89 e9             	mov    rcx,rbp
+  40a291:	e8 7a eb 0b 00       	call   0x4c8e10
+  40a296:	48 89 ea             	mov    rdx,rbp
+  40a299:	48 89 f1             	mov    rcx,rsi
+  40a29c:	e8 8f 60 08 00       	call   0x490330
+  40a2a1:	48 89 e9             	mov    rcx,rbp
+  40a2a4:	e8 a7 eb 0b 00       	call   0x4c8e50
+  40a2a9:	4d 89 f1             	mov    r9,r14
+  40a2ac:	ba 78 00 00 00       	mov    edx,0x78
+  40a2b1:	48 89 f1             	mov    rcx,rsi
+  40a2b4:	8b 86 40 81 00 00    	mov    eax,DWORD PTR [rsi+0x8140]
+  40a2ba:	c7 44 24 20 01 00 00 	mov    DWORD PTR [rsp+0x20],0x1
+  40a2c1:	00
+  40a2c2:	41 b8 34 12 00 00    	mov    r8d,0x1234
+  40a2c8:	89 44 24 28          	mov    DWORD PTR [rsp+0x28],eax
+  40a2cc:	e8 1f af ff ff       	call   0x4051f0
+  40a2d1:	84 c0                	test   al,al
+
+v2.05 PE - actual flags and configuration trailer
+VA 0x40A33C-0x40A3EE
+  40a33c:	48 8d 15 65 cb 0d 00 	lea    rdx,[rip+0xdcb65]        # 0x4e6ea8 b'Chip config 6: wait Buffers == 0x25 or 0x05...\r\n'
+  40a343:	48 89 e9             	mov    rcx,rbp
+  40a346:	e8 c5 ea 0b 00       	call   0x4c8e10
+  40a34b:	48 89 ea             	mov    rdx,rbp
+  40a34e:	48 89 f1             	mov    rcx,rsi
+  40a351:	e8 da 5f 08 00       	call   0x490330
+  40a356:	48 89 e9             	mov    rcx,rbp
+  40a359:	e8 f2 ea 0b 00       	call   0x4c8e50
+  40a35e:	c7 44 24 20 0a 00 00 	mov    DWORD PTR [rsp+0x20],0xa
+  40a365:	00
+  40a366:	41 b9 15 00 00 00    	mov    r9d,0x15
+  40a36c:	48 89 f1             	mov    rcx,rsi
+  40a36f:	41 b8 3f 00 00 00    	mov    r8d,0x3f
+  40a375:	ba 10 00 00 00       	mov    edx,0x10
+  40a37a:	e8 b1 b9 ff ff       	call   0x405d30
+  40a37f:	84 c0                	test   al,al
+  40a381:	0f 85 93 00 00 00    	jne    0x40a41a
+  40a387:	48 8d 15 52 cb 0d 00 	lea    rdx,[rip+0xdcb52]        # 0x4e6ee0 b'ERROR: wait for BUffers STATUS==EMPTY.\r\n'
+  40a38e:	48 89 e9             	mov    rcx,rbp
+  40a391:	e8 7a ea 0b 00       	call   0x4c8e10
+  40a396:	48 89 ea             	mov    rdx,rbp
+  40a399:	48 89 f1             	mov    rcx,rsi
+  40a39c:	e8 8f 5f 08 00       	call   0x490330
+  40a3a1:	e9 49 ff ff ff       	jmp    0x40a2ef
+  40a3a6:	e9 7c ff ff ff       	jmp    0x40a327
+  40a3ab:	ff 15 5b 36 12 00    	call   QWORD PTR [rip+0x12365b]        # 0x52da0c <_ZN10QByteArray5clearEv>
+  40a3b1:	4d 89 f0             	mov    r8,r14
+  40a3b4:	4c 89 e2             	mov    rdx,r12
+  40a3b7:	48 89 f1             	mov    rcx,rsi
+  40a3ba:	e8 11 9b ff ff       	call   0x403ed0
+  40a3bf:	ba 0d 00 00 00       	mov    edx,0xd
+  40a3c4:	4c 89 f1             	mov    rcx,r14
+  40a3c7:	48 8b 1d 5e 36 12 00 	mov    rbx,QWORD PTR [rip+0x12365e]        # 0x52da2c <_ZN10QByteArray6appendEc>
+  40a3ce:	ff d3                	call   rbx
+  40a3d0:	ba 90 ff ff ff       	mov    edx,0xffffff90
+  40a3d5:	4c 89 f1             	mov    rcx,r14
+  40a3d8:	ff d3                	call   rbx
+  40a3da:	ba 0d 00 00 00       	mov    edx,0xd
+  40a3df:	4c 89 f1             	mov    rcx,r14
+  40a3e2:	ff d3                	call   rbx
+  40a3e4:	ba 90 ff ff ff       	mov    edx,0xffffff90
+  40a3e9:	4c 89 f1             	mov    rcx,r14
+  40a3ec:	ff d3                	call   rbx
+  40a3ee:	e9 94 fe ff ff       	jmp    0x40a287
+
+v2.05 PE - config_run and post-configuration status mask
+VA 0x40A474-0x40A4F6
+  40a474:	8b 54 24 34          	mov    edx,DWORD PTR [rsp+0x34]
+  40a478:	48 89 f1             	mov    rcx,rsi
+  40a47b:	81 ca 00 00 00 20    	or     edx,0x20000000
+  40a481:	e8 4a b7 ff ff       	call   0x405bd0
+  40a486:	84 c0                	test   al,al
+  40a488:	75 29                	jne    0x40a4b3
+  40a48a:	48 8d 15 c8 c8 0d 00 	lea    rdx,[rip+0xdc8c8]        # 0x4e6d59 b'ERROR: Unable to write ICR\r\n'
+  40a491:	48 89 e9             	mov    rcx,rbp
+  40a494:	e8 77 e9 0b 00       	call   0x4c8e10
+  40a499:	48 89 ea             	mov    rdx,rbp
+  40a49c:	48 89 f1             	mov    rcx,rsi
+  40a49f:	e8 8c 5e 08 00       	call   0x490330
+  40a4a4:	e9 46 fe ff ff       	jmp    0x40a2ef
+  40a4a9:	e9 79 fe ff ff       	jmp    0x40a327
+  40a4ae:	e9 74 fe ff ff       	jmp    0x40a327
+  40a4b3:	48 8d 15 8e ca 0d 00 	lea    rdx,[rip+0xdca8e]        # 0x4e6f48 b'Chip config 8: wait Buffers STATUS==EMPTY...\r\n'
+  40a4ba:	48 89 e9             	mov    rcx,rbp
+  40a4bd:	e8 4e e9 0b 00       	call   0x4c8e10
+  40a4c2:	48 89 ea             	mov    rdx,rbp
+  40a4c5:	48 89 f1             	mov    rcx,rsi
+  40a4c8:	e8 63 5e 08 00       	call   0x490330
+  40a4cd:	48 89 e9             	mov    rcx,rbp
+  40a4d0:	e8 7b e9 0b 00       	call   0x4c8e50
+  40a4d5:	c7 44 24 20 0a 00 00 	mov    DWORD PTR [rsp+0x20],0xa
+  40a4dc:	00
+  40a4dd:	41 b9 55 00 00 00    	mov    r9d,0x55
+  40a4e3:	48 89 f1             	mov    rcx,rsi
+  40a4e6:	41 b8 7f 00 00 00    	mov    r8d,0x7f
+  40a4ec:	ba 10 00 00 00       	mov    edx,0x10
+  40a4f1:	e8 3a b8 ff ff       	call   0x405d30
+  40a4f6:	84 c0                	test   al,al
+
+v2.05 PE - GOODBYE request
+VA 0x40B290-0x40B2D6
+  40b290:	41 54                	push   r12
+  40b292:	55                   	push   rbp
+  40b293:	57                   	push   rdi
+  40b294:	56                   	push   rsi
+  40b295:	53                   	push   rbx
+  40b296:	48 83 ec 50          	sub    rsp,0x50
+  40b29a:	ba 09 00 00 00       	mov    edx,0x9
+  40b29f:	4c 8b 25 4e 2a 12 00 	mov    r12,QWORD PTR [rip+0x122a4e]        # 0x52dcf4 <_ZN7QString16fromAscii_helperEPKci>
+  40b2a6:	48 8d 7c 24 20       	lea    rdi,[rsp+0x20]
+  40b2ab:	48 89 cd             	mov    rbp,rcx
+  40b2ae:	48 8d 0d 93 c0 0d 00 	lea    rcx,[rip+0xdc093]        # 0x4e7348 b'GOODBYE\r\n'
+  40b2b5:	41 ff d4             	call   r12
+  40b2b8:	41 b9 01 00 00 00    	mov    r9d,0x1
+  40b2be:	48 89 fa             	mov    rdx,rdi
+  40b2c1:	48 89 e9             	mov    rcx,rbp
+  40b2c4:	41 b8 e8 03 00 00    	mov    r8d,0x3e8
+  40b2ca:	48 89 44 24 20       	mov    QWORD PTR [rsp+0x20],rax
+  40b2cf:	e8 ec 77 ff ff       	call   0x402ac0
+  40b2d4:	84 c0                	test   al,al
+  40b2d6:	0f 85 94 00 00 00    	jne    0x40b370
+

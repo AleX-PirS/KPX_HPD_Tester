@@ -1,0 +1,7 @@
+{
+  "mode": "DIRECT_COMPAT",
+  "points": [
+    {"label": "background", "stimulus": false},
+    {"label": "signal", "stimulus": true}
+  ]
+}

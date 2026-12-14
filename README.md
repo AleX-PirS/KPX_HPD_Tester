@@ -1,3 +1,14 @@
+# KPX_HPD_Tester v06
+
+- [Первый запуск на Windows](FIRST_RUN_WINDOWS_v06.md).
+- [Аппаратная приемка DIRECT](docs/HARDWARE_ACCEPTANCE_v06.md).
+- [Сравнение v05 и v06](COMPARISON_v05_v06.md).
+- [Контракт исходных материалов](docs/BASELINES_v06.md).
+
+`python run_hardware_control.py` открывает автономную панель. Для кампаний доступны LEGACY, DIRECT_COMPAT и DIRECT_FAST. Режим научной кампании FAST задается независимо. По умолчанию номинал пилота DAC_CMP_BIAS_LSB составляет 300. Для исторической уставки можно выбрать 600.
+
+Автономные тесты запускаются командой `python tools/test_v06.py`. Параметрическая модель времени доступна через `python -m calibration_campaign.duration_v06`. Оригинальные инструкции KPX приведены ниже.
+
 # Chip Test Stand GUI
 
 Windows-oriented PyQt6 GUI over the existing chip test-stand drivers.

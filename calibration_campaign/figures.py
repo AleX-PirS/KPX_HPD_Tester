@@ -271,7 +271,7 @@ def build_figures(path,doc,tables):
     if not p.empty:
         fig,(a,b,c)=plt.subplots(1,3,figsize=(13,4.5),layout="constrained")
         for (cmp,code,j,i),g in p.groupby(["comparator","bias_code","column","row"]):
-            if code!=600:
+            if code!=doc.get("nominal_bias_lsb", doc.get("config", {}).get("nominal_bias_lsb", 600)):
                 continue
             z=g.sort_values("voltage_mv").dropna(subset=["mean_count"])
             if len(z):

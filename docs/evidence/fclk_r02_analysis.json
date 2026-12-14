@@ -1,0 +1,78 @@
+[
+  {
+    "nominal_mhz": 5,
+    "origin": "STATIC_CALCULATION",
+    "pll_parameters": [
+      4096,
+      0,
+      1
+    ],
+    "pll_ratio": "36",
+    "multisynth_parameters": [
+      22528,
+      221184,
+      999990
+    ],
+    "multisynth_ratio": "9999996/55555",
+    "r_div": 1,
+    "clk0_control": "0F",
+    "crystal_load": "C0",
+    "implied_reference_mhz": 25.000240002400023,
+    "calculated_mhz_at_25mhz": 4.9999519999808,
+    "calculated_mhz_at_27mhz": 5.399948159979264,
+    "original_transactions": 30,
+    "hypothetical_transactions": 9,
+    "original_scl_edges": 810,
+    "hypothetical_scl_edges": 432,
+    "hypothetical_groups": [
+      "03 ff",
+      "10 80 80 80 80 80 80 80 80",
+      "b7 c0",
+      "1a 00 01 00 10 00 00 00 00",
+      "b1 a0",
+      "10 0f",
+      "2a 42 36 00 58 00 f3 60 00",
+      "a5 00",
+      "03 fe"
+    ],
+    "live_grouping_enabled": false
+  },
+  {
+    "nominal_mhz": 100,
+    "origin": "STATIC_CALCULATION",
+    "pll_parameters": [
+      3583,
+      999938,
+      1041666
+    ],
+    "pll_ratio": "16666493/520833",
+    "multisynth_parameters": [
+      512,
+      0,
+      1
+    ],
+    "multisynth_ratio": "8",
+    "r_div": 1,
+    "clk0_control": "4F",
+    "crystal_load": "92",
+    "implied_reference_mhz": 25.000244502547716,
+    "calculated_mhz_at_25mhz": 99.99902199937408,
+    "calculated_mhz_at_27mhz": 107.998943759324,
+    "original_transactions": 30,
+    "hypothetical_transactions": 9,
+    "original_scl_edges": 810,
+    "hypothetical_scl_edges": 432,
+    "hypothetical_groups": [
+      "03 ff",
+      "10 80 80 80 80 80 80 80 80",
+      "b7 92",
+      "1a e5 02 00 0d ff ff 42 02",
+      "b1 a0",
+      "10 4f",
+      "2a 00 01 00 02 00 00 00 00",
+      "a5 00",
+      "03 fe"
+    ],
+    "live_grouping_enabled": false
+  }
+]

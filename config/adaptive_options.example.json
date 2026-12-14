@@ -1,0 +1,16 @@
+{
+  "mode": "DIRECT_COMPAT",
+  "clocks": {
+    "configure": 5,
+    "exposure": 5,
+    "readout": 5,
+    "standby": 100,
+    "sclk": {"registers": 1, "config": 1, "fifo": 1}
+  },
+  "skip_reload": false,
+  "omit_500ms": false,
+  "omit_50ms": false,
+  "hold_fclk": false,
+  "group_i2c": false,
+  "kipix_latch": false
+}

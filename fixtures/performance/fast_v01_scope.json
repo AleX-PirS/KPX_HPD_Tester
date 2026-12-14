@@ -1,0 +1,7 @@
+{
+  "id": "20261212T105909-e5ec59",
+  "created_utc": "2026-12-12T10:59:09.307+00:00",
+  "selection_complete_utc": "2026-12-13T10:33:10.922+00:00",
+  "scope_note": "Timestamps extracted from metadata/campaign.json. The CSV includes pilot, fast, and current_pilot only.",
+  "source_export_sha256": "825184854d5305a829cea0a2a3c926b9d3d6d1cbbd0f4cdbfaa17e356f243d97"
+}
