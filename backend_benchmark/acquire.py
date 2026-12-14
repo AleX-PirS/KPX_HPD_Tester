@@ -365,7 +365,7 @@ def measure(path, points, common, trim_maps, stand, profile, timing, stop, *, pr
 
 
 def run_next(study, *, handoff=None, work=None, setup=None, stop=None, fixture=None,
-             owner=None, progress=None, monitor=None):
+             owner=None, progress=None, monitor=None, provider=None):
     stop=stop or Event()
     with lock(study.path/".owner.lock"):
         block=study.next_block()
@@ -376,8 +376,8 @@ def run_next(study, *, handoff=None, work=None, setup=None, stop=None, fixture=N
             raise ValueError("Источник кадров не соответствует типу исследования")
         if owner and block["backend"]!=owner.mode:
             raise ValueError("Активный владелец принадлежит другому интерфейсу")
-        accepted=None if synthetic else validate_handoff(handoff,block)
-        stock=None if synthetic else stock_profile(work)
+        accepted=None if synthetic or provider else validate_handoff(handoff,block)
+        stock=provider.stock if provider else None if synthetic else stock_profile(work)
         if not synthetic and stock!=study.plan["evidence"]["stock"]:
             raise ValueError("Штатный снимок отличается от зафиксированного в плане")
         cfg,limits,prep=study.prepare()
@@ -385,7 +385,7 @@ def run_next(study, *, handoff=None, work=None, setup=None, stop=None, fixture=N
         session=fresh_id()
         evidence=path/"sessions"/(session+".json")
         prior=study.status(block)
-        intent=intended_profile(block,setup,synthetic)
+        intent=provider.intent(block) if provider else intended_profile(block,setup,synthetic)
         related=[prior]
         if "feature" not in block:
             related.extend(study.status(other) for other in study.plan["blocks"]
@@ -404,8 +404,10 @@ def run_next(study, *, handoff=None, work=None, setup=None, stop=None, fixture=N
         write_json(path/"block.json",document)
         try:
             connect=perf_counter()
-            with open_fixture(block,cfg,limits,prep,timing,fixture=fixture,direct=owner,
-                              work=work,setup=setup,stock=stock,handoff=accepted,stop=stop) as (stand,profile):
+            session_context=provider.open(block,cfg,limits,prep,timing) if provider else open_fixture(
+                block,cfg,limits,prep,timing,fixture=fixture,direct=owner,work=work,setup=setup,
+                stock=stock,handoff=accepted,stop=stop)
+            with session_context as (stand,profile):
                 timing.interval("connection_profile_preparation",perf_counter()-connect)
                 physical_id=digest({k:v for k,v in profile.items() if k not in (
                     "evidence_dir","accepted_grants","baseline_receipt_sha256","frequency_evidence")})
@@ -445,17 +447,20 @@ def run_next(study, *, handoff=None, work=None, setup=None, stop=None, fixture=N
         return document
 
 
-def run_pilot(path, *, work, handoff, pattern="all", group=0, step=16, stop=None, progress=None):
+def run_pilot(path, *, work=None, handoff=None, pattern="all", group=0, step=16, stop=None, progress=None,
+              provider=None):
     """A distinct LEGACY experiment used only to freeze informative grid locations."""
     cfg,limits,prep,common=preflight(pattern=pattern,group=group)
-    stock=stock_profile(work)
+    stock=provider.stock if provider else stock_profile(work)
     block=dict(id="PILOT",backend="LEGACY")
-    accepted=validate_handoff(handoff,block)
+    accepted=None if provider else validate_handoff(handoff,block)
     timing=Timing()
     path=Path(path)
     path.mkdir(parents=True,exist_ok=False)
     grid=pilot_grid(common,step)
-    with open_fixture(block,cfg,limits,prep,timing,stock=stock,handoff=accepted) as (stand,profile):
+    session_context=provider.open(block,cfg,limits,prep,timing) if provider else open_fixture(
+        block,cfg,limits,prep,timing,stock=stock,handoff=accepted)
+    with session_context as (stand,profile):
         measure(path,grid,common,maps(common["pixels"]),stand,profile,timing,stop or Event(),progress=progress)
     samples={}
     with Store(path/"raw/campaign.sqlite",read_only=True) as db:

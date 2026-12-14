@@ -46,7 +46,7 @@ class StockCompatEngine(MeasurementEngine):
     def _matches_config_gate(self, status, expected_enable, flag_values):
         stock_icr_word(status, retained_config_enable=True)
         return (status.buffers in flag_values
-                and bool(status.word & int(Action.CONFIG_ENABLE)) == expected_enable)
+                and (expected_enable is None or bool(status.word & int(Action.CONFIG_ENABLE)) == expected_enable))
 
     def _approved_matrix(self):
         if self.staged != self.snapshot:
@@ -60,15 +60,19 @@ class StockCompatEngine(MeasurementEngine):
             raise SafetyError('OMR no longer matches the accepted profile')
         initial = self._wait(State.SHUTTER_WAIT, lambda s: s.idle_ready, 'before_stock_reset')
         self._stock_write(initial, Action.FSM_RESET)
-        self._wait(State.CONFIG_WAIT, lambda s: bool(s.word & int(Action.INIT_FINISH)) == self.reset_preserves_init,
-                   'stock_reset_verified_before_dcr')
+        reset = self._wait(State.CONFIG_WAIT,
+            lambda s: self.reset_preserves_init is None or
+                      bool(s.word & int(Action.INIT_FINISH)) == self.reset_preserves_init,
+            'stock_reset_verified_before_dcr')
+        observed_init = bool(reset.word & Action.INIT_FINISH)
+        stock_icr_word(reset)
         target = self.dcr if dcr_target is None else dcr_target
         self._record('stock_dcr_write_same_value' if dcr_target is None else 'manual_dcr_write', dcr=target.hex())
         self.transport.spi_write(Opcode.WRITE_ARRAY, DCR.address, target)
         if self.transport.spi_read(Opcode.READ_ARRAY, DCR.address, DCR.size) != target:
             raise SafetyError('DCR readback differs after the stock write')
         after_reset = self._wait(State.CONFIG_WAIT, lambda s: True, 'after_stock_reset')
-        if bool(after_reset.word & int(Action.INIT_FINISH)) != self.reset_preserves_init:
+        if bool(after_reset.word & int(Action.INIT_FINISH)) != observed_init:
             raise SafetyError('ICR[9] after reset differs from accepted stock trace')
         # v2.05 always writes the read word here. If bit 9 was set it is
         # still present in the written word. The outcome is state-dependent.
@@ -78,9 +82,10 @@ class StockCompatEngine(MeasurementEngine):
         self._stock_write(cleared, Action.BUFFER_INIT)
         gate = self._wait(State.CONFIG_WAIT, lambda s: s.buffers == EMPTY_ALL, 'before_stock_config_enable')
         self._stock_write(gate, Action.CONFIG_ENABLE)
-        self._wait(State.CONFIG_WAIT,
+        enabled = self._wait(State.CONFIG_WAIT,
                    lambda s: self._matches_config_gate(s, self.config_enable_before_cfg, (EMPTY_ALL,)),
                    'stock_config_enable_before_payload')
+        self._record('observed_config_enable', icr=f'{enabled.word:08X}')
         self._record('stock_cfg_write', logical_bytes=4096, wire_payload_bytes=4100,
                      sha256_words_le=self.staged.digest, trailer_hex=WIN205_CFG_TRAILER.hex())
         self.transport.spi_write(Opcode.WRITE_MATRIX_CFG, MATRIX_DUMMY,

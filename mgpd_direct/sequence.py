@@ -24,6 +24,8 @@ _KIPIX_DAC_BYTES = frozenset(KIPIX_DACS[name] + offset for name in DACS for offs
 
 
 class SequenceLink(SocketLink):
+    kipix_addresses = _KIPIX_DAC_BYTES
+
     def __init__(self, ctl, data, snapshot, dcr, log, *, plan=None):
         super().__init__(ctl, data, Stage.SIGNAL, snapshot, dcr, log)
         self.plan = plan
@@ -72,7 +74,7 @@ class SequenceLink(SocketLink):
         if self.kipix_transaction is not None:
             address, value = self.kipix_transaction
             if normalized == (f'SPI WRITE CMD 18 ADDR {address} SIZE 1 FRQ 1 MHz\r\n'.encode() + bytes((value,))):
-                return address in _KIPIX_DAC_BYTES or (address, value) == (KIPIX_ENABLE, 0xA5) and self.plan.kipix_latch
+                return address in self.kipix_addresses or (address, value) == (KIPIX_ENABLE, 0xA5) and self.plan.kipix_latch
         if self.plan.skip_reload and normalized.startswith(b'SPI WRITE CMD 2 ADDR 0 SIZE 4 FRQ 1 MHz\r\n'):
             word = int.from_bytes(payload, 'little')
             if word & Action.MATRIX_CLEAR and len(payload) == 4:
@@ -237,7 +239,7 @@ class SequenceEngine(StockCompatEngine):
         if observed != expected:
             raise SafetyError('live KIPIX differs from the authorized baseline or preceding point')
         changed = [(offset, old, new) for offset, (old, new) in enumerate(zip(expected, target)) if new != old]
-        if any(KIPIX.address + offset not in _KIPIX_DAC_BYTES or offset % 2 and (old ^ new) & 0xCF
+        if any(KIPIX.address + offset not in self.link.kipix_addresses or offset % 2 and (old ^ new) & 0xCF
                for offset, old, new in changed):
             raise SafetyError('KIPIX update would alter a protected byte or bit')
         if len(target) != KIPIX.size:

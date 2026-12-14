@@ -276,7 +276,7 @@ class Stand:
 
 
 @contextmanager
-def open_stand(prepared, settings, limits, *, profiler=None, tcp_nodelay=False):
+def open_stand(prepared, settings, limits, *, profiler=None, tcp_nodelay=False, auto_enable_kipix=True):
     from calibration_comparison.run import _base_pixels
     from comparator_characterization.hardware import MGPDMeasurementBackend, UpoPwmShotExecutor
     from comparator_characterization.models import NoiseScanSettings
@@ -304,7 +304,8 @@ def open_stand(prepared, settings, limits, *, profiler=None, tcp_nodelay=False):
             profiler.command(cmd, seconds, sent, response, retry_count)
 
     with MGPDClient(base.host, base.port, timeout=base.timeout_s, auto_retry_commands=False,
-                    command_observer=observed, tcp_nodelay=tcp_nodelay) as client:
+                    command_observer=observed, tcp_nodelay=tcp_nodelay,
+                    auto_enable_kipix=auto_enable_kipix) as client:
         client.campaign_counters = counters
         native = SettledBackend(
             client, base_pixel_configs=_base_pixels(base), counter_key="low",

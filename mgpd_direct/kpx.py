@@ -41,7 +41,7 @@ class DirectOwner:
     """Open one control/data pair and serialize all transactions on its thread."""
 
     def __init__(self, *, work, mode="DIRECT_COMPAT", authorized=False, stop=None):
-        self.commission = Commission(Path(work))
+        self.commission = Commission(Path(work)) if work is not None else None
         self.mode = RunOptions(mode=mode).mode
         self.authorized = authorized
         self.stop = stop

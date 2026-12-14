@@ -1,0 +1,355 @@
+test_actual_cost_and_maximum_query (test_campaign.ModeTests.test_actual_cost_and_maximum_query) ... ok
+test_all_modes_and_no_silent_subsets (test_campaign.ModeTests.test_all_modes_and_no_silent_subsets) ... ok
+test_analysis_figures_and_portable_archive (test_campaign.ModeTests.test_analysis_figures_and_portable_archive) ... ok
+test_dedup_maps_and_standalone_signal (test_campaign.ModeTests.test_dedup_maps_and_standalone_signal) ... ok
+test_failed_analysis_does_not_repeat_shots (test_campaign.ReferenceTests.test_failed_analysis_does_not_repeat_shots) ... ok
+test_fast_query_resume_checkpoint (test_campaign.ReferenceTests.test_fast_query_resume_checkpoint) ... ok
+test_full_single_grid_and_selectors (test_campaign.ReferenceTests.test_full_single_grid_and_selectors) ... ok
+test_hard_process_exit_marks_unconfirmed_attempt (test_campaign.ReferenceTests.test_hard_process_exit_marks_unconfirmed_attempt) ... ok
+test_partial_export_does_not_change_acquisition (test_campaign.ReferenceTests.test_partial_export_does_not_change_acquisition) ... ok
+test_reuse_require_refresh_and_resume (test_campaign.ReferenceTests.test_reuse_require_refresh_and_resume) ... ok
+test_archived_maj_and_auto_targets (test_campaign.RegressionTests.test_archived_maj_and_auto_targets) ... ok
+test_frozen_inference_v09 (test_campaign.RegressionTests.test_frozen_inference_v09) ... ok
+test_native_adapter_accounts_for_lost_readout (test_campaign.RegressionTests.test_native_adapter_accounts_for_lost_readout) ... ok
+test_native_adapter_reconnect_during_configuration (test_campaign.RegressionTests.test_native_adapter_reconnect_during_configuration) ... ok
+test_native_calls_settling_epochs_and_counters (test_campaign.RegressionTests.test_native_calls_settling_epochs_and_counters) ... ok
+test_native_reconnect_retries_and_restores_state (test_campaign.RegressionTests.test_native_reconnect_retries_and_restores_state) ... GET_SHOT acquisition failed; waiting 0.200 s, reconnecting and repeating acquisition 1/1: mock lost socket
+ok
+test_old_comparison_and_legacy_imports (test_campaign.RegressionTests.test_old_comparison_and_legacy_imports) ... ok
+test_only_paid_values_can_change_next_move (test_campaign.RegressionTests.test_only_paid_values_can_change_next_move) ... ok
+test_real_plan_and_defaults (test_campaign.RegressionTests.test_real_plan_and_defaults) ... ok
+test_zero_missing_saturated_and_nonmonotonic_lut (test_campaign.RegressionTests.test_zero_missing_saturated_and_nonmonotonic_lut) ... ok
+test_get_shot_and_readout_have_no_hidden_repeats (test_v02.OptimizeTests.test_get_shot_and_readout_have_no_hidden_repeats) ... ok
+test_malformed_pixel_reply_does_not_create_valid_word (test_v02.OptimizeTests.test_malformed_pixel_reply_does_not_create_valid_word) ... Unexpected GET_PIXEL response: b'0x12GG\r\n'
+Unexpected GET_PIXEL response: b'1234_5678'
+Unexpected GET_PIXEL response: b'+0123'
+Unexpected GET_PIXEL response: b'1\r\n9\r\n'
+ok
+test_readout_rejects_mixed_generations (test_v02.OptimizeTests.test_readout_rejects_mixed_generations) ... ok
+test_selected_stream_exhausts_all_lfsr_states (test_v02.OptimizeTests.test_selected_stream_exhausts_all_lfsr_states) ... ok
+test_tile_images_equal_for_all_16_transitions (test_v02.OptimizeTests.test_tile_images_equal_for_all_16_transitions) ... ok
+test_transaction_rejects_duplicate_and_preserves_original (test_v02.OptimizeTests.test_transaction_rejects_duplicate_and_preserves_original) ... ok
+test_all_anchor_pixels_found_in_band (test_v03.AdaptiveTests.test_all_anchor_pixels_found_in_band) ... ok
+test_anchor_expansion_both_sides_no_other_trim_expansion (test_v03.AdaptiveTests.test_anchor_expansion_both_sides_no_other_trim_expansion) ... ok
+test_exact_grid_and_every_num (test_v03.AdaptiveTests.test_exact_grid_and_every_num) ... ok
+test_incomplete_frames_block_seal_but_are_preserved (test_v03.AdaptiveTests.test_incomplete_frames_block_seal_but_are_preserved) ... ok
+test_invalid_is_not_zero_and_saturation_is_positive (test_v03.AdaptiveTests.test_invalid_is_not_zero_and_saturation_is_positive) ... ok
+test_model_counts_and_single_frame_uncertainty (test_v03.AdaptiveTests.test_model_counts_and_single_frame_uncertainty) ... ok
+test_reference_policy_and_old_replay (test_v03.AdaptiveTests.test_reference_policy_and_old_replay) ... ok
+test_stop_after_first_and_retry_only_second (test_v03.AdaptiveTests.test_stop_after_first_and_retry_only_second) ... ok
+test_active_wal_read_and_coordinates (test_v03.MonitorTests.test_active_wal_read_and_coordinates) ... ok
+test_gui_configuration_does_not_change_science_identity (test_v03.MonitorTests.test_gui_configuration_does_not_change_science_identity) ... ok
+test_orchestrator_launch_is_optional_and_failure_isolated (test_v03.MonitorTests.test_orchestrator_launch_is_optional_and_failure_isolated) ... ok
+test_readonly_and_busy_sqlite_recover (test_v03.MonitorTests.test_readonly_and_busy_sqlite_recover) ... ok
+test_real_entry_points_replay_models_and_gui (test_v04.ExecutionTests.test_real_entry_points_replay_models_and_gui) ... ok
+test_anchors_and_no_response_and_saturation (test_v04.NoiseTests.test_anchors_and_no_response_and_saturation) ... ok
+test_bounded_and_strict_geometry (test_v04.NoiseTests.test_bounded_and_strict_geometry) ... ok
+test_complete_zero_provenance_and_smaller_group (test_v04.NoiseTests.test_complete_zero_provenance_and_smaller_group) ... ok
+test_detected_far_lobe_requires_declared_prior_for_selection (test_v04.NoiseTests.test_detected_far_lobe_requires_declared_prior_for_selection) ... ok
+test_narrow_and_remote_peaks (test_v04.NoiseTests.test_narrow_and_remote_peaks) ... ok
+test_partial_provenance_and_addressed_resume (test_v04.NoiseTests.test_partial_provenance_and_addressed_resume) ... ok
+test_replay_never_promotes_inferred_to_physical_read (test_v04.NoiseTests.test_replay_never_promotes_inferred_to_physical_read) ... ok
+test_short_gap_two_maxima_and_lut_revisit (test_v04.NoiseTests.test_short_gap_two_maxima_and_lut_revisit) ... ok
+test_owner_bounded_queue_and_overlap (test_v04.PipelineTests.test_owner_bounded_queue_and_overlap) ... ok
+test_pipeline_decisions_match_sequential (test_v04.PipelineTests.test_pipeline_decisions_match_sequential) ... ok
+test_worker_failure_is_explicit (test_v04.PipelineTests.test_worker_failure_is_explicit) ... ok
+test_all_physical_injection_phases (test_v04.SignalTests.test_all_physical_injection_phases) ... ok
+test_complete_two_intervals_and_background_toggle (test_v04.SignalTests.test_complete_two_intervals_and_background_toggle) ... ok
+test_signal_scope_and_faults_by_pixel (test_v04.SignalTests.test_signal_scope_and_faults_by_pixel) ... ok
+test_transition_intervals_reject_clipped_unstable_missing_samples (test_v04.SignalTests.test_transition_intervals_reject_clipped_unstable_missing_samples) ... ok
+test_disagreeing_pairs_do_not_select_a_fake_majority (test_v05.EstimatorTests.test_disagreeing_pairs_do_not_select_a_fake_majority) ... ok
+test_physical_local_fit_tolerates_close_recrossing_and_lut_fold (test_v05.EstimatorTests.test_physical_local_fit_tolerates_close_recrossing_and_lut_fold) ... ok
+test_select_each_amplitude_from_saved_scurve (test_v05.MonitorTests.test_select_each_amplitude_from_saved_scurve) ... ok
+test_actually_measured_voltage_reentry_widens_interval (test_v05.PlanTests.test_actually_measured_voltage_reentry_widens_interval) ... ok
+test_exact_zero_to_plateau_and_confirmed_margin (test_v05.PlanTests.test_exact_zero_to_plateau_and_confirmed_margin) ... ok
+test_unknown_coarse_records_are_not_zero_or_plateau (test_v05.PlanTests.test_unknown_coarse_records_are_not_zero_or_plateau) ... ok
+test_clipped_and_saturation_do_not_publish_valid_levels (test_v05.ShapeTests.test_clipped_and_saturation_do_not_publish_valid_levels) ... ok
+test_common_plan_with_temporarily_absent_pixels (test_v05.ShapeTests.test_common_plan_with_temporarily_absent_pixels) ... ok
+test_full_fallback_recovers_signal_between_coarse_codes (test_v05.ShapeTests.test_full_fallback_recovers_signal_between_coarse_codes) ... ok
+test_overlapping_weak_profile_retains_shape_without_strict_v50 (test_v05.ShapeTests.test_overlapping_weak_profile_retains_shape_without_strict_v50) ... ok
+test_pipeline_and_sequential_preserve_decisions (test_v05.ShapeTests.test_pipeline_and_sequential_preserve_decisions) ... ok
+test_repeat_three_and_four_are_addressed (test_v05.ShapeTests.test_repeat_three_and_four_are_addressed) ... ok
+test_resume_reuses_masks_and_completed_shutter (test_v05.ShapeTests.test_resume_reuses_masks_and_completed_shutter) ... ok
+test_unseen_noise_peak_has_one_intermediate_search (test_v05.ShapeTests.test_unseen_noise_peak_has_one_intermediate_search) ... ok
+test_demo_start_apply_and_close_with_network_blocked (test_v06_integration.V06QtTests.test_demo_start_apply_and_close_with_network_blocked) ... This plugin does not support propagateSizeHints()
+ok
+test_legacy_keeps_native_connection_and_confirmed_shutter (test_v06_integration.V06ScientificTests.test_legacy_keeps_native_connection_and_confirmed_shutter) ... ok
+test_nominal_is_independent_and_maps_are_versioned (test_v06_integration.V06ScientificTests.test_nominal_is_independent_and_maps_are_versioned) ... ok
+test_targets_and_frozen_reference_for_all_currents (test_v06_integration.V06ScientificTests.test_targets_and_frozen_reference_for_all_currents) ... [20261214T145512-50915b] fast/B100
+CMP_B/300 pilot/B300/noise16 G=580, R=1: сохранено 11/11, этапов 0/39, ошибок в учтенных базах 0, ETA скана 0.0 мин
+CMP_B/300 pilot/B300/window/upper G=573, R=1: сохранено 1/6, этапов 0/39, ошибок в учтенных базах 0, ETA скана 0.0 мин
+CMP_B/100 pilot/B100/noise16 G=580, R=1: сохранено 11/11, этапов 0/39, ошибок в учтенных базах 0, ETA скана 0.0 мин
+CMP_B/100 current_pilot/B100 G=580, R=1: сохранено 11/11, этапов 0/39, ошибок в учтенных базах 0, ETA скана 0.0 мин
+[20261214T145512-50915b] fast/B200
+CMP_B/200 pilot/B200/noise16 G=580, R=1: сохранено 11/11, этапов 1/39, ошибок в учтенных базах 0, ETA скана 0.0 мин
+CMP_B/200 current_pilot/B200 G=580, R=1: сохранено 11/11, этапов 1/39, ошибок в учтенных базах 0, ETA скана 0.0 мин
+[20261214T145512-50915b] fast/B300
+CMP_B/300 current_pilot/B300 G=580, R=1: сохранено 11/11, этапов 2/39, ошибок в учтенных базах 44, ETA скана 0.0 мин
+[20261214T145512-50915b] fast/B400
+CMP_B/400 pilot/B400/noise16 G=580, R=1: сохранено 11/11, этапов 3/39, ошибок в учтенных базах 44, ETA скана 0.0 мин
+CMP_B/400 current_pilot/B400 G=580, R=1: сохранено 11/11, этапов 3/39, ошибок в учтенных базах 44, ETA скана 0.0 мин
+[20261214T145512-50915b] fast/B500
+CMP_B/500 pilot/B500/noise16 G=580, R=1: сохранено 11/11, этапов 4/39, ошибок в учтенных базах 44, ETA скана 0.0 мин
+CMP_B/500 current_pilot/B500 G=580, R=1: сохранено 11/11, этапов 4/39, ошибок в учтенных базах 44, ETA скана 0.0 мин
+[20261214T145512-50915b] fast/B600
+CMP_B/600 pilot/B600/noise16 G=580, R=1: сохранено 11/11, этапов 5/39, ошибок в учтенных базах 44, ETA скана 0.0 мин
+CMP_B/600 current_pilot/B600 G=580, R=1: сохранено 11/11, этапов 5/39, ошибок в учтенных базах 44, ETA скана 0.0 мин
+[20261214T145512-50915b] fast/C100
+CMP_C/300 pilot/C300/noise16 G=580, R=1: сохранено 11/11, этапов 6/39, ошибок в учтенных базах 44, ETA скана 0.0 мин
+CMP_C/100 pilot/C100/noise16 G=580, R=1: сохранено 11/11, этапов 6/39, ошибок в учтенных базах 44, ETA скана 0.0 мин
+CMP_C/100 current_pilot/C100 G=580, R=1: сохранено 11/11, этапов 6/39, ошибок в учтенных базах 44, ETA скана 0.0 мин
+[20261214T145512-50915b] fast/C200
+CMP_C/200 pilot/C200/noise16 G=580, R=1: сохранено 11/11, этапов 7/39, ошибок в учтенных базах 44, ETA скана 0.0 мин
+CMP_C/200 current_pilot/C200 G=580, R=1: сохранено 11/11, этапов 7/39, ошибок в учтенных базах 44, ETA скана 0.0 мин
+[20261214T145512-50915b] fast/C300
+CMP_C/300 current_pilot/C300 G=580, R=1: сохранено 11/11, этапов 8/39, ошибок в учтенных базах 88, ETA скана 0.0 мин
+[20261214T145512-50915b] fast/C400
+CMP_C/400 pilot/C400/noise16 G=580, R=1: сохранено 11/11, этапов 9/39, ошибок в учтенных базах 88, ETA скана 0.0 мин
+CMP_C/400 current_pilot/C400 G=580, R=1: сохранено 11/11, этапов 9/39, ошибок в учтенных базах 88, ETA скана 0.0 мин
+[20261214T145512-50915b] fast/C500
+CMP_C/500 pilot/C500/noise16 G=580, R=1: сохранено 11/11, этапов 10/39, ошибок в учтенных базах 88, ETA скана 0.0 мин
+CMP_C/500 current_pilot/C500 G=580, R=1: сохранено 11/11, этапов 10/39, ошибок в учтенных базах 88, ETA скана 0.0 мин
+[20261214T145512-50915b] fast/C600
+CMP_C/600 pilot/C600/noise16 G=580, R=1: сохранено 11/11, этапов 11/39, ошибок в учтенных базах 88, ETA скана 0.0 мин
+CMP_C/600 current_pilot/C600 G=580, R=1: сохранено 11/11, этапов 11/39, ошибок в учтенных базах 88, ETA скана 0.0 мин
+[20261214T145512-50915b] fast/D100
+CMP_D/300 pilot/D300/noise16 G=580, R=1: сохранено 11/11, этапов 12/39, ошибок в учтенных базах 88, ETA скана 0.0 мин
+CMP_D/100 pilot/D100/noise16 G=580, R=1: сохранено 11/11, этапов 12/39, ошибок в учтенных базах 88, ETA скана 0.0 мин
+CMP_D/100 current_pilot/D100 G=580, R=1: сохранено 11/11, этапов 12/39, ошибок в учтенных базах 88, ETA скана 0.0 мин
+[20261214T145512-50915b] fast/D200
+CMP_D/200 pilot/D200/noise16 G=580, R=1: сохранено 11/11, этапов 13/39, ошибок в учтенных базах 88, ETA скана 0.0 мин
+CMP_D/200 current_pilot/D200 G=580, R=1: сохранено 11/11, этапов 13/39, ошибок в учтенных базах 88, ETA скана 0.0 мин
+[20261214T145512-50915b] fast/D300
+CMP_D/300 current_pilot/D300 G=580, R=1: сохранено 11/11, этапов 14/39, ошибок в учтенных базах 132, ETA скана 0.0 мин
+[20261214T145512-50915b] fast/D400
+CMP_D/400 pilot/D400/noise16 G=580, R=1: сохранено 11/11, этапов 15/39, ошибок в учтенных базах 132, ETA скана 0.0 мин
+CMP_D/400 current_pilot/D400 G=580, R=1: сохранено 11/11, этапов 15/39, ошибок в учтенных базах 132, ETA скана 0.0 мин
+[20261214T145512-50915b] fast/D500
+CMP_D/500 pilot/D500/noise16 G=580, R=1: сохранено 11/11, этапов 16/39, ошибок в учтенных базах 132, ETA скана 0.0 мин
+CMP_D/500 current_pilot/D500 G=580, R=1: сохранено 11/11, этапов 16/39, ошибок в учтенных базах 132, ETA скана 0.0 мин
+[20261214T145512-50915b] fast/D600
+CMP_D/600 pilot/D600/noise16 G=580, R=1: сохранено 11/11, этапов 17/39, ошибок в учтенных базах 132, ETA скана 0.0 мин
+CMP_D/600 current_pilot/D600 G=580, R=1: сохранено 11/11, этапов 17/39, ошибок в учтенных базах 132, ETA скана 0.0 мин
+[20261214T145512-50915b] current_selection/CMP_B
+[20261214T145512-50915b] current_selection/CMP_C
+[20261214T145512-50915b] current_selection/CMP_D
+[20261214T145512-50915b] verification/B100
+CMP_B/100 verification/B100/00409fb2a70ec122 G=580, R=1: сохранено 11/11, этапов 21/39, ошибок в учтенных базах 132, ETA скана 0.0 мин
+[20261214T145512-50915b] verification/B200
+CMP_B/200 verification/B200/00409fb2a70ec122 G=580, R=1: сохранено 11/11, этапов 22/39, ошибок в учтенных базах 132, ETA скана 0.0 мин
+[20261214T145512-50915b] verification/B300
+CMP_B/300 verification/B300/00409fb2a70ec122 G=580, R=1: сохранено 11/11, этапов 23/39, ошибок в учтенных базах 132, ETA скана 0.0 мин
+[20261214T145512-50915b] verification/B400
+CMP_B/400 verification/B400/00409fb2a70ec122 G=580, R=1: сохранено 11/11, этапов 24/39, ошибок в учтенных базах 132, ETA скана 0.0 мин
+[20261214T145512-50915b] verification/B500
+CMP_B/500 verification/B500/00409fb2a70ec122 G=580, R=1: сохранено 11/11, этапов 25/39, ошибок в учтенных базах 132, ETA скана 0.0 мин
+[20261214T145512-50915b] verification/B600
+CMP_B/600 verification/B600/00409fb2a70ec122 G=580, R=1: сохранено 11/11, этапов 26/39, ошибок в учтенных базах 132, ETA скана 0.0 мин
+[20261214T145512-50915b] verification/C100
+CMP_C/100 verification/C100/00409fb2a70ec122 G=580, R=1: сохранено 11/11, этапов 27/39, ошибок в учтенных базах 132, ETA скана 0.0 мин
+[20261214T145512-50915b] verification/C200
+CMP_C/200 verification/C200/00409fb2a70ec122 G=580, R=1: сохранено 11/11, этапов 28/39, ошибок в учтенных базах 132, ETA скана 0.0 мин
+[20261214T145512-50915b] verification/C300
+CMP_C/300 verification/C300/00409fb2a70ec122 G=580, R=1: сохранено 11/11, этапов 29/39, ошибок в учтенных базах 132, ETA скана 0.0 мин
+[20261214T145512-50915b] verification/C400
+CMP_C/400 verification/C400/00409fb2a70ec122 G=580, R=1: сохранено 11/11, этапов 30/39, ошибок в учтенных базах 132, ETA скана 0.0 мин
+[20261214T145512-50915b] verification/C500
+CMP_C/500 verification/C500/00409fb2a70ec122 G=580, R=1: сохранено 11/11, этапов 31/39, ошибок в учтенных базах 132, ETA скана 0.0 мин
+[20261214T145512-50915b] verification/C600
+CMP_C/600 verification/C600/00409fb2a70ec122 G=580, R=1: сохранено 11/11, этапов 32/39, ошибок в учтенных базах 132, ETA скана 0.0 мин
+[20261214T145512-50915b] verification/D100
+CMP_D/100 verification/D100/00409fb2a70ec122 G=580, R=1: сохранено 11/11, этапов 33/39, ошибок в учтенных базах 132, ETA скана 0.0 мин
+[20261214T145512-50915b] verification/D200
+CMP_D/200 verification/D200/00409fb2a70ec122 G=580, R=1: сохранено 11/11, этапов 34/39, ошибок в учтенных базах 132, ETA скана 0.0 мин
+[20261214T145512-50915b] verification/D300
+CMP_D/300 verification/D300/00409fb2a70ec122 G=580, R=1: сохранено 11/11, этапов 35/39, ошибок в учтенных базах 132, ETA скана 0.0 мин
+[20261214T145512-50915b] verification/D400
+CMP_D/400 verification/D400/00409fb2a70ec122 G=580, R=1: сохранено 11/11, этапов 36/39, ошибок в учтенных базах 132, ETA скана 0.0 мин
+[20261214T145512-50915b] verification/D500
+CMP_D/500 verification/D500/00409fb2a70ec122 G=580, R=1: сохранено 11/11, этапов 37/39, ошибок в учтенных базах 132, ETA скана 0.0 мин
+[20261214T145512-50915b] verification/D600
+CMP_D/600 verification/D600/00409fb2a70ec122 G=580, R=1: сохранено 11/11, этапов 38/39, ошибок в учтенных базах 132, ETA скана 0.0 мин
+[20261214T145514-3f9701] fast/B100
+CMP_B/600 pilot/B600/noise16 G=580, R=1: сохранено 11/11, этапов 0/39, ошибок в учтенных базах 0, ETA скана 0.0 мин
+CMP_B/600 pilot/B600/window/upper G=573, R=1: сохранено 1/6, этапов 0/39, ошибок в учтенных базах 0, ETA скана 0.0 мин
+CMP_B/100 pilot/B100/noise16 G=580, R=1: сохранено 11/11, этапов 0/39, ошибок в учтенных базах 0, ETA скана 0.0 мин
+CMP_B/100 current_pilot/B100 G=580, R=1: сохранено 11/11, этапов 0/39, ошибок в учтенных базах 0, ETA скана 0.0 мин
+[20261214T145514-3f9701] fast/B200
+CMP_B/200 pilot/B200/noise16 G=580, R=1: сохранено 11/11, этапов 1/39, ошибок в учтенных базах 0, ETA скана 0.0 мин
+CMP_B/200 current_pilot/B200 G=580, R=1: сохранено 11/11, этапов 1/39, ошибок в учтенных базах 0, ETA скана 0.0 мин
+[20261214T145514-3f9701] fast/B300
+CMP_B/300 pilot/B300/noise16 G=580, R=1: сохранено 11/11, этапов 2/39, ошибок в учтенных базах 0, ETA скана 0.0 мин
+CMP_B/300 current_pilot/B300 G=580, R=1: сохранено 11/11, этапов 2/39, ошибок в учтенных базах 44, ETA скана 0.0 мин
+[20261214T145514-3f9701] fast/B400
+CMP_B/400 pilot/B400/noise16 G=580, R=1: сохранено 11/11, этапов 3/39, ошибок в учтенных базах 44, ETA скана 0.0 мин
+CMP_B/400 current_pilot/B400 G=580, R=1: сохранено 11/11, этапов 3/39, ошибок в учтенных базах 44, ETA скана 0.0 мин
+[20261214T145514-3f9701] fast/B500
+CMP_B/500 pilot/B500/noise16 G=580, R=1: сохранено 11/11, этапов 4/39, ошибок в учтенных базах 44, ETA скана 0.0 мин
+CMP_B/500 current_pilot/B500 G=580, R=1: сохранено 11/11, этапов 4/39, ошибок в учтенных базах 44, ETA скана 0.0 мин
+[20261214T145514-3f9701] fast/B600
+CMP_B/600 current_pilot/B600 G=580, R=1: сохранено 11/11, этапов 5/39, ошибок в учтенных базах 44, ETA скана 0.0 мин
+[20261214T145514-3f9701] fast/C100
+CMP_C/600 pilot/C600/noise16 G=580, R=1: сохранено 11/11, этапов 6/39, ошибок в учтенных базах 44, ETA скана 0.0 мин
+CMP_C/100 pilot/C100/noise16 G=580, R=1: сохранено 11/11, этапов 6/39, ошибок в учтенных базах 44, ETA скана 0.0 мин
+CMP_C/100 current_pilot/C100 G=580, R=1: сохранено 11/11, этапов 6/39, ошибок в учтенных базах 44, ETA скана 0.0 мин
+[20261214T145514-3f9701] fast/C200
+CMP_C/200 pilot/C200/noise16 G=580, R=1: сохранено 11/11, этапов 7/39, ошибок в учтенных базах 44, ETA скана 0.0 мин
+CMP_C/200 current_pilot/C200 G=580, R=1: сохранено 11/11, этапов 7/39, ошибок в учтенных базах 44, ETA скана 0.0 мин
+[20261214T145514-3f9701] fast/C300
+CMP_C/300 pilot/C300/noise16 G=580, R=1: сохранено 11/11, этапов 8/39, ошибок в учтенных базах 44, ETA скана 0.0 мин
+CMP_C/300 current_pilot/C300 G=580, R=1: сохранено 11/11, этапов 8/39, ошибок в учтенных базах 88, ETA скана 0.0 мин
+[20261214T145514-3f9701] fast/C400
+CMP_C/400 pilot/C400/noise16 G=580, R=1: сохранено 11/11, этапов 9/39, ошибок в учтенных базах 88, ETA скана 0.0 мин
+CMP_C/400 current_pilot/C400 G=580, R=1: сохранено 11/11, этапов 9/39, ошибок в учтенных базах 88, ETA скана 0.0 мин
+[20261214T145514-3f9701] fast/C500
+CMP_C/500 pilot/C500/noise16 G=580, R=1: сохранено 11/11, этапов 10/39, ошибок в учтенных базах 88, ETA скана 0.0 мин
+CMP_C/500 current_pilot/C500 G=580, R=1: сохранено 11/11, этапов 10/39, ошибок в учтенных базах 88, ETA скана 0.0 мин
+[20261214T145514-3f9701] fast/C600
+CMP_C/600 current_pilot/C600 G=580, R=1: сохранено 11/11, этапов 11/39, ошибок в учтенных базах 88, ETA скана 0.0 мин
+[20261214T145514-3f9701] fast/D100
+CMP_D/600 pilot/D600/noise16 G=580, R=1: сохранено 11/11, этапов 12/39, ошибок в учтенных базах 88, ETA скана 0.0 мин
+CMP_D/100 pilot/D100/noise16 G=580, R=1: сохранено 11/11, этапов 12/39, ошибок в учтенных базах 88, ETA скана 0.0 мин
+CMP_D/100 current_pilot/D100 G=580, R=1: сохранено 11/11, этапов 12/39, ошибок в учтенных базах 88, ETA скана 0.0 мин
+[20261214T145514-3f9701] fast/D200
+CMP_D/200 pilot/D200/noise16 G=580, R=1: сохранено 11/11, этапов 13/39, ошибок в учтенных базах 88, ETA скана 0.0 мин
+CMP_D/200 current_pilot/D200 G=580, R=1: сохранено 11/11, этапов 13/39, ошибок в учтенных базах 88, ETA скана 0.0 мин
+[20261214T145514-3f9701] fast/D300
+CMP_D/300 pilot/D300/noise16 G=580, R=1: сохранено 11/11, этапов 14/39, ошибок в учтенных базах 88, ETA скана 0.0 мин
+CMP_D/300 current_pilot/D300 G=580, R=1: сохранено 11/11, этапов 14/39, ошибок в учтенных базах 132, ETA скана 0.0 мин
+[20261214T145514-3f9701] fast/D400
+CMP_D/400 pilot/D400/noise16 G=580, R=1: сохранено 11/11, этапов 15/39, ошибок в учтенных базах 132, ETA скана 0.0 мин
+CMP_D/400 current_pilot/D400 G=580, R=1: сохранено 11/11, этапов 15/39, ошибок в учтенных базах 132, ETA скана 0.0 мин
+[20261214T145514-3f9701] fast/D500
+CMP_D/500 pilot/D500/noise16 G=580, R=1: сохранено 11/11, этапов 16/39, ошибок в учтенных базах 132, ETA скана 0.0 мин
+CMP_D/500 current_pilot/D500 G=580, R=1: сохранено 11/11, этапов 16/39, ошибок в учтенных базах 132, ETA скана 0.0 мин
+[20261214T145514-3f9701] fast/D600
+CMP_D/600 current_pilot/D600 G=580, R=1: сохранено 11/11, этапов 17/39, ошибок в учтенных базах 132, ETA скана 0.0 мин
+[20261214T145514-3f9701] current_selection/CMP_B
+[20261214T145514-3f9701] current_selection/CMP_C
+[20261214T145514-3f9701] current_selection/CMP_D
+[20261214T145514-3f9701] verification/B100
+CMP_B/100 verification/B100/00409fb2a70ec122 G=580, R=1: сохранено 11/11, этапов 21/39, ошибок в учтенных базах 132, ETA скана 0.0 мин
+[20261214T145514-3f9701] verification/B200
+CMP_B/200 verification/B200/00409fb2a70ec122 G=580, R=1: сохранено 11/11, этапов 22/39, ошибок в учтенных базах 132, ETA скана 0.0 мин
+[20261214T145514-3f9701] verification/B300
+CMP_B/300 verification/B300/00409fb2a70ec122 G=580, R=1: сохранено 11/11, этапов 23/39, ошибок в учтенных базах 132, ETA скана 0.0 мин
+[20261214T145514-3f9701] verification/B400
+CMP_B/400 verification/B400/00409fb2a70ec122 G=580, R=1: сохранено 11/11, этапов 24/39, ошибок в учтенных базах 132, ETA скана 0.0 мин
+[20261214T145514-3f9701] verification/B500
+CMP_B/500 verification/B500/00409fb2a70ec122 G=580, R=1: сохранено 11/11, этапов 25/39, ошибок в учтенных базах 132, ETA скана 0.0 мин
+[20261214T145514-3f9701] verification/B600
+CMP_B/600 verification/B600/00409fb2a70ec122 G=580, R=1: сохранено 11/11, этапов 26/39, ошибок в учтенных базах 132, ETA скана 0.0 мин
+[20261214T145514-3f9701] verification/C100
+CMP_C/100 verification/C100/00409fb2a70ec122 G=580, R=1: сохранено 11/11, этапов 27/39, ошибок в учтенных базах 132, ETA скана 0.0 мин
+[20261214T145514-3f9701] verification/C200
+CMP_C/200 verification/C200/00409fb2a70ec122 G=580, R=1: сохранено 11/11, этапов 28/39, ошибок в учтенных базах 132, ETA скана 0.0 мин
+[20261214T145514-3f9701] verification/C300
+CMP_C/300 verification/C300/00409fb2a70ec122 G=580, R=1: сохранено 11/11, этапов 29/39, ошибок в учтенных базах 132, ETA скана 0.0 мин
+[20261214T145514-3f9701] verification/C400
+CMP_C/400 verification/C400/00409fb2a70ec122 G=580, R=1: сохранено 11/11, этапов 30/39, ошибок в учтенных базах 132, ETA скана 0.0 мин
+[20261214T145514-3f9701] verification/C500
+CMP_C/500 verification/C500/00409fb2a70ec122 G=580, R=1: сохранено 11/11, этапов 31/39, ошибок в учтенных базах 132, ETA скана 0.0 мин
+[20261214T145514-3f9701] verification/C600
+CMP_C/600 verification/C600/00409fb2a70ec122 G=580, R=1: сохранено 11/11, этапов 32/39, ошибок в учтенных базах 132, ETA скана 0.0 мин
+[20261214T145514-3f9701] verification/D100
+CMP_D/100 verification/D100/00409fb2a70ec122 G=580, R=1: сохранено 11/11, этапов 33/39, ошибок в учтенных базах 132, ETA скана 0.0 мин
+[20261214T145514-3f9701] verification/D200
+CMP_D/200 verification/D200/00409fb2a70ec122 G=580, R=1: сохранено 11/11, этапов 34/39, ошибок в учтенных базах 132, ETA скана 0.0 мин
+[20261214T145514-3f9701] verification/D300
+CMP_D/300 verification/D300/00409fb2a70ec122 G=580, R=1: сохранено 11/11, этапов 35/39, ошибок в учтенных базах 132, ETA скана 0.0 мин
+[20261214T145514-3f9701] verification/D400
+CMP_D/400 verification/D400/00409fb2a70ec122 G=580, R=1: сохранено 11/11, этапов 36/39, ошибок в учтенных базах 132, ETA скана 0.0 мин
+[20261214T145514-3f9701] verification/D500
+CMP_D/500 verification/D500/00409fb2a70ec122 G=580, R=1: сохранено 11/11, этапов 37/39, ошибок в учтенных базах 132, ETA скана 0.0 мин
+[20261214T145514-3f9701] verification/D600
+CMP_D/600 verification/D600/00409fb2a70ec122 G=580, R=1: сохранено 11/11, этапов 38/39, ошибок в учтенных базах 132, ETA скана 0.0 мин
+ok
+
+----------------------------------------------------------------------
+Ran 72 tests in 59.190s
+
+OK
+test_partial_fifo_stops_then_v05_resumes_after_fresh_accepted_baseline (test_adaptive_r04.AdaptiveTests.test_partial_fifo_stops_then_v05_resumes_after_fresh_accepted_baseline) ... ok
+test_probe_executes_without_candidate_grant_and_admits_only_on_measured_review (test_adaptive_r04.AdaptiveTests.test_probe_executes_without_candidate_grant_and_admits_only_on_measured_review) ... ok
+test_stop_file_prevents_first_shutter_and_leaves_confirmable_result (test_adaptive_r04.AdaptiveTests.test_stop_file_prevents_first_shutter_and_leaves_confirmable_result) ... ok
+test_two_full_v05_runs_choose_different_next_requests_from_wire_counts (test_adaptive_r04.AdaptiveTests.test_two_full_v05_runs_choose_different_next_requests_from_wire_counts) ... ok
+test_v05_contract_full_and_grouped_injection_with_dynamic_num (test_adaptive_r04.AdaptiveTests.test_v05_contract_full_and_grouped_injection_with_dynamic_num) ... ok
+test_each_probe_changes_one_capability_and_duration_is_calculated (test_adaptive_r04.R04PolicyTests.test_each_probe_changes_one_capability_and_duration_is_calculated) ... ok
+test_grants_and_pixel_field_semantics (test_adaptive_r04.R04PolicyTests.test_grants_and_pixel_field_semantics) ... ok
+test_analog_fields_and_prohibited_updates (test_core.EngineTests.test_analog_fields_and_prohibited_updates) ... ok
+test_changed_fast_config_is_uploaded_at_unchanged_clock_policy (test_core.EngineTests.test_changed_fast_config_is_uploaded_at_unchanged_clock_policy) ... ok
+test_dma_or_asic_failure_faults_each_critical_phase (test_core.EngineTests.test_dma_or_asic_failure_faults_each_critical_phase) ... ok
+test_full_flag_is_not_whole_status_constant (test_core.EngineTests.test_full_flag_is_not_whole_status_constant) ... ok
+test_full_frames_preserve_snapshots_and_timings (test_core.EngineTests.test_full_frames_preserve_snapshots_and_timings) ... ok
+test_icr_full_word_copy_rejected_by_independent_peer (test_core.EngineTests.test_icr_full_word_copy_rejected_by_independent_peer) ... ok
+test_pending_fifo_at_start_prevents_stale_frame (test_core.EngineTests.test_pending_fifo_at_start_prevents_stale_frame) ... ok
+test_raw_output_journal_preserves_integrity_and_attempt (test_core.EngineTests.test_raw_output_journal_preserves_integrity_and_attempt) ... ok
+test_register_fragments_mask_and_w1c (test_core.EngineTests.test_register_fragments_mask_and_w1c) ... ok
+test_stalled_new_shutter_and_new_session_generation (test_core.EngineTests.test_stalled_new_shutter_and_new_session_generation) ... ok
+test_version_gate_wrong_chip_wrong_mode_and_v201 (test_core.EngineTests.test_version_gate_wrong_chip_wrong_mode_and_v201) ... ok
+test_asymmetric_mixed_planes (test_core.MatrixTests.test_asymmetric_mixed_planes) ... ok
+test_config_ones_from_register_and_diagram (test_core.MatrixTests.test_config_ones_from_register_and_diagram) ... ok
+test_counter_bounds (test_core.MatrixTests.test_counter_bounds) ... ok
+test_counter_ones_from_decoder_and_diagram (test_core.MatrixTests.test_counter_ones_from_decoder_and_diagram) ... ok
+test_import_cardinalities_and_hash (test_core.MatrixTests.test_import_cardinalities_and_hash) ... ok
+test_lfsr_zero_reserved_and_saturation (test_core.MatrixTests.test_lfsr_zero_reserved_and_saturation) ... ok
+test_pixel_boundary_and_foreign_update_refused (test_core.MatrixTests.test_pixel_boundary_and_foreign_update_refused) ... ok
+test_random_roundtrip (test_core.MatrixTests.test_random_roundtrip) ... ok
+test_win205_counter_formula_for_every_coordinate (test_core.MatrixTests.test_win205_counter_formula_for_every_coordinate) ... ok
+test_absolute_deadline_with_incomplete_fragments (test_core.ProtocolTests.test_absolute_deadline_with_incomplete_fragments) ... ok
+test_bad_reply_ends_generation (test_core.ProtocolTests.test_bad_reply_ends_generation) ... ok
+test_control_stream_binary_embedded_delimiters (test_core.ProtocolTests.test_control_stream_binary_embedded_delimiters) ... ok
+test_echo_then_binary_coalesced_or_fragmented (test_core.ProtocolTests.test_echo_then_binary_coalesced_or_fragmented) ... ok
+test_invalid_operation_cannot_transmit (test_core.ProtocolTests.test_invalid_operation_cannot_transmit) ... ok
+test_offline_audit_rejects_network (test_core.ProtocolTests.test_offline_audit_rejects_network) ... ok
+test_physical_read_policy_refuses_write_before_send (test_core.ProtocolTests.test_physical_read_policy_refuses_write_before_send) ... ok
+test_read_only_probe_socket_order_and_whitelist (test_core.ProtocolTests.test_read_only_probe_socket_order_and_whitelist) ... ok
+test_status_multiline_and_get_pins (test_core.ProtocolTests.test_status_multiline_and_get_pins) ... ok
+test_unknown_command_has_server_suffix (test_core.ProtocolTests.test_unknown_command_has_server_suffix) ... ok
+test_v201_burst_suffix_does_not_arm_ctrl (test_core.ProtocolTests.test_v201_burst_suffix_does_not_arm_ctrl) ... ok
+test_v201_pulse_estimate_is_opt_in_and_signed (test_core.ProtocolTests.test_v201_pulse_estimate_is_opt_in_and_signed) ... ok
+test_v201_timing_does_not_claim_hardware_counts (test_core.ProtocolTests.test_v201_timing_does_not_claim_hardware_counts) ... ok
+test_import_only_explicit_full_config_words (test_core.StockExportTests.test_import_only_explicit_full_config_words) ... ok
+test_choice_and_readback_masks (test_kpx_v06.DirectV06Tests.test_choice_and_readback_masks) ... ok
+test_clock_probe_requires_positive_driven_mifi_words (test_kpx_v06.DirectV06Tests.test_clock_probe_requires_positive_driven_mifi_words) ... ok
+test_dynamic_campaign_and_stop_at_owner_boundary (test_kpx_v06.DirectV06Tests.test_dynamic_campaign_and_stop_at_owner_boundary) ... ok
+test_exact_clock_grant_is_used_for_full_fifo (test_kpx_v06.DirectV06Tests.test_exact_clock_grant_is_used_for_full_fifo) ... ok
+test_partial_fifo_stops_legacy_lock_and_resume_after_review (test_kpx_v06.DirectV06Tests.test_partial_fifo_stops_legacy_lock_and_resume_after_review) ... ok
+test_saved_setup_preserves_orthogonal_options (test_kpx_v06.DirectV06Tests.test_saved_setup_preserves_orthogonal_options) ... ok
+test_single_pair_polarity_dl_exposure_and_explicit_restore (test_kpx_v06.DirectV06Tests.test_single_pair_polarity_dl_exposure_and_explicit_restore) ... ok
+test_complete_primary_acceptance_chain (test_physical_acceptance.AcceptanceTests.test_complete_primary_acceptance_chain) ... ok
+test_data_close_and_incomplete_second_channel (test_physical_acceptance.AcceptanceTests.test_data_close_and_incomplete_second_channel) ... ok
+test_default_and_wrong_receipt_rejected_before_socket (test_physical_acceptance.AcceptanceTests.test_default_and_wrong_receipt_rejected_before_socket) ... ok
+test_i2c_short_read_nack_and_partial_miso_never_replay (test_physical_acceptance.AcceptanceTests.test_i2c_short_read_nack_and_partial_miso_never_replay) ... ok
+test_partial_outgoing_spi_leaves_recovery_latch (test_physical_acceptance.AcceptanceTests.test_partial_outgoing_spi_leaves_recovery_latch) ... ok
+test_pin_mismatch_blocks_every_write (test_physical_acceptance.AcceptanceTests.test_pin_mismatch_blocks_every_write) ... ok
+test_pwm_ack_loss_does_not_attempt_ctrl_stop_or_shutter (test_physical_acceptance.AcceptanceTests.test_pwm_ack_loss_does_not_attempt_ctrl_stop_or_shutter) ... ok
+test_reset_init_branch_matches_confirmed_word (test_physical_acceptance.AcceptanceTests.test_reset_init_branch_matches_confirmed_word) ... ok
+test_self_clearing_config_enable_preserves_observed_stock_or (test_physical_acceptance.AcceptanceTests.test_self_clearing_config_enable_preserves_observed_stock_or) ... ok
+test_stock_icr_does_not_copy_unknown_rwac_bits (test_physical_acceptance.AcceptanceTests.test_stock_icr_does_not_copy_unknown_rwac_bits) ... ok
+test_write_guard_blocks_power_crw_burst_and_unapproved_lengths (test_physical_acceptance.AcceptanceTests.test_write_guard_blocks_power_crw_burst_and_unapproved_lengths) ... ok
+test_captured_stock_payload_deinterleaves_without_using_gui_defaults (test_physical_acceptance.SnapshotAndClockTests.test_captured_stock_payload_deinterleaves_without_using_gui_defaults) ... ok
+test_full_mixed_gui_export_uses_exact_niisi_mifi_and_override (test_physical_acceptance.SnapshotAndClockTests.test_full_mixed_gui_export_uses_exact_niisi_mifi_and_override) ... ok
+test_grouping_keeps_control_sequence_and_exact_scl_budget (test_physical_acceptance.SnapshotAndClockTests.test_grouping_keeps_control_sequence_and_exact_scl_budget) ... ok
+test_candidate_clocks_and_each_optimization_need_admission (test_sequence.CommissionTests.test_candidate_clocks_and_each_optimization_need_admission) ... ok
+test_failure_after_dac_write_latches_and_does_not_restore (test_sequence.CommissionTests.test_failure_after_dac_write_latches_and_does_not_restore) ... ok
+test_grouped_i2c_short_read_stops_before_shutter (test_sequence.CommissionTests.test_grouped_i2c_short_read_stops_before_shutter) ... ok
+test_import_gui_and_compare_payload_rejects_mismatched_images (test_sequence.CommissionTests.test_import_gui_and_compare_payload_rejects_mismatched_images) ... ok
+test_never_dials_before_earlier_review_or_explicit_authorization (test_sequence.CommissionTests.test_never_dials_before_earlier_review_or_explicit_authorization) ... ok
+test_trial_and_sequence_campaign_with_masked_dac_and_num (test_sequence.CommissionTests.test_trial_and_sequence_campaign_with_masked_dac_and_num) ... ok
+test_fast_flags_independent_and_default_off (test_sequence.SequencePlanTests.test_fast_flags_independent_and_default_off) ... ok
+test_frequency_per_transaction_and_kind (test_sequence.SequencePlanTests.test_frequency_per_transaction_and_kind) ... ok
+test_num_bit_masks_and_kipix_preservation (test_sequence.SequencePlanTests.test_num_bit_masks_and_kipix_preservation) ... ok
+test_stock_25_bank_and_contiguous_i2c_budget (test_sequence.SequencePlanTests.test_stock_25_bank_and_contiguous_i2c_budget) ... ok
+test_adaptive_noise_and_maj_match (test_v05_adapter.BridgeTests.test_adaptive_noise_and_maj_match) ... ok
+test_adaptive_scurve_three_stages_match (test_v05_adapter.BridgeTests.test_adaptive_scurve_three_stages_match) ... ok
+test_both_direct_modes_match_legacy_word_order_in_all_windows (test_v05_adapter.BridgeTests.test_both_direct_modes_match_legacy_word_order_in_all_windows) ... ok
+test_mask_and_subset_does_not_change_physical_matrix (test_v05_adapter.BridgeTests.test_mask_and_subset_does_not_change_physical_matrix) ... ok
+test_peripheral_current_selection_from_original_kpx_method (test_v05_adapter.BridgeTests.test_peripheral_current_selection_from_original_kpx_method) ... ok
+test_pixel_fields_and_lfsr_consistent_with_original (test_v05_adapter.BridgeTests.test_pixel_fields_and_lfsr_consistent_with_original) ... ok
+test_resume_uses_sqlite_and_new_connection_no_repeat_of_saved_frame (test_v05_adapter.BridgeTests.test_resume_uses_sqlite_and_new_connection_no_repeat_of_saved_frame) ... ok
+
+----------------------------------------------------------------------
+Ran 79 tests in 49.773s
+
+OK

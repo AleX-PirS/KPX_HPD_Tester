@@ -1,0 +1,494 @@
+"""Daily hardware operations, with details and experimental controls on demand."""
+
+from concurrent.futures import Future
+from dataclasses import replace
+from ipaddress import IPv4Address
+import json
+from pathlib import Path
+from queue import Empty, Queue
+import sys
+
+from PyQt6.QtCore import QSettings
+from PyQt6.QtWidgets import (
+    QApplication, QComboBox, QDialog, QFileDialog, QGroupBox, QHBoxLayout, QLabel,
+    QLineEdit, QMessageBox, QPlainTextEdit, QPushButton, QVBoxLayout,
+)
+
+from calibration_campaign.direct_setup import DirectSetup
+from calibration_campaign.hardware_gui import HardwareWindow
+from calibration_campaign.interfaces import StopRequested, select_backend
+from calibration_campaign.settings import ROOT
+from calibration_campaign.storage import fresh_id
+from mgpd_direct.kpx import Controls
+from .check import run_check
+from .comparison import Provider, compare
+from .legacy import SnapshotLegacy
+from .qualification import LABELS, candidate, qualify
+from .session import BASE, QuickOwner, WorkingMatrix, app_home
+
+
+STATUS={"not_run":"Не выполнено","running":"Выполняется","passed":"Успешно",
+        "inconclusive":"Отклик не подтвержден","unconfirmed":"Не подтверждено",
+        "stopped":"Остановлено","failed":"Ошибка"}
+
+
+class HardwareWindowV063(HardwareWindow):
+    def __init__(self):
+        self._ui_ready=False
+        super().__init__(backend="DIRECT_COMPAT",setup=DirectSetup(Controls(),BASE))
+        self.setWindowTitle("KPX HPD Tester v06.3")
+        self.setMinimumWidth(740)
+        self.resize(820,590)
+        self.saved=QSettings("KPX", "HPD Tester v06.3")
+        self.events=Queue()
+        self.details={}
+        self.last_receipt=None
+        self.comparison_estimate=None
+        self.working=None
+        self.working_path=app_home()/"working_matrix.json"
+        if self.working_path.is_file():
+            try:
+                self.working=WorkingMatrix.restore(self.working_path)
+            except (KeyError,TypeError,ValueError,OSError) as error:
+                self.message.setText(str(error))
+        for button in (self.choose_work,self.wizard,self.confirm,self.save_button):
+            button.hide()
+        self.backend.removeItem(self.backend.findData("DIRECT_FAST"))
+        self.backend.setCurrentIndex(self.backend.findData(self.saved.value("backend","DIRECT_COMPAT")))
+        if self.backend.currentIndex()<0:
+            self.backend.setCurrentIndex(self.backend.findData("DIRECT_COMPAT"))
+        groups=self.centralWidget().findChildren(QGroupBox)
+        summary,form=(group.layout() for group in groups[:2])
+        summary.labelForField(self.acceptance).setText("Проверка")
+        self.acceptance.setText("Не выполнена")
+        groups[1].setTitle("Настройки измерения")
+        self.ip=QLineEdit(str(self.saved.value("ipv4","10.3.69.106")))
+        self.ip.setMaximumWidth(185)
+        row=QHBoxLayout()
+        row.addWidget(self.ip)
+        self.matrix_button=self.button(row,"Рабочий CFG…",self.choose_matrix)
+        self.matrix_label=QLabel()
+        row.addWidget(self.matrix_label,1)
+        summary.insertRow(0,"IPv4 ПЛК",row)
+        self.update_matrix_label()
+        for key,field,default in (("pol",self.pol,0),("dl",self.dl,16),("shutter",self.shutter,10000)):
+            field.setValue(self.saved.value(key,default,type=int))
+            field.valueChanged.connect(self.save_preferences)
+        self.ip.editingFinished.connect(self.save_preferences)
+        self.backend.currentIndexChanged.connect(self.save_preferences)
+        form.removeRow(self.clocks)
+        for index in reversed(range(form.rowCount())):
+            label=form.itemAt(index,form.ItemRole.LabelRole)
+            if label and label.widget().text()=="Ускорения":
+                form.removeRow(index)
+        self.clock_profile=QComboBox()
+        self.clock_profile.addItem("Базовый · 100 / 5 / 1 МГц",None)
+        for key,label in LABELS.items():
+            self.clock_profile.addItem(label,key)
+        self.exp_button=QPushButton("Проверить выбранный профиль")
+        self.exp_button.clicked.connect(self.speed_check)
+        exp=QHBoxLayout()
+        exp.addWidget(self.clock_profile,1)
+        exp.addWidget(self.exp_button)
+        form.insertRow(form.rowCount()-1,"FCLK и SCLK",exp)
+        self.clock_profile.currentIndexChanged.connect(self.update)
+        self.check_button.setText("Проверка стенда")
+        self.check_button.setMinimumHeight(42)
+        self.check_button.setStyleSheet("font-weight: 600; padding: 6px 12px;")
+        self.apply_button.setText("Применить настройки")
+        self.start_button.setText("Запустить научный тест")
+        actions=QHBoxLayout()
+        self.compare_button=self.button(actions,"Сравнение интерфейсов",self.open_comparison)
+        self.detail_button=self.button(actions,"Подробности проверки",self.show_details)
+        self.recover_button=self.button(actions,"Проверить восстановление",self.recover)
+        layout=self.centralWidget().layout()
+        layout.insertLayout(layout.indexOf(self.message),actions)
+        layout.addStretch()
+        self._ui_ready=True
+        self.update()
+
+    def save_preferences(self,*_):
+        if not hasattr(self,"ip"):
+            return
+        for key,val in (("ipv4",self.ip.text().strip()),("backend",self.backend.currentData()),
+                        ("pol",self.pol.value()),("dl",self.dl.value()),("shutter",self.shutter.value())):
+            self.saved.setValue(key,val)
+        self.saved.sync()
+
+    def show_acceptance(self,*_):
+        # The old engineering workflow is available through its own entry point.
+        return
+
+    def request(self):
+        feature=self.clock_profile.currentData()
+        options=candidate(feature) if feature and self.backend.currentData().startswith("DIRECT") else BASE
+        return DirectSetup(Controls(self.pol.value(),self.dl.value(),self.shutter.value()),options)
+
+    def update(self,*_):
+        if not self._ui_ready:
+            return
+        busy=self.future is not None
+        name=self.backend.currentData()
+        direct=name=="DIRECT_COMPAT"
+        attached=self.owner is not None or self.bound_backend is not None
+        faulted=bool(self.owner and self.owner.failed)
+        checked=bool(self.owner and self.owner._checks and self.owner._checks["status"]=="passed" and not faulted)
+        unresolved=bool(self.owner and self.owner._marker and self.owner._marker.exists()
+                        and not self.owner._tracked and not faulted)
+        try:
+            wanted=self.request()
+        except ValueError:
+            wanted=None
+        feature=self.clock_profile.currentData()
+        valid_options=wanted is not None and (not feature or not direct or
+                          (checked and wanted.options in self.owner._accepted_options.values()))
+        matched=self.applied is not None and wanted==self.applied
+        same_receipt=bool(self.last_receipt and self.working and
+            self.last_receipt[0]["matrix_sha256"]==self.working.matrix.digest and
+            self.last_receipt[0]["ipv4"]==self.ip.text().strip())
+        self.backend.setEnabled(not busy and not attached)
+        self.ip.setEnabled(not busy and not attached)
+        self.matrix_button.setEnabled(not busy and not attached)
+        self.connect_button.setEnabled(not busy and not attached and (name!="LEGACY" or same_receipt))
+        self.check_button.setEnabled(not busy and direct and not faulted and not unresolved)
+        self.apply_button.setEnabled(not busy and valid_options and (checked if direct else attached))
+        self.capture_button.setEnabled(not busy and matched and not faulted and name!="LEGACY")
+        self.start_button.setEnabled(not busy and matched and not faulted)
+        self.close_button.setEnabled(not busy and attached)
+        self.stop_button.setEnabled(self.measuring and not self.stop_event.is_set())
+        self.compare_button.setEnabled(not busy and (checked or (not attached and self.working is not None)))
+        self.detail_button.setEnabled(bool(self.details))
+        self.recover_button.setVisible(unresolved)
+        self.recover_button.setEnabled(not busy and unresolved and self.working is not None)
+        self.clock_profile.setEnabled(not busy and direct)
+        self.exp_button.setEnabled(not busy and checked and bool(feature))
+        for field in (self.mode,self.pol,self.dl,self.shutter,self.resume_button,self.maps_button):
+            field.setEnabled(not busy and not faulted)
+        ready=("Требуется восстановление" if faulted or unresolved else "Серия выполняется" if self.measuring else
+               "Готов к измерениям" if matched else "Примените настройки" if checked or self.bound_backend else
+               "Запустите проверку стенда" if attached else "Укажите IPv4 и рабочий CFG")
+        self.available.setText(ready)
+
+    def update_matrix_label(self):
+        if self.working is None:
+            self.matrix_label.setText("Профиль не выбран")
+        else:
+            self.matrix_label.setText(f"1024 слова · {self.working.matrix.digest[:10]}")
+            self.matrix_label.setToolTip("Выбранный рабочий образ. Побитовое чтение ASIC недоступно.")
+
+    def choose_matrix(self):
+        name,_=QFileDialog.getOpenFileName(self,"Штатный экспорт MGPDLab",str(ROOT),
+                                          "Профили (*.cfg *.bin *.payload);;Все файлы (*)")
+        if not name:
+            return
+        try:
+            proposed=WorkingMatrix.load(name)
+            n=sum(bool(word) for i,word in enumerate(proposed.matrix.words) if i%32<16)
+            answer=QMessageBox.question(self,"Рабочий профиль",
+                f"{Path(name).name}\n1024 слова, ненулевых слов НИИСИ {n} из 512.\n\n"
+                "Использовать этот образ при записи и восстановлении матрицы? "
+                "Совпадение с текущим состоянием матрицы ASIC не определялось.",
+                QMessageBox.StandardButton.Yes|QMessageBox.StandardButton.Cancel,QMessageBox.StandardButton.Cancel)
+            if answer!=QMessageBox.StandardButton.Yes:
+                return
+            proposed.store(self.working_path)
+        except (ValueError,OSError,RuntimeError) as error:
+            self.message.setText(str(error))
+            return
+        self.working=proposed
+        self.last_receipt=None
+        self.update_matrix_label()
+        self.update()
+
+    def _new_owner(self):
+        self.save_preferences()
+        return QuickOwner(ipv4=str(IPv4Address(self.ip.text().strip())),working=self.working,stop=self.stop_event)
+
+    def connect_stand(self):
+        name=self.backend.currentData()
+        if name!="DIRECT_COMPAT":
+            self.bound_backend=name
+            self.connection.setText("Локальная симуляция" if name=="SIMULATION" else "LEGACY · MGPDLab")
+            self.chip.setText("C0FFEE02 (модель)" if name=="SIMULATION" else "C0FFEE02")
+            self.acceptance.setText("Симуляция" if name=="SIMULATION" else "Рабочий профиль выбран")
+            self.update()
+            return
+        try:
+            owner=self._new_owner()
+        except ValueError as error:
+            self.message.setText(str(error))
+            return
+        self.owner=owner
+        self.submit(owner.connect,self.display)
+
+    def display(self,state):
+        self.connection.setText(f"Подключен · {state['server']} · адаптер 1")
+        self.chip.setText(state["chip_id"])
+        self.fsm.setText(state["fsm"])
+        self.acceptance.setText(STATUS.get(state["checks"],"Не выполнена"))
+        self.message.setText(f"Считано POL={state['pol']}, DL={state['dac_code_dl']}")
+
+    def check_stand(self):
+        if self.working is None:
+            if self.owner is not None:
+                self.message.setText("Отключите диагностический сеанс, затем выберите рабочий CFG.")
+                return
+            self.choose_matrix()
+            if self.working is None:
+                return
+        fresh=self.owner is None
+        if fresh:
+            try:
+                self.owner=self._new_owner()
+            except ValueError as error:
+                self.message.setText(str(error))
+                return
+        owner=self.owner
+        self.stop_event.clear()
+        self.applied=None
+        self.last_receipt=None
+        self.details={}
+        self.measuring=True
+        self.acceptance.setText("Выполняется")
+        def run():
+            if fresh:
+                self.events.put(("state",owner.connect()))
+            return run_check(owner,self.settings,lambda row:self.events.put(("check",row)))
+        def finished(report):
+            self.details=report
+            self.acceptance.setText(STATUS[report["status"]])
+            frames=report["steps"][-1].get("frames",0)
+            self.message.setText(f"{STATUS[report['status']]} · {frames} кадров · {report['elapsed_s']:.1f} с")
+            if report["status"]=="passed":
+                self.last_receipt=owner.receipt()
+                if (self.pol.value(),self.dl.value(),self.shutter.value(),self.clock_profile.currentData())==(0,16,10000,None) and owner._config is not None:
+                    self.applied=DirectSetup(Controls(),BASE)
+        self.submit(run,finished)
+
+    def speed_check(self):
+        key=self.clock_profile.currentData()
+        self.stop_event.clear()
+        self.measuring=True
+        self.applied=None
+        self.details={}
+        def done(result):
+            self.details=result
+            self.message.setText(STATUS[result["status"]]+f" · {LABELS[key]}")
+            self.last_receipt=self.owner.receipt()
+        self.submit(lambda:qualify(self.owner,key,self.settings,
+                                   lambda row:self.events.put(("check",row))),done)
+
+    def recover(self):
+        confirmation=QMessageBox.question(self,"Восстановление стенда",
+            "Загрузили рабочий CFG в MGPDLab, восстановили исходные регистры и закрыли MGPDLab?",
+            QMessageBox.StandardButton.Yes|QMessageBox.StandardButton.Cancel,QMessageBox.StandardButton.Cancel)
+        if confirmation==QMessageBox.StandardButton.Yes and self.owner:
+            self.submit(self.owner.recover,self.display)
+
+    def show_details(self):
+        dialog=QDialog(self)
+        dialog.setWindowTitle("Результаты операций")
+        dialog.resize(780,570)
+        layout=QVBoxLayout(dialog)
+        data=QPlainTextEdit()
+        data.setReadOnly(True)
+        data.setPlainText(json.dumps(self.details,indent=2,ensure_ascii=False))
+        layout.addWidget(data)
+        dialog.exec()
+
+    @staticmethod
+    def counts(row):
+        return "  ".join(f"{key} {cell['positive']} пикс."
+                         for key,cell in sorted(row.get("channels",{}).items()))
+
+    def poll(self):
+        while self._ui_ready:
+            try:
+                kind,row=self.events.get_nowait()
+            except Empty:
+                break
+            if kind=="state":
+                self.display(row)
+            elif kind=="comparison_closed":
+                self.connection.setText("Отключен")
+            elif kind=="receipt":
+                self.last_receipt=row
+            elif kind=="handoff":
+                name,response=row
+                msg=("Запустите MGPDLab, подключите нужный стенд, выберите SHUTTER Auto 10000 мкс "
+                     "и SCLK 1 МГц. Оставьте MGPDLab открытым."
+                     if name=="LEGACY" else "Закройте MGPDLab и другие клиенты PLC.")
+                response.set_result(not self.stop_event.is_set() and QMessageBox.question(
+                    self,f"Переключение на {name}",msg,
+                    QMessageBox.StandardButton.Ok|QMessageBox.StandardButton.Cancel)==QMessageBox.StandardButton.Ok)
+            elif kind=="progress":
+                label,n,total=row
+                if label.startswith("План сохранен."):
+                    self.comparison_estimate=label.split(". ",1)[1]
+                    self.details["comparison_plan"]=dict(frames=total,estimate=self.comparison_estimate)
+                suffix=f" · {self.comparison_estimate}" if self.comparison_estimate and not label.startswith("План сохранен.") else ""
+                self.message.setText(f"{label} · {n}/{total}{suffix}")
+                self.detail_button.setEnabled(bool(self.details))
+            else:
+                status=STATUS[row["status"]]
+                self.details.setdefault("steps",{})[row["operation"]]=row
+                self.acceptance.setText(status)
+                seconds=f" · {row['seconds']:.1f} с" if "seconds" in row else ""
+                self.message.setText(f"{row['operation']} · {status}{seconds} · {self.counts(row)}")
+                self.detail_button.setEnabled(True)
+        super().poll()
+        if self.owner and self.owner.failed:
+            self.acceptance.setText("Ошибка")
+            self.available.setText("Требуется восстановление")
+
+    def capture(self):
+        if self.owner is None:
+            super().capture()
+            return
+        def done(result):
+            self.details=result
+            self.message.setText(f"Контрольный кадр · {self.counts(result)}")
+        self.submit(self.owner.control_frame,done)
+
+    def apply(self):
+        if self.bound_backend=="LEGACY" and self.request().controls!=Controls():
+            self.message.setText("Для LEGACY установите в MGPDLab POL=0, DL=16 и Auto 10000 мкс.")
+            return
+        super().apply()
+
+    def handoff(self,name):
+        response=Future()
+        self.events.put(("handoff",(name,response)))
+        return response.result()
+
+    def open_comparison(self):
+        dialog=QDialog(self)
+        dialog.setWindowTitle("Сравнение интерфейсов")
+        layout=QVBoxLayout(dialog)
+        info=QLabel(f"Стенд {self.ip.text()} · {self.matrix_label.text()}")
+        layout.addWidget(info)
+        levels=QComboBox()
+        levels.addItems(["QUICK","STANDARD","EXTENDED"])
+        choices=QComboBox()
+        choices.addItem("LEGACY + DIRECT_COMPAT",("DIRECT_COMPAT",))
+        if self.last_receipt and self.last_receipt[2]:
+            choices.addItem("LEGACY + DIRECT_FAST",("DIRECT_FAST",))
+            choices.addItem("LEGACY + DIRECT_COMPAT + DIRECT_FAST",("DIRECT_COMPAT","DIRECT_FAST"))
+        layout.addWidget(levels)
+        layout.addWidget(choices)
+        actions=QHBoxLayout()
+        self.button(actions,"Запустить",dialog.accept)
+        self.button(actions,"Продолжить…",lambda:dialog.done(2))
+        layout.addLayout(actions)
+        choice=dialog.exec()
+        if not choice:
+            return
+        interfaces=choices.currentData()
+        profile=levels.currentText()
+        if choice==1 and profile=="QUICK" and len(interfaces)!=1:
+            self.message.setText("Для QUICK выберите два интерфейса.")
+            return
+        requested=self.clock_profile.currentData()
+        default=app_home()/"comparisons"
+        default.mkdir(parents=True,exist_ok=True)
+        if choice==2:
+            folder=QFileDialog.getExistingDirectory(self,"Каталог сохраненного сравнения",str(default))
+            if not folder:
+                return
+            path=Path(folder)
+        else:
+            path=default/fresh_id()
+        start_owner=self.owner
+        try:
+            owner=start_owner or self._new_owner()
+        except ValueError as error:
+            self.message.setText(str(error))
+            return
+        self.stop_event.clear()
+        self.details={}
+        self.applied=None
+        self.measuring=True
+        self.comparison_estimate=None
+        self.message.setText("Автоматическая подготовка физического сравнения")
+        def run():
+            try:
+                if start_owner is None:
+                    owner.connect()
+                    outcome=run_check(owner,self.settings,lambda row:self.events.put(("check",row)))
+                    if outcome["status"]!="passed":
+                        raise SafetyError("Базовая проверка стенда не пройдена: "+outcome["status"])
+                receipt=owner.receipt()
+                self.events.put(("receipt",receipt))
+            finally:
+                if owner._thread and not owner.failed:
+                    owner.close()
+            fast=candidate(requested) if requested else (receipt[2][-1] if receipt[2] else None)
+            provider=Provider(receipt=receipt,working=self.working,stop=self.stop_event,
+                              handoff=self.handoff,fast=fast)
+            report=compare(path,profile,interfaces,provider,
+                           lambda *row:self.events.put(("progress",row)),resume=choice==2)
+            return report
+        self.owner=None
+        self.connection.setText("Управление сравнением")
+        def complete(report):
+            self.connection.setText("Отключен")
+            self.message.setText(f"Отчет готов. {report}")
+        def execute_comparison():
+            try:
+                return run()
+            finally:
+                self.events.put(("comparison_closed",None))
+        self.submit(execute_comparison,complete)
+
+    def start(self):
+        if self.bound_backend!="LEGACY":
+            super().start()
+            return
+        from calibration_campaign.campaign import execute
+        from calibration_campaign.profiling import profile
+        from run_calibration_campaign import launch_monitor
+        backend=SnapshotLegacy(working=self.working,stock=self.last_receipt[0],stop=self.stop_event)
+        mode=self.mode.currentData()
+        settings=replace(self.settings,exposure_s=.010,experimental_delta_tiles=False)
+        self.stop_event.clear()
+        self.measuring=True
+        def run():
+            if not self.handoff("LEGACY"):
+                raise StopRequested("Запуск отменен")
+            if mode=="profiling":
+                return profile(settings,backend=backend)
+            return execute(mode,config=settings,backend=backend,source_path=self.map_source,
+                           resume_from=self.resume_from,monitor=launch_monitor)
+        def done(path):
+            self.resume_from=None
+            self.message.setText(f"Кампания завершена. {path}")
+        self.submit(run,done)
+
+    def disconnect(self):
+        def done(result):
+            self.owner=self.bound_backend=self.applied=None
+            self.connection.setText("Отключен")
+            self.chip.setText("-")
+            self.fsm.setText("-")
+            self.acceptance.setText("Не выполнена")
+            self.message.setText(str(result))
+            self.update()
+        if self.owner:
+            owner=self.owner
+            def close():
+                try:
+                    result=owner.close()
+                except Exception as error:
+                    return error
+                return ("Рабочий профиль восстановлен. Сеанс закрыт." if result and result["verified_working_profile"]
+                        else "Диагностический сеанс закрыт.")
+            self.submit(close,done)
+        else:
+            done("Сеанс закрыт.")
+
+
+def launch():
+    app=QApplication([sys.argv[0]])
+    window=HardwareWindowV063()
+    window.show()
+    return app.exec()
