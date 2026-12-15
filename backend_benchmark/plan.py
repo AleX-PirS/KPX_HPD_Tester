@@ -99,62 +99,116 @@ def pilot_grid(common,step=16):
     return make_points(rounds,n)
 
 
-def find_anchors(samples, common):
+PILOT_METHOD = "occupancy-paired-v2"
+
+
+def analyze_pilot(samples, common):
+    """Population search only: not a per-pixel threshold or S-curve estimator.
+
+    Invalid/saturated samples must be NaN. Compare paired, unsaturated signal
+    and background at the same pixel and GLOBAL. Do not equate pulse count
+    with a measured exact amplitude or call a population anchor a fitted plateau.
+    """
     required={f"{bias}/{num}" for bias,num in CASES}|{"signal","background"}
-    if (set(samples)!=required or len({tuple(sorted(x)) for x in samples.values()})!=1 or
-            len(samples["signal"]) not in (65,129)):
-        raise ValueError("Для пилота нужны все оплаченные точки")
-    def curve(key, indices=None):
-        ordered = sorted(samples[key].items())
-        x,y = np.array([g for g,_ in ordered]), np.array([y for _,y in ordered])
-        if indices is not None:
-            y = y[:,indices]
-        return x,np.nanmedian(y,axis=1),y
-    centers = {}
-    low,high = 400,750
+    if set(samples)!=required or set(samples["signal"])!=set(samples["background"]):
+        raise ValueError("Для пилота нужны все оплаченные точки и парные фоновые измерения")
+    n=len(common["pixels"])
+    def curve(key):
+        ordered=sorted(samples[key].items())
+        x=np.asarray([g for g,_ in ordered],dtype=int)
+        y=np.asarray([v for _,v in ordered],dtype=float)
+        if len(x)<3 or y.shape!=(len(x),n) or np.any((x<0)|(x>1023)):
+            raise ValueError(f"Некорректная сетка пилота {key}")
+        return x,y
+    centers={}; traces={}; low,high=400,750
     for bias,num in CASES:
-        key = f"{bias}/{num}"
-        codes,signal,matrix = curve(key)
-        finite = np.isfinite(signal)
-        if finite.sum() < 3 or np.nanmax(signal) <= 0:
+        key=f"{bias}/{num}"
+        codes,matrix=curve(key)
+        valid=np.isfinite(matrix)
+        coverage=valid.sum(axis=1)
+        hits=(valid & (matrix>0)).sum(axis=1)
+        eligible=coverage>=math.ceil(.8*n)
+        if not eligible.any() or max(hits[eligible])==0:
             raise ValueError(f"В пилоте не получена информативная шумовая область {key}")
-        index = int(np.nanargmax(signal))
-        if index < 2 or index >= len(codes)-2:
+        # Prefer observed population support; no zero imputation for bad codes.
+        score=np.where(eligible,hits,-1)
+        index=int(np.argmax(score))
+        if index==0 or index==len(codes)-1:
             raise ValueError(f"Шумовой максимум {key} касается границы шкалы")
-        centers[key] = int(codes[index])
-        if key == "300/16":
-            hits = np.where(np.isfinite(matrix),matrix,-1)
-            peaks = hits.max(axis=0)
-            valid = peaks > 0
-            if not np.any(valid):
-                raise ValueError("Пилот не измерил ненулевой шум")
-            profiles = codes[np.argmax(hits[:,valid],axis=0)]
-            lo,hi = np.quantile(profiles,[.02,.98])
-            low,high = min(400,max(0,int(lo)-24)),max(750,min(1023,int(hi)+24))
-            if high-low > 450:
-                raise ValueError("Нужен проверенный расширенный диапазон. Пилот обнаружил слишком широкую область")
-            zeros = np.flatnonzero(finite & (signal==0))
+        centers[key]=int(codes[index])
+        traces[key]=dict(codes=codes.tolist(),active=hits.tolist(),valid=coverage.tolist())
+        if key=="300/16":
+            positive=np.where(valid,matrix,-1)
+            peaks=positive.max(axis=0)
+            observed=peaks>0
+            profiles=codes[np.argmax(positive[:,observed],axis=0)]
+            lo,hi=np.quantile(profiles,[.02,.98])
+            low,high=min(400,max(0,int(lo)-24)),max(750,min(1023,int(hi)+24))
+            # A broad search is permitted, not silently truncated to 450 codes.
+            zeros=np.flatnonzero((coverage==n)&(hits==0))
             if not len(zeros):
-                raise ValueError("Нулевая контрольная область не подтверждена")
-            zero = int(codes[zeros[np.argmin(abs(codes[zeros]-750))]])
-    active = {tuple(p) for p in common["injection"]}
-    indices = [i for i,p in enumerate(common["pixels"]) if tuple(p) in active]
-    codes,signal,_ = curve("signal",indices)
-    _,background,_ = curve("background",indices)
-    response = signal-background
-    if not np.isfinite(response).any() or np.nanmax(response) < 10:
-        raise ValueError("Пилот не подтвердил известный ненулевой сигнальный отклик")
-    index = int(np.nanargmax(response))
-    above = np.isfinite(response) & (response >= np.nanmax(response)*.5)
-    lower=upper=index
-    while lower and above[lower-1]:
-        lower -= 1
-    while upper+1 < len(codes) and above[upper+1]:
-        upper += 1
-    if lower<1 or upper+1==len(codes) or upper-lower<2:
-        raise ValueError("Для сигнала нужны обе переходные области и ограниченное плато")
-    return dict(noise=centers,zero=zero,signal_left=int(codes[lower]),signal_right=int(codes[upper]),
-                plateau=int(codes[index]),t02_low=low,t02_high=high)
+                raise ValueError("Нулевая контрольная область не подтверждена без пропусков и насыщения")
+            zero=int(codes[zeros[np.argmin(abs(codes[zeros]-750))]])
+    active={tuple(p) for p in common["injection"]}
+    indices=[i for i,p in enumerate(common["pixels"]) if tuple(p) in active]
+    if not indices:
+        raise ValueError("Нет пикселей тестовой инжекции")
+    codes,s=curve("signal"); _,b=curve("background")
+    s,b=s[:,indices],b[:,indices]
+    valid=np.isfinite(s)&np.isfinite(b)
+    nominal=float(common["nominal_pulses"])
+    if not math.isfinite(nominal) or nominal<=0:
+        raise ValueError("Неизвестна номинальная экспозиция инжекции")
+    # Broad planning criteria, not exact expected pulse count or calibration quality.
+    min_delta=max(10.,.1*nominal)
+    max_bg=max(2.,.05*nominal)
+    max_delta=2.*nominal
+    support=valid & (b<=max_bg) & ((s-b)>=min_delta) & ((s-b)<=max_delta)
+    counts=support.sum(axis=1)
+    eligible=valid.sum(axis=1)>=math.ceil(.8*len(indices))
+    score=np.where(eligible,counts,-1)
+    peak=int(np.argmax(score))
+    if score[peak]<max(1,math.ceil(.02*len(indices))):
+        raise ValueError("Пилот не подтвердил парный сигнальный отклик при малом фоне")
+    above=eligible & (counts>=max(1,math.ceil(score[peak]*.5)))
+    # Noise may divide the envelope into two lobes; retain both outside edges.
+    # Never use the noise-contaminated global amplitude maximum as a plateau.
+    runs=np.flatnonzero(above)
+    lower,upper=int(runs[0]),int(runs[-1])
+    if lower==0 or upper==len(codes)-1 or upper==lower or not (eligible[lower-1] and eligible[upper+1]):
+        raise ValueError("Не подтверждены обе границы сигнальной области; нужны дополнительные парные точки")
+    left_pair=(int(codes[lower-1]),int(codes[lower]))
+    right_pair=(int(codes[upper]),int(codes[upper+1]))
+    anchors=dict(noise=centers,zero=zero,signal_left=sum(left_pair)//2,signal_right=sum(right_pair)//2,
+                 plateau=int(codes[peak]),t02_low=low,t02_high=high)
+    diagnostics=dict(method=PILOT_METHOD,noise=traces,signal=dict(codes=codes.tolist(),
+        paired_valid=valid.sum(axis=1).tolist(),support=counts.tolist(),minimum_delta=min_delta,
+        maximum_background=max_bg,maximum_delta=max_delta,half_support=int(math.ceil(score[peak]*.5)),
+        left_bracket=left_pair,right_bracket=right_pair,anchor_is_planning_not_fitted_plateau=True),
+        anchors=anchors)
+    return anchors,diagnostics
+
+
+def find_anchors(samples,common):
+    return analyze_pilot(samples,common)[0]
+
+
+def refine_pilot_grid(common,coarse,samples):
+    """Deterministic bounded local refinement, never remeasure paid coarse points."""
+    anchors,diagnostics=analyze_pilot(samples,common)
+    points=[]
+    for bias,num in CASES:
+        key=f"{bias}/{num}"; center=anchors["noise"][key]
+        for g in range(max(0,center-8),min(1023,center+8)+1,4):
+            if g not in samples[key]:
+                points.append(point("P_NOISE_REFINE",g,bias=bias,num=num,arm=key))
+    sig=diagnostics["signal"]
+    codes=sorted(set(g for a,b in (sig["left_bracket"],sig["right_bracket"]) for g in range(a,b+1,4)))
+    for g in codes:
+        if g not in samples["signal"]:
+            points.extend((point("P_SIGNAL_REFINE",g,signal=True,signal_format=True,arm="signal"),
+                           point("P_SIGNAL_REFINE",g,signal_format=True,arm="background")))
+    return [dict(p,id=f"R{i+1:04d}") for i,p in enumerate(points)]
 
 
 def point(test, code, *, bias=300, num=16, signal=False, signal_format=False, arm="noise", repeat=0):
@@ -209,7 +263,8 @@ def round_plan(profile, anchors, round_index):
     if short:
         middle=tuple(range(max(0,left-24),min(1023,right+24)+1,8))
         signal_codes=unique(middle,transitions,(anchors["plateau"],))
-        background=unique((anchors["zero"],anchors["plateau"],left,right),middle[::3])
+        background=unique((anchors["zero"],anchors["plateau"],left,right),middle[::3],
+                          transitions[::2])
     else:
         signal_codes=unique(transitions,(anchors["plateau"],anchors["zero"]))
         background=unique((anchors["zero"],anchors["plateau"]),tuple(range(left-4,right+5,4)))
@@ -217,7 +272,7 @@ def round_plan(profile, anchors, round_index):
              sorted((g for g in signal_codes if 0<=g<=1023),reverse=True))
     p.extend(point("T05",g,signal_format=True,arm="background") for g in
              sorted((g for g in background if 0<=g<=1023),reverse=True))
-    repeated_transitions=unique(codes_near(left,3),codes_near(right,3)) if short else transitions
+    repeated_transitions=unique(codes_near(left,5),codes_near(right,5)) if short else transitions
     p.extend(point("T05",g,signal=True,signal_format=True,arm="signal",repeat=1)
              for g in sorted(unique((anchors["plateau"],),repeated_transitions),reverse=True))
     for r in range(2):

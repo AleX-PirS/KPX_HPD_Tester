@@ -1,0 +1,12 @@
+======================================================================
+ERROR: test_existing_panel_opens_comparison (test_backend_benchmark.QtTests.test_existing_panel_opens_comparison)
+----------------------------------------------------------------------
+Traceback (most recent call last):
+  File "/tmp/k73/KPX_HPD_Tester-master/backend_benchmark_tests/test_backend_benchmark.py", line 207, in test_existing_panel_opens_comparison
+    from PyQt6.QtWidgets import QApplication,QPushButton
+ModuleNotFoundError: No module named 'PyQt6'
+
+----------------------------------------------------------------------
+Ran 11 tests in 14.535s
+
+FAILED (errors=1)

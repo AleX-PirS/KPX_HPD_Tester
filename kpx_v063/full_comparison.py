@@ -11,9 +11,10 @@ from backend_benchmark.plan import build, preflight
 from backend_benchmark.report import render
 from backend_benchmark.timing import Timing
 from calibration_campaign.interfaces import StopRequested
-from calibration_campaign.storage import digest, read_json, utc, write_json
+from calibration_campaign.storage import digest, lock, read_json, utc, write_json
 from mgpd_direct.kpx import Controls
 from mgpd_direct.protocol import SafetyError
+from . import VERSION
 from .diagnostics import attach
 from .science_reference import shortened_maj
 from .session import BASE, BASE_CLOCKS, FULL_FAST
@@ -76,28 +77,59 @@ class PhysicalStudy:
             if owner._thread and not owner.failed:owner.close()
 
 
-def run_full_comparison(path,profile,provider,notify,*,include_fast=True):
-    path=Path(path).resolve();path.mkdir(parents=True,exist_ok=False);attach(path)
+def run_full_comparison(path,profile,provider,notify,*,include_fast=True,resume=False):
+    path=Path(path).resolve();path.mkdir(parents=True,exist_ok=resume);attach(path)
+    with lock(path/".comparison.lock"):
+        return _run_full_comparison(path,profile,provider,notify,include_fast=include_fast,resume=resume)
+
+
+def _run_full_comparison(path,profile,provider,notify,*,include_fast,resume):
     cfg,limits,prep,common=preflight()
     names=('DIRECT_COMPAT','DIRECT_FAST') if include_fast else ('DIRECT_COMPAT',)
     state=path/'comparison.json'
-    request=dict(version='v7.2c',scope='full_physical_science',profile=profile,stock=provider.stock,
-                 comparison=list(names),clocks=asdict(BASE_CLOCKS),state='running')
-    write_json(state,request)
+    request=dict(version=VERSION,scope='full_physical_science',profile=profile,stock=provider.stock,
+                 comparison=list(names),clocks=asdict(BASE_CLOCKS),common_sha256=digest(common))
+    previous=read_json(state,None)
+    migration=False
+    if resume:
+        if not previous or previous.get('state') not in ('running','interrupted'):
+            raise ValueError('Нужен незавершенный каталог полного сравнения')
+        keys=('scope','profile','stock','comparison','clocks')
+        if any(digest(previous.get(k))!=digest(request[k]) for k in keys):
+            raise ValueError('Для продолжения нужны те же CFG, регистры, интерфейсы и частоты')
+        if previous.get('version')=='v7.2c' and not (path/'study').exists():
+            migration=True
+        elif previous.get('version')!=VERSION or previous.get('common_sha256')!=request['common_sha256']:
+            raise ValueError('Нельзя смешивать планы разных методик. Выберите совместимый каталог')
+    elif previous is not None:
+        raise ValueError('Каталог сравнения уже существует')
+    # Keep migration authorization if interrupted before pilot_request.json is written.
+    migration=migration or bool(previous and previous.get('migrated_from')=='v7.2c')
+    if migration:
+        request['migrated_from']='v7.2c'
+    write_json(state,dict(request,state='running'))
     try:
-        pilot=run_pilot(path/'pilot',provider=provider,stop=provider.stop,
-                      progress=lambda i,n,_:notify('Пилот LEGACY',i,n))
-        evidence=read_json(pilot)
-        plan=build(profile,common,evidence['anchors'],comparison=names,origin='hardware',
-                   evidence=dict(stock=provider.stock,pilot_sha256=digest(evidence)))
-        study=Study.create(path/'study',plan,prep)
+        if (path/'study/study.json').is_file():
+            study=Study(path/'study')
+            if digest(study.common)!=digest(common) or digest(study.plan['evidence']['stock'])!=digest(provider.stock):
+                raise ValueError('Сохраненный план отличается от текущего профиля')
+        else:
+            pilot=run_pilot(path/'pilot',provider=provider,stop=provider.stop,resume=True,
+                          allow_legacy_migration=migration,
+                          progress=lambda i,n,test:notify('Пилот LEGACY · '+test,i,n))
+            evidence=read_json(pilot)
+            plan=build(profile,common,evidence['anchors'],comparison=names,origin='hardware',
+                       evidence=dict(stock=provider.stock,pilot_sha256=digest(evidence)))
+            study=Study.create(path/'study',plan,prep)
         while block:=study.next_block():
             run_next(study,provider=provider,stop=provider.stop,
                 progress=lambda i,n,test:notify(f"{block['id']} · {test}",i,n))
         for name in ('LEGACY',)+names:
+            folder=path/'calibration'/name
+            if (folder/'calibration.json').is_file():
+                continue
             timing=Timing()
             with provider.open(dict(id='MAJ',backend=name),cfg,limits,prep,timing) as (stand,hardware):
-                folder=path/'calibration'/name
                 shortened_maj(folder,study,stand,hardware,timing,provider.stop,
                               lambda label,i,n:notify(f'{name} · {label}',i,n))
                 write_json(folder/'timing.json',timing.report())

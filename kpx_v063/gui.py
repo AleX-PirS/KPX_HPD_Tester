@@ -973,6 +973,21 @@ class HardwareWindowV063(HardwareWindow):
                   for key,row in observation.get("blocks",{}).items()}} if observation else None
         resume_label=QLabel()
         resume_path=None
+        full_resume_path=None
+        def choose_full():
+            nonlocal full_resume_path
+            selected=QFileDialog.getExistingDirectory(dialog,"Незавершенное полное сравнение",
+                                                        str(app_home()/"comparisons"))
+            if not selected:return
+            record=read_json(Path(selected)/"comparison.json",{})
+            if (record.get("scope")!="full_physical_science" or record.get("state") not in ("running","interrupted")
+                    or record.get("profile") not in ("QUICK","STANDARD","EXTENDED")):
+                resume_label.setText("Укажите незавершенный каталог полного сравнения");return
+            full_resume_path=Path(selected)
+            source.setCurrentIndex(source.findData("full"))
+            levels.setCurrentText(record["profile"])
+            fast.setChecked("DIRECT_FAST" in record.get("comparison",[]))
+            resume_label.setText("Продолжение: "+full_resume_path.name)
         def choose_reference():
             nonlocal resume_path
             selected=QFileDialog.getExistingDirectory(dialog,"Незавершенный эталон LEGACY",
@@ -1017,6 +1032,8 @@ class HardwareWindowV063(HardwareWindow):
         layout.addWidget(summary)
         preview()
         actions=QHBoxLayout()
+        reopen_full=self.button(actions,"Продолжить сравнение…",choose_full)
+        reopen_full.setEnabled(self.working is not None)
         reopen=self.button(actions,"Продолжить эталон…",choose_reference)
         reopen.setEnabled(self.working is not None)
         layout.addWidget(resume_label)
@@ -1026,7 +1043,7 @@ class HardwareWindowV063(HardwareWindow):
         if dialog.exec()!=QDialog.DialogCode.Accepted:
             return
         if source.currentData()=="full":
-            self.run_full_comparison(levels.currentText(),fast.isChecked())
+            self.run_full_comparison(levels.currentText(),fast.isChecked(),full_resume_path)
             return
         if source.currentData()=="reference":
             self.run_science_reference(levels.currentText(),resume_path)
@@ -1068,7 +1085,7 @@ class HardwareWindowV063(HardwareWindow):
         self.owner=self.bound_backend=None
         self.submit(run,complete)
 
-    def run_full_comparison(self,profile,include_fast):
+    def run_full_comparison(self,profile,include_fast,resume_path=None):
         from .full_comparison import PhysicalStudy, run_full_comparison
         try:
             ip=str(IPv4Address(self.ip.text().strip()))
@@ -1078,7 +1095,7 @@ class HardwareWindowV063(HardwareWindow):
         original=self.owner
         working=self.working
         vendor=self.vendor_path
-        path=app_home()/"comparisons"/fresh_id()
+        path=resume_path or app_home()/"comparisons"/fresh_id()
         self.clear_error()
         self.stop_event.clear()
         self.measuring=True
@@ -1106,7 +1123,7 @@ class HardwareWindowV063(HardwareWindow):
                                             selected_vendor=vendor,enable_stock_cfg=True),
                     handoff=handoff,stop=self.stop_event)
                 return run_full_comparison(path,profile,provider,
-                    lambda *row:self.events.put(("progress",row)),include_fast=include_fast)
+                    lambda *row:self.events.put(("progress",row)),include_fast=include_fast,resume=resume_path is not None)
             finally:
                 self.events.put(("comparison_closed",None))
         def done(report):

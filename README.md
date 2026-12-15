@@ -1,3 +1,7 @@
+# KPX HPD Tester v7.3c
+
+**Текущий запуск:** `start_kpx_v73c.bat`. [Первый запуск и продолжение пилота](FIRST_RUN_WINDOWS_v73c.md), [изменения](CHANGES_v73c.md), [проверка](TEST_REPORT_v73c.md). Разделы ниже исторические.
+
 # KPX HPD Tester v7.2c
 
 **Текущий запуск:** `start_kpx_v72c.bat`. См. [первый запуск](FIRST_RUN_WINDOWS_v72c.md), [изменения](CHANGES_v72c.md) и [результаты программной проверки](TEST_REPORT_v72c.md). Разделы ниже относятся к историческим версиям.

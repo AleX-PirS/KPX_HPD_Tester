@@ -22,7 +22,7 @@ _TRACE_NAMES={"before.json","stand_diagnostic.json","profile.json","result.json"
               "preparation.json","handoff_profile.json","preconfigured_background.json","comparison.json","adopted_matrix.json",
               "summary.md","report.md","manifest.json","plan.json","performance.json","frames.jsonl","preconfigured_series.jsonl","campaign.json","progress.json",
               "frame.json","frame.npz","partial_frame.npz","error.json","wire.jsonl","events.jsonl","icr.jsonl",
-              "study.json","block.json","pilot.json","pilot_request.json","reference.json","calibration.json",
+              "study.json","block.json","pilot.json","pilot_request.json","pilot_analysis.json","pilot_timing.json","reference.json","calibration.json",
               "plan.sha256","budget.json","spatial_report.json","cfg_echo.jsonl","after.json","points.jsonl"}
 
 
@@ -239,7 +239,7 @@ class DiagnosticRun:
                     z.write(manifest,"source/SHA256SUMS.txt")
                 z.writestr("source/runtime_files_sha256.json",json.dumps({
                     p.relative_to(root).as_posix():sha256(p.read_bytes()).hexdigest()
-                    for prefix in ("kpx_v063","mgpd_direct","calibration_campaign")
+                    for prefix in ("kpx_v063","mgpd_direct","calibration_campaign","backend_benchmark")
                     for p in (root/prefix).glob("*.py")
                 },indent=2))
                 seen=set()

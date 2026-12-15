@@ -182,7 +182,7 @@ def run_spatial(owner,settings,controls,options=FULL_COMPAT,notify=None):
             path=owner._out/"cfg_coordinates"
             path.mkdir(exist_ok=False)
             started=time.perf_counter()
-            report=dict(version="v7.2c",state="running",scope="functional_cfg_coordinate_check",coordinates="row,col; zero-based",
+            report=dict(version="v7.3c",state="running",scope="functional_cfg_coordinate_check",coordinates="row,col; zero-based",
                         controls=asdict(controls),options=asdict(options),upper=int(upper),channel="CD",bias_lsb=300,
                         gain=4,num=16,base_matrix=engine.snapshot.digest,tests=[],pilot=[],server_memory_fix_verified=False)
             write_json(path/"spatial_report.json",report)
@@ -290,7 +290,7 @@ def run_spatial(owner,settings,controls,options=FULL_COMPAT,notify=None):
 
 def archive_session(folder):
     folder=Path(folder)
-    result=folder.parent/(folder.name+"-v7.2c-cfg.zip")
+    result=folder.parent/(folder.name+"-v7.3c-cfg.zip")
     with ZipFile(result,"w",compression=ZIP_DEFLATED,compresslevel=5) as z:
         for p in sorted(folder.rglob("*")):
             if p.is_file(): z.write(p,p.relative_to(folder).as_posix())

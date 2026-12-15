@@ -24,7 +24,7 @@ from mgpd_direct.sequence_plan import REFERENCE_CLOCKS, RunOptions
 from comparator_characterization.hardware import PIXEL_CODEC
 
 from . import VERSION
-from .plan import EXPOSURE_US, PHYSICAL, WINDOW, budget, find_anchors, maps, pilot_grid, preflight
+from .plan import EXPOSURE_US, PHYSICAL, WINDOW, budget, analyze_pilot, maps, pilot_grid, preflight, refine_pilot_grid, PILOT_METHOD
 from .timing import Timing, meter
 
 
@@ -313,6 +313,14 @@ def metadata(path, common, block, study_id):
                 created=utc(),window=common["window"])
 
 
+def point_document(p,common,trim_maps,backend):
+    pixels=tuple(map(tuple,common["injection"] if p["injection"] else common["pixels"]))
+    return dict(p,grid=[p["code"]],repeats=1,mode=("CMP_B",p["bias"]),
+                pixel_indices=list(range(len(pixels))),physical_pixels=pixels,
+                trim=trim_maps[p["map"]],upper=common["upper"],window=common["window"],
+                exposure_us=common["shutter_us"],source=backend)
+
+
 def measure(path, points, common, trim_maps, stand, profile, timing, stop, *, progress=None):
     n=len(common["pixels"])
     active=tuple(map(tuple,common["pixels"]))
@@ -328,13 +336,12 @@ def measure(path, points, common, trim_maps, stand, profile, timing, stop, *, pr
             show=dict(phase=p["test"],comparator="CMP_B",bias_code=p["bias"],global_code=p["code"],
                       repeat=p["repeat"],num=int(p["map"]) if p["map"].isdigit() else None,
                       planned_stages=len(points),saved_stages=index,utc=utc())
-            doc=dict(p,grid=[p["code"]],repeats=1,mode=("CMP_B",p["bias"]),
-                     pixel_indices=list(range(len(read_pixels))),physical_pixels=read_pixels,
-                     trim=trim_maps[p["map"]],upper=common["upper"],window=common["window"],
-                     exposure_us=common["shutter_us"],source=profile["backend"])
+            doc=point_document(p,common,trim_maps,profile["backend"])
             db.scan(name,doc)
             if (p["code"],0) in db.present(name):
                 completed+=1
+                if progress and (completed%10==0 or completed==len(points)):
+                    progress(completed,len(points),p["test"])
                 continue
             def shot():
                 timing.start_frame(p["test"])
@@ -447,45 +454,85 @@ def run_next(study, *, handoff=None, work=None, setup=None, stop=None, fixture=N
         return document
 
 
+def read_pilot_samples(path,grid,common,*,allow_missing=False):
+    """Verify point identity and read only actual paid frames; do not impute."""
+    database=Path(path)/"raw/campaign.sqlite"
+    if not database.is_file():
+        if allow_missing:return {},list(grid)
+        raise ValueError("Нет сохраненных измерений пилота")
+    samples={}; missing=[]
+    trim_maps=maps(common["pixels"])
+    slots={tuple(pixel):i for i,pixel in enumerate(common["pixels"])}
+    with Store(database,read_only=True) as db:
+        docs=dict(db.scan_docs())
+        for p in grid:
+            name=p["id"]
+            if name in docs and digest(docs[name])!=digest(point_document(p,common,trim_maps,"LEGACY")):
+                raise ValueError(f"Сохраненная точка {name} не соответствует профилю пилота")
+            frame=db.frame(name,p["code"],0)
+            if frame is None:
+                missing.append(p);continue
+            if name not in docs or frame.details.get("technical"):
+                raise ValueError(f"В пилоте зафиксировано техническое нарушение: {name}")
+            value=frame.mean_input()
+            if p["injection"]:
+                if len(value)!=len(common["injection"]):raise ValueError(f"Размер кадра {name}")
+                expanded=np.full(len(common["pixels"]),np.nan)
+                for pixel,count in zip(common["injection"],value):
+                    expanded[slots[tuple(pixel)]]=count
+                value=expanded
+            if len(value)!=len(common["pixels"]):raise ValueError(f"Размер кадра {name}")
+            samples.setdefault(p["arm"],{})[p["code"]]=value
+    if missing and not allow_missing:
+        raise ValueError(f"Отсутствуют {len(missing)} измерений пилота")
+    return samples,missing
+
+
 def run_pilot(path, *, work=None, handoff=None, pattern="all", group=0, step=16, stop=None, progress=None,
-              provider=None, resume=False):
-    """A distinct LEGACY experiment used only to freeze informative grid locations."""
+              provider=None, resume=False, allow_legacy_migration=False):
+    """Reuse verified coarse points; add bounded local refinement with stable IDs."""
     cfg,limits,prep,common=preflight(pattern=pattern,group=group)
     stock=provider.stock if provider else stock_profile(work)
     block=dict(id="PILOT",backend="LEGACY")
     accepted=None if provider else validate_handoff(handoff,block)
-    timing=Timing()
-    path=Path(path)
+    timing=Timing(); stop=stop or Event(); path=Path(path)
     path.mkdir(parents=True,exist_ok=resume)
-    if resume:
-        request=dict(common_sha256=digest(common),stock=stock,step=step)
-        saved=read_json(path/"pilot_request.json",None)
-        if saved is not None and saved!=request:
-            raise ValueError("Аппаратный профиль или сетка пилота изменились")
-        if saved is None and (path/"raw/campaign.sqlite").exists():
-            raise ValueError("Для продолжения пилота нужны исходные настройки")
-        write_json(path/"pilot_request.json",request)
+    request=dict(common_sha256=digest(common),stock=stock,step=step)
+    saved=read_json(path/"pilot_request.json",None)
     grid=pilot_grid(common,step)
-    session_context=provider.open(block,cfg,limits,prep,timing) if provider else open_fixture(
-        block,cfg,limits,prep,timing,stock=stock,handoff=accepted)
-    with session_context as (stand,profile):
-        measure(path,grid,common,maps(common["pixels"]),stand,profile,timing,stop or Event(),progress=progress)
-    samples={}
-    with Store(path/"raw/campaign.sqlite",read_only=True) as db:
-        for p in grid:
-            frame=db.frame(p["id"],p["code"],0)
-            if frame.details.get("technical"):
-                raise ValueError("В пилоте зафиксировано техническое нарушение")
-            value=frame.mean_input()
-            if p["injection"]:
-                expanded=np.full(len(common["pixels"]),np.nan)
-                slots={tuple(pixel):i for i,pixel in enumerate(common["pixels"])}
-                for pixel,count in zip(common["injection"],value):
-                    expanded[slots[tuple(pixel)]]=count
-                value=expanded
-            samples.setdefault(p["arm"],{})[p["code"]]=value
-    anchors=find_anchors(samples,common)
+    if saved is not None and saved!=request:
+        raise ValueError("Аппаратный профиль или сетка пилота изменились")
+    if saved is None and (path/"raw/campaign.sqlite").exists():
+        if not allow_legacy_migration:
+            raise ValueError("Для продолжения пилота нужны исходные настройки")
+        # Only a caller that validated the old comparison manifest may migrate.
+        read_pilot_samples(path,grid,common)
+    write_json(path/"pilot_request.json",request)
+    def acquire_missing(points):
+        _,missing=read_pilot_samples(path,points,common,allow_missing=True)
+        if not missing:
+            if progress:progress(len(points),len(points),points[0]["test"])
+            return 0
+        context=provider.open(block,cfg,limits,prep,timing) if provider else open_fixture(
+            block,cfg,limits,prep,timing,stock=stock,handoff=accepted)
+        with context as (stand,profile):
+            # measure checks identity and skips all paid points.
+            measure(path,points,common,maps(common["pixels"]),stand,profile,timing,stop,progress=progress)
+        return len(missing)
+    new_coarse=acquire_missing(grid)
+    samples,_=read_pilot_samples(path,grid,common)
+    _,coarse_diagnostics=analyze_pilot(samples,common)
+    refine=refine_pilot_grid(common,grid,samples)
+    write_json(path/"pilot_analysis.json",dict(method=PILOT_METHOD,coarse=coarse_diagnostics,
+              refinement=refine,state="refining",coarse_frames=len(grid)))
+    new_refine=acquire_missing(refine) if refine else 0
+    final,_=read_pilot_samples(path,grid+refine,common)
+    anchors,diagnostics=analyze_pilot(final,common)
+    write_json(path/"pilot_analysis.json",dict(method=PILOT_METHOD,coarse=coarse_diagnostics,
+              refined=diagnostics,refinement=refine,state="complete",coarse_frames=len(grid),
+              refinement_frames=len(refine),reused_coarse=len(grid)-new_coarse,new_coarse=new_coarse,
+              new_refinement=new_refine))
     write_json(path/"pilot.json",dict(origin="hardware",common_sha256=digest(common),stock=stock,anchors=anchors,
-                                    raw_sha256=sha256(path/"raw/campaign.sqlite"),handoff=accepted))
+               method=PILOT_METHOD,raw_sha256=sha256(path/"raw/campaign.sqlite"),handoff=accepted))
     write_json(path/"pilot_timing.json",timing.report())
     return path/"pilot.json"

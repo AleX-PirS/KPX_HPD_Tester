@@ -1,0 +1,11 @@
+test_main_plan_has_paired_dense_background_and_repeats (backend_benchmark_tests.test_pilot_v73c.PilotTests.test_main_plan_has_paired_dense_background_and_repeats) ... ok
+test_migrate_paid_pilot_and_resume_without_remeasure (backend_benchmark_tests.test_pilot_v73c.PilotTests.test_migrate_paid_pilot_and_resume_without_remeasure) ... ok
+test_no_signal_and_no_noise_are_not_success (backend_benchmark_tests.test_pilot_v73c.PilotTests.test_no_signal_and_no_noise_are_not_success) ... ok
+test_refine_is_deterministic_paired_and_no_duplicates (backend_benchmark_tests.test_pilot_v73c.PilotTests.test_refine_is_deterministic_paired_and_no_duplicates) ... ok
+test_saved_point_mismatch_is_rejected (backend_benchmark_tests.test_pilot_v73c.PilotTests.test_saved_point_mismatch_is_rejected) ... ok
+test_sparse_noise_and_paired_signal (backend_benchmark_tests.test_pilot_v73c.PilotTests.test_sparse_noise_and_paired_signal) ... ok
+
+----------------------------------------------------------------------
+Ran 6 tests in 3.476s
+
+OK
