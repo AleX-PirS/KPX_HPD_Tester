@@ -103,7 +103,7 @@ def check_vendor_closed(selected=None):
 
 
 def live_read(link, profiler):
-    transport=BagetTransport(link,profiler=profiler)
+    transport=BagetTransport(link,profiler=profiler,sclk=getattr(link,"probe_sclk",SpiClocks()))
     expected=SimpleNamespace(server_version="2.00",adapter_revision=1,shutter_idle=SHUTTER_IDLE)
     found=_inspect(transport,expected,require_idle=False)
     kipix=transport.spi_read(Opcode.READ_ARRAY,KIPIX.address,KIPIX.size)
@@ -308,6 +308,8 @@ def policy():
 
 
 class QuickOwner(DirectOwner):
+    link_type = QuickLink
+    initial_plan = BASE
     def __init__(self, *, ipv4, working=None, stop=None, logs=None, leases=None, clock=time, selected_vendor=None, enable_stock_cfg=False):
         super().__init__(work=None,stop=stop)
         ip=IPv4Address(ipv4)
@@ -339,7 +341,7 @@ class QuickOwner(DirectOwner):
         check_vendor_closed(self.selected_vendor)
         if self._thread is not None:
             raise SafetyError("Откройте новый сеанс после отключения")
-        contract=verify_release()
+        contract=verify_release(allow_user_profiles=getattr(self,"user_profiles_editable",False))
         self._thread=Thread(target=self._serve,args=(contract,),name="kpx-v063-owner")
         self._thread.start()
         return self._ready.result()
@@ -356,7 +358,7 @@ class QuickOwner(DirectOwner):
                 check_vendor_closed(self.selected_vendor)
                 control,data=_open_pair(stack,self.ipv4,journal)
                 matrix=None if self.working is None else self.working.matrix
-                link=QuickLink(control,data,matrix,b"",WireJournal(self._out/"wire.jsonl",profiler),plan=BASE)
+                link=self.link_type(control,data,matrix,b"",WireJournal(self._out/"wire.jsonl",profiler),plan=self.initial_plan)
                 self._link,self._profiler,self._journal=link,profiler,journal
                 initial,kipix=live_read(link,profiler)
                 # _inspect has checked the exact build, adapter V.01, demo OFF,

@@ -23,7 +23,7 @@ _TRACE_NAMES={"before.json","stand_diagnostic.json","profile.json","result.json"
               "summary.md","report.md","manifest.json","plan.json","performance.json","frames.jsonl","preconfigured_series.jsonl","campaign.json","progress.json",
               "frame.json","frame.npz","partial_frame.npz","error.json","wire.jsonl","events.jsonl","icr.jsonl",
               "study.json","block.json","pilot.json","pilot_request.json","pilot_analysis.json","pilot_timing.json","reference.json","calibration.json",
-              "plan.sha256","budget.json","spatial_report.json","cfg_echo.jsonl","after.json","points.jsonl"}
+              "standard_profile.json","previous_uncertain.json","operation_result.json","voltages.json","protocol.json","plan.sha256","budget.json","spatial_report.json","cfg_echo.jsonl","after.json","points.jsonl"}
 
 
 def redact(message):
@@ -223,11 +223,11 @@ class DiagnosticRun:
         self.attach(self.path)
         for owner in self.owners:
             self.attach(getattr(owner,"_out",None))
-        report=self.details(error)
+        report=self.details(error) if error is not None else dict(state="complete",version=self.profile["version"],interface=self.profile["interface"],mode=self.profile["mode"],operation=self.stage,recorded_utc=utc())
         self.path.mkdir(parents=True,exist_ok=True)
         if self.working is not None:
             self.working.store(self.path/"adopted_matrix.json")
-        write_json(self.path/"error.json",report)
+        write_json(self.path/("error.json" if error is not None else "operation_result.json"),report)
         self.exports.mkdir(parents=True,exist_ok=True)
         destination=self.exports/f"{self.id}.zip"
         tmp=destination.with_suffix(".tmp")
@@ -261,7 +261,7 @@ class DiagnosticRun:
                                 seen.add(p.resolve())
                             except (OSError,sqlite3.Error) as e:
                                 omitted.append(dict(file=target,reason=redact(e)))
-                        elif (p.name in _TRACE_NAMES or p.suffix==".frame"
+                        elif (p.name in _TRACE_NAMES or p.suffix==".frame" or p.name.startswith("series_") and p.suffix==".jsonl"
                               or (p.parent.name=="cfg_coordinates" and p.suffix in (".payload",".json",".npz",".png"))
                               or ("temporary_experiments" in rel.parts and p.suffix in (".json",".csv",".npz",".png"))
                               or re.fullmatch(r"(?:wire|events|icr)\.jsonl\.(?:first|\d+)(?:\.gz)?",p.name)):

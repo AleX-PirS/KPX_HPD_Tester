@@ -32,8 +32,8 @@ class ClockPlan:
         if any(type(mhz) is not int or mhz not in FCLK_BANKS
                for mhz in (self.configure, self.exposure, self.readout, self.standby)):
             raise ValueError('FCLK phases must use extracted 5, 25, 50 or 100 MHz banks')
-        if self.standby != 100:
-            raise ValueError('hand-off restores the approved 100 MHz standby bank')
+        if self.standby != 100 and not (self.configure == self.exposure == self.readout == self.standby == self.registers == 25 and self.sclk == SpiClocks(5, 5, 5)):
+            raise ValueError('standby must use the historical bank or fixed 25/5 MHz production profile')
         if not isinstance(self.sclk, SpiClocks):
             raise ValueError('independent register, CFG and FIFO SCLK profiles required')
         if self.registers is not None and (type(self.registers) is not int or self.registers not in FCLK_BANKS):

@@ -266,6 +266,8 @@ class DirectBackend:
         with self.owner._manual():
             if self.profile != self.owner._config or settings.exposure_us != self.profile["shutter_us"]:
                 raise SafetyError("Профиль или экспозиция изменились до начала кампании")
+            if settings.fixed_clock_profile and settings.noise_exposure_us != self.profile.get("noise_shutter_us"):
+                raise SafetyError("Noise exposure profile mismatch")
             def attach(engine):
                 return make_adapter(engine, self.owner._out, prepared, settings, limits,
                                     self.kind, self.owner._grants)

@@ -29,7 +29,7 @@ class ComparisonConfig:
     pwm_high_time_ns: int = 5000
     gain_code: int = 4
     windows: tuple = ("CD",)
-    lsb_codes: tuple = (500, 250, 750)
+    lsb_codes: tuple = (EO_cfg.DEFAULT_FIELD_VALUES["DAC_CMP_BIAS_LSB"], *tuple(x for x in (250,750,500) if x!=EO_cfg.DEFAULT_FIELD_VALUES["DAC_CMP_BIAS_LSB"])[:2])
     lsb_range_code: int = 3
     trim_anchors: tuple = (0, 16, 31)
     ref_steps_v: tuple = (0.040, 0.075)

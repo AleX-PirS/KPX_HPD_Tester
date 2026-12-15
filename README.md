@@ -1,3 +1,7 @@
+# Рабочая версия v7.5c
+
+Запуск нового рабочего интерфейса: `start_kpx_v75c.bat`. См. `FIRST_RUN_WINDOWS_v75c.md`, `CHANGES_v75c.md` и `TEST_REPORT_v75c.md`. Старые инструкции ниже относятся к историческим версиям.
+
 # KPX HPD Tester v7.3c
 
 **Текущий запуск:** `start_kpx_v73c.bat`. [Первый запуск и продолжение пилота](FIRST_RUN_WINDOWS_v73c.md), [изменения](CHANGES_v73c.md), [проверка](TEST_REPORT_v73c.md). Разделы ниже исторические.

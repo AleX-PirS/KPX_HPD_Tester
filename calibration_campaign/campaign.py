@@ -75,6 +75,8 @@ def _physical_reference_spec(mode, settings, limits, prep, backend_kind, hashes=
                 lut={k: v for k,v in hashes.items() if k.startswith("DAC_CMP_")},
                 bad_pixel_file=sha256(prep["bad_pixel_mask"]) if prep["bad_pixel_mask"] else None,
                 source=backend_kind)
+    if settings.fixed_clock_profile:
+        result.update(exposure_s=settings.point_exposure_s(None,False), signal_exposure_s=settings.exposure_s, voltage_model=settings.voltage_model)
     if prep.get("hardware_signature"):
         result["hardware_profile"] = prep["hardware_signature"]
     return result
@@ -1051,6 +1053,8 @@ def _config_signature(settings,limits,prep,kind,currents,*,historical=None):
     for k in ("results_dir","resume","generate_plots","export_analysis_archive","legacy_protocol","resume_v04",
               *RUNTIME_OPTIONS,*REFERENCE_OPTIONS,*V04_OPTIONS,*V05_OPTIONS):
         options.pop(k)
+    if settings.noise_exposure_s is None and not settings.fixed_clock_profile and settings.voltage_model=="raw_lut":
+        for k in ("noise_exposure_s","fixed_clock_profile","voltage_model"): options.pop(k)
     if settings.mode in ("fast","full_all","allinclusive"):
         options.pop("single_comparator")
     code = {p.relative_to(ROOT).as_posix():sha256(p)
@@ -1087,7 +1091,7 @@ def _new_campaign(root,settings,limits,prep,kind,physical,signature):
     name = fresh_id()
     path = root/"campaigns"/name
     (path/"metadata").mkdir(parents=True)
-    doc = dict(id=name, schema=SCHEMA, software_version=SOFTWARE_VERSION,
+    doc = dict(id=name, schema=SCHEMA, software_version="v7.5c" if settings.fixed_clock_profile else SOFTWARE_VERSION,
                measurement_protocol=MEASUREMENT_PROTOCOL if settings.legacy_protocol else
                    "kpx-v04" if settings.resume_v04 else "kpx-v05",
                threshold_estimator=V04_NOISE_ESTIMATOR if _adaptive_noise(settings) else THRESHOLD_ESTIMATOR,
@@ -1102,6 +1106,8 @@ def _new_campaign(root,settings,limits,prep,kind,physical,signature):
                hardware_profile=prep.get("hardware_profile"),
                nominal_bias_lsb=settings.nominal_bias,
                approximate_current_unit="bias_code_plus_nominal_nA_no_traceable_calibration")
+    doc["voltage_model"]=settings.voltage_model
+    doc["voltage_scale_note"]="Effective local linear scale; LUT residual is not fit covariance or traceable voltage uncertainty" if settings.voltage_model!="raw_lut" else "Original LUT"
     write_json(path/"metadata"/"campaign.json",doc)
     inputs = path/"metadata"/"luts"
     inputs.mkdir()
@@ -1110,7 +1116,10 @@ def _new_campaign(root,settings,limits,prep,kind,physical,signature):
     shutil.copyfile(ROOT/"MODEL_MANIFEST.csv",path/"metadata"/"MODEL_MANIFEST.csv")
     write_json(path/"metadata"/"voltages.json",{
         c: {"mv":[_finite(v) for v in x],"source":prep["voltage_source"][c],
-            "upper":prep["upper"][c]} for c,x in prep["voltage"].items()})
+            "upper":prep["upper"][c], "model":prep["voltage_model"],
+            "raw_mv":[_finite(v) for v in prep["voltage_raw"][c]],
+            "lut_residual_mv":[_finite(v) for v in prep["voltage_residual"][c]],
+            "local_calibration_rms_mv":[_finite(v) for v in prep["voltage_local_rms"][c]]} for c,x in prep["voltage"].items()})
     write_json(path/"metadata"/"protocol.json",{
         "settings":prep["document"], "pulses":prep["pulses"],
         "nominal_pulses":prep["nominal_n"], "threshold_settling_s":settings.threshold_settling_s,
@@ -1131,6 +1140,8 @@ def execute(mode, *, config=None, backend=None, limits=None, currents=CURRENTS,
     settings.validate()
     limits.validate()
     root = result_root(settings)
+    if settings.fixed_clock_profile and backend is None and mode!="analysis":
+        raise ValueError("Use start_kpx_v75c.bat for fixed production measurements")
     if mode == "analysis":
         from .offline import analyze_saved
         campaigns = read_campaigns(root) if not source_path else []
@@ -1192,6 +1203,8 @@ def execute(mode, *, config=None, backend=None, limits=None, currents=CURRENTS,
         if profile:
             if profile.get("shutter_us") != settings.exposure_us:
                 raise ValueError("Экспозиция backend расходится с настройками научной кампании")
+            if settings.fixed_clock_profile and kind!="emulator" and profile.get("noise_shutter_us")!=settings.noise_exposure_us:
+                raise ValueError("Noise exposure mismatch")
             prepared["hardware_profile"] = profile
             if not historical or kind != "hardware":
                 prepared["hardware_signature"] = backend.hardware_signature

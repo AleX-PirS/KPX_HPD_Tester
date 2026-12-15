@@ -55,6 +55,9 @@ class Settings:
     results_dir: str | None = None
     campaign_id: str | None = None
     exposure_s: float = .010
+    noise_exposure_s: float | None = None
+    fixed_clock_profile: bool = False
+    voltage_model: str = "raw_lut"
     threshold_settling_s: float = .001
     fast_repeats: int = 3
     full_repeats: int = 2
@@ -124,6 +127,13 @@ class Settings:
         return round(self.exposure_s * 1_000_000)
 
     @property
+    def noise_exposure_us(self):
+        return round(self.point_exposure_s(None, False)*1_000_000)
+
+    def point_exposure_s(self, amplitude, signal):
+        return self.noise_exposure_s if self.noise_exposure_s is not None and amplitude is None and not signal else self.exposure_s
+
+    @property
     def noise_policy(self):
         return self.noise_profile or self.measurement_profile
 
@@ -174,6 +184,12 @@ class Settings:
         if (not math.isfinite(self.exposure_s) or not 1e-6 <= self.exposure_s <= 1
                 or not math.isclose(self.exposure_s * 1_000_000, self.exposure_us, abs_tol=1e-8, rel_tol=0)):
             raise ValueError("Экспозиция должна составлять целое число микросекунд от 1 до 1000000")
+        if self.noise_exposure_s is not None and (not math.isfinite(self.noise_exposure_s) or not 1e-6 <= self.noise_exposure_s <= 1 or abs(self.noise_exposure_s*1e6-self.noise_exposure_us)>1e-8):
+            raise ValueError("Invalid noise exposure")
+        if self.voltage_model not in ("raw_lut", "local_linear_21"):
+            raise ValueError("Unknown voltage model")
+        if self.fixed_clock_profile and (self.exposure_us,self.noise_exposure_us)!=(10000,2000):
+            raise ValueError("Production requires 10 ms signal and 2 ms noise")
         if type(self.nominal_bias_lsb) is not int or self.nominal_bias_lsb not in CURRENTS:
             raise ValueError("Номинальный DAC_CMP_BIAS_LSB должен входить в набор исследуемых кодов")
         if not math.isfinite(self.threshold_settling_s) or self.threshold_settling_s < .001:
@@ -275,6 +291,8 @@ def prepare(settings, limits):
     from calibration_comparison.config import ComparisonConfig, preflight
     prior_config = replace(ComparisonConfig(), shutter_s=settings.exposure_s,
                            ref_steps_v=tuple(q / 1000 for q in settings.scurve_amplitudes_mv))
+    if settings.fixed_clock_profile:
+        prior_config=replace(prior_config,main_fclk_mhz=25,measurement_fclk_mhz=25)
     native = preflight(prior_config, ROOT)
     voltage = {}
     voltage_source = {}
@@ -286,6 +304,18 @@ def prepare(settings, limits):
         voltage_source[c] = ["lut_exact" if q and q.exact_calibration_point else "lut_interpolated"
                              if q else "volts_unavailable" for q in lookup]
         upper[c] = native["thresholds"][spec.upper_threshold_dac].select_upper_non_limiting_endpoint()[0]
+    raw_voltage={c:v.copy() for c,v in voltage.items()}
+    residual={c:np.zeros_like(v) for c,v in voltage.items()}
+    local_rms={c:np.full_like(v,np.nan) for c,v in voltage.items()}
+    if settings.voltage_model=="local_linear_21":
+        from .voltage_model import local_linear
+        for c,v in raw_voltage.items():
+            voltage[c],local_rms[c]=local_linear(v)
+            residual[c]=v-voltage[c]
+            voltage_source[c]=["local_linear_21" if np.isfinite(x) else "volts_unavailable" for x in voltage[c]]
+    native.update(voltage_raw=raw_voltage, voltage_residual=residual, voltage_local_rms=local_rms,
+                  voltage_model=settings.voltage_model)
+    native["document"].update(voltage_model=settings.voltage_model,noise_exposure_s=settings.point_exposure_s(None,False),signal_exposure_s=settings.exposure_s)
     masks = set(normalize_bad_pixel_map(native["bad_pixel_mask"]))
     native.update(voltage=voltage, voltage_source=voltage_source, upper=upper,
                   masked=tuple(p for p in limits.pixels if p in masks))

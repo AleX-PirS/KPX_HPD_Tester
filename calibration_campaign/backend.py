@@ -179,7 +179,7 @@ class Stand:
             self.sleep(settle)
         request = ShotRequest(
             "scurve" if amplitude is not None else "noise",
-            "signal" if signal else "background", self.settings.exposure_s,
+            "signal" if signal else "background", self.settings.point_exposure_s(amplitude,signal),
             test_pulses=signal, n_injections=self.prep["nominal_n"] if signal else None,
             pulse_amplitude=None if amplitude is None else self.prep["pulses"][amplitude],
             measurement_fclk_mhz=self.prep["config"].measurement_fclk_mhz)
@@ -277,6 +277,8 @@ class Stand:
 
 @contextmanager
 def open_stand(prepared, settings, limits, *, profiler=None, tcp_nodelay=False, auto_enable_kipix=True):
+    if settings.fixed_clock_profile or settings.noise_exposure_s is not None:
+        raise ValueError("Fixed production settings require the v7.5c DIRECT owner")
     from calibration_comparison.run import _base_pixels
     from comparator_characterization.hardware import MGPDMeasurementBackend, UpoPwmShotExecutor
     from comparator_characterization.models import NoiseScanSettings
@@ -356,7 +358,7 @@ class Emulator:
         steps = (current / 600 * 1.1 + .2)
         adjustment = steps * (n - 16) + .75 * (n % 2 == 0)
         center = midpoint + (i % 7 - 3) * .75 + adjustment
-        count = np.rint(200 * np.exp(-.5 * ((v - center) / (1.45 + .07 * (i % 5)))**2))
+        count = np.rint(200 * (self.settings.point_exposure_s(amplitude,signal)/.010 if self.settings.noise_exposure_s is not None else 1) * np.exp(-.5 * ((v - center) / (1.45 + .07 * (i % 5)))**2))
         if signal:
             level = self.settings.scurve_amplitudes_mv[amplitude] * .18
             count = count + 970 / (1 + np.exp(np.clip((abs(v-center) - level) / .70, -50, 50)))
@@ -378,7 +380,7 @@ class Emulator:
                "upo_acquisition_attempt_count": 1 + (j == self.reconnect_at),
                "upo_recovery_events": [{"emulated": True}] if j == self.reconnect_at else [],
                "nominal_injections": self.prep["nominal_n"] if signal else None,
-               "actual_injections": None, "exposure_s": self.settings.exposure_s,
+               "actual_injections": None, "exposure_s": self.settings.point_exposure_s(amplitude,signal),
                "get_pixel_requests": len(i), "counter": SPECS[comp].inferred_counter_key}
         return Frame(count, np.zeros(len(i), "<u2"), flags, ops)
 

@@ -41,6 +41,8 @@ class LegacyBackend:
 
     @contextmanager
     def open(self, prepared, settings, limits, **options):
+        if settings.fixed_clock_profile or settings.noise_exposure_s is not None:
+            raise ValueError("Fixed production profile requires DIRECT; use start_kpx_v75c.bat")
         if not self.confirmed or settings.exposure_us != self.shutter_us:
             raise ValueError("Подтвердите время Auto и профиль POL/DL в штатном MGPDLab")
         with physical_owner(legacy=True), open_stand(prepared, settings, limits, **options) as stand:
@@ -54,11 +56,12 @@ class SimulationBackend:
     dl: int = 16
     stop: object = None
     kind = "emulator"
+    noise_shutter_us: int | None = None
 
     @property
     def hardware_profile(self):
         return dict(backend="SIMULATION", driver=None, pol=self.pol, dac_code_dl=self.dl,
-                    shutter_us=self.shutter_us, exposure_source="synthetic", optimizations=[])
+                    shutter_us=self.shutter_us, noise_shutter_us=self.noise_shutter_us, exposure_source="synthetic", optimizations=[])
 
     @property
     def hardware_signature(self):

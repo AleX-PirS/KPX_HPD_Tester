@@ -208,7 +208,8 @@ def run_spatial(owner,settings,controls,options=FULL_COMPAT,notify=None):
                 return mask,image
             def shot(label):
                 engine.point=label
-                frame=engine.acquire(stimulus=False,duration_us=controls.shutter_us)
+                duration=cfg.noise_exposure_us if getattr(engine,"production_profile",False) and label.startswith("pilot_") else controls.shutter_us
+                frame=engine.acquire(stimulus=False,duration_us=duration)
                 owner._completed_frames+=1
                 return frame,frame_arrays(frame)
             def threshold(code):

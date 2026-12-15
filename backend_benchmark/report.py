@@ -127,9 +127,10 @@ def main_analysis(study):
                     continue
                 if count:
                     issues.append(dict(block=arm["block"]["id"],kind=issue,n=count))
-        status,reason=classification(metrics,repeat["LEGACY"],issues,criteria,
+        technical=[i for i in issues if i["kind"]!="saturated_pixels"]
+        status,reason=classification(metrics,repeat["LEGACY"],technical,criteria,
                                      quick=study.plan["profile"]=="QUICK")
-        if criteria["accepted"] and not incomplete and not issues:
+        if criteria["accepted"] and not incomplete and not technical:
             pattern=metrics["map_pattern"]
             spatial=pattern["spatial_correlation"]
             control=pattern["legacy_spatial_correlation"]
@@ -138,7 +139,7 @@ def main_analysis(study):
                 status,reason="FAIL","asymmetric_map_response_mismatch"
             elif status=="PASS" and (spatial is None or control is None or control<criteria["legacy_map_correlation"]):
                 status,reason="INCONCLUSIVE","insufficient_asymmetric_map_support"
-        if incomplete and not issues:
+        if incomplete and not technical:
             status,reason="INCONCLUSIVE","pending_blocks"
         if study.plan["profile"]=="QUICK" and status=="PASS":
             reason="passed_limited_quick_scope"

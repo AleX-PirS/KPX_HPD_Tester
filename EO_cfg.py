@@ -297,6 +297,9 @@ REGS_FIELDS = {
     ],
 }
 
+# DCR[DL], 6 bits; not a KIPIX register.
+DAC_code_DL = 63
+
 DEFAULT_FIELD_VALUES = {
     # CSA
     "DAC_CSA_RES_FB": 150,
@@ -323,9 +326,9 @@ DEFAULT_FIELD_VALUES = {
     "DAC_SH_VC4_TR": 3,
 
     # Comparators
-    "DAC_CMP_BIAS_LSB": 500,
+    "DAC_CMP_BIAS_LSB": 300,
     "DAC_CMP_BIAS_LSB_TR": 3,
-    "DAC_CMP_VB5": 800,
+    "DAC_CMP_VB5": 700,
     "DAC_CMP_VB5_TR": 3,
     "DAC_CMP_VC5": 520,
     "DAC_CMP_VC5_TR": 3,
@@ -374,10 +377,10 @@ DEFAULT_FIELD_VALUES = {
     "TEST_CONF_SH_EN": 0,
     "TEST_CONF_TST_EN": 0,
     "TEST_CONF_BUF_NEN": 1,
-    "TEST_CONF_CMPD_TR": 15,
-    "TEST_CONF_CMPC_TR": 15,
-    "TEST_CONF_CMPB_TR": 12,
-    "TEST_CONF_CMPA_TR": 13,
+    "TEST_CONF_CMPD_TR": 16,
+    "TEST_CONF_CMPC_TR": 16,
+    "TEST_CONF_CMPB_TR": 16,
+    "TEST_CONF_CMPA_TR": 16,
 }
 
 

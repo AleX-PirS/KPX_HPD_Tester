@@ -37,8 +37,11 @@ RESULTS_DIR = None
 # исходной кампании по имени. В analysis поддерживается незавершенная кампания.
 CAMPAIGN_ID = None
 
-# Экспозиция выставляется в действующем интерфейсе УПО оператором.
+# v7.5c: DIRECT, fixed 5/25 MHz. Signal and matching background: 10 ms.
 EXPOSURE_S = 0.010
+NOISE_EXPOSURE_S = 0.002
+FIXED_CLOCK_PROFILE = True
+VOLTAGE_MODEL = "local_linear_21"
 # Номинал пилота NUM=16. Для исторической уставки укажите 600.
 NOMINAL_BIAS_LSB = 300
 # Пауза между подтвержденной записью глобального ЦАП и экспозицией.

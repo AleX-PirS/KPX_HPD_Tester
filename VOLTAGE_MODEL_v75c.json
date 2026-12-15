@@ -1,0 +1,15 @@
+{
+  "source": "20261215T200522-15155b-v7.4c-dl_exposure.zip",
+  "member": "temporary_experiments/dl_exposure/dl63_2000us.npz",
+  "strict_fits": {
+    "code": 502,
+    "raw": 64,
+    "local": 501
+  },
+  "calibration_residual_rms_mv": 1.0620247146179582,
+  "calibration_residual_abs_max_mv": 3.184857953095161,
+  "paired_code_voltage_n": 501,
+  "paired_center_mae_mv": 0.04914972482803425,
+  "paired_center_rmse_mv": 0.05913608371905756,
+  "limitation": "Approximate local voltage scale, not physical DNL reconstruction or independent voltage measurement"
+}
