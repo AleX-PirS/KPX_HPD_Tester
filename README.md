@@ -1,3 +1,19 @@
+# KPX_HPD_Tester v06.5
+
+- [Первый запуск и фоновый кадр по текущему CFG](FIRST_RUN_WINDOWS_v06_5.md).
+- [Сопоставление MGPDLab и DIRECT по PCAPNG](MGPDLAB_DIRECT_COMPARISON_v06_5.md).
+- [Изменения](CHANGES_v06_v06_5.md) и [результаты тестов](TEST_REPORT_v06_5.md).
+
+Основной запуск: `start_kpx_v065.bat`. Для фонового кадра DIRECT используйте матрицу, уже настроенную штатным MGPDLab. Для научной серии с изменением CFG доступен LEGACY.
+
+# KPX_HPD_Tester v06.4
+
+- [Запуск и восстановление на Windows](FIRST_RUN_WINDOWS_v06_4.md).
+- [Разбор двух ошибок](CHANGES_v06_v06_4.md).
+- [Программные тесты](TEST_REPORT_v06_4.md).
+
+Для обычного запуска используйте `start_kpx_v064.bat`. DIRECT_COMPAT доступен для диагностики и проверки восстановления. Для физической серии используйте штатный интерфейс LEGACY.
+
 # KPX_HPD_Tester v06.3
 
 - [Первый физический запуск на Windows](FIRST_RUN_WINDOWS_v06_3.md).

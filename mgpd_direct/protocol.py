@@ -161,6 +161,11 @@ class BagetTransport:
             deadline = self.clock() + self.timeout
             start = perf_counter()
             sent, received, ok = self.tx_bytes, self.rx_bytes, False
+            recorder = getattr(self.link, 'observe_exchange', None)
+            header = b''
+            result = b''
+            if recorder is not None:
+                recorder(line, b'', None, len(payload), size)
             try:
                 self.requests += 1
                 packet = line + payload
@@ -182,9 +187,13 @@ class BagetTransport:
                 ok = True
                 return header if prefix else result
             except (OSError, EOFError, ProtocolError, SafetyError):
+                if recorder is not None:
+                    recorder(line, header + bytes(self._incoming), False, len(payload), size)
                 self.close()
                 raise
             finally:
+                if recorder is not None and ok:
+                    recorder(line, header + result, True, len(payload), size)
                 if self.profiler is not None:
                     self.profiler.exchange(line, perf_counter() - start,
                                            self.tx_bytes-sent, self.rx_bytes-received, ok)
@@ -265,11 +274,16 @@ class BagetTransport:
         return int.from_bytes(self.spi_read(Opcode.READ_ARRAY, register.address, register.size,
                                             sclk_mhz=sclk_mhz), 'little')
 
-    def shutter(self, duration_us):
+    def shutter(self, duration_us, *, level=1):
         if (type(duration_us) is not int or not 1 <= duration_us <= 1_000_000
                 or duration_us != getattr(self, 'authorized_exposure_us', 10_000)):
             raise SafetyError('exposure differs from the authorized profile')
-        self._exchange(f'SET_PINS SHUTTER 1 TIME {duration_us * 1000}\r\n'.encode('ascii'))
+        if type(level) is not int or level not in (0, 1):
+            raise ValueError('invalid SHUTTER level')
+        self._exchange(f'SET_PINS SHUTTER {level} TIME {duration_us * 1000}\r\n'.encode('ascii'))
+
+    def stop_crw(self):
+        self._exchange(b'CRW STOP\r\n')
 
     def set_polarity(self, value):
         if type(value) is not int or value not in (0, 1):

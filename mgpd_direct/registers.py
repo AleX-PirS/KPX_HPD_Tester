@@ -158,8 +158,33 @@ class Status:
         return ICR_FIELDS['buffer_status'].decode(self.word)
 
     @property
+    def init_complete(self):
+        return bool(self.word & Action.INIT_FINISH)
+
+    @property
+    def shutter_wait_empty(self):
+        return self.state is State.SHUTTER_WAIT and self.buffers == EMPTY_ALL
+
+    @property
     def idle_ready(self):
-        return self.buffers == EMPTY_ALL and bool(self.word & Action.INIT_FINISH)
+        """Post-initialization readiness immediately before an exposure."""
+        return self.shutter_wait_empty and self.init_complete
+
+    @property
+    def config_payload_pending(self):
+        return self.state is State.CONFIG_WAIT and self.buffers in (EMPTY_DATA, EMPTY_DATA | CONFIG_FULL)
+
+    @property
+    def readout_pending(self):
+        return (self.state is State.RDOUT_WAIT and self.init_complete
+                and self.buffers & (EMPTY_DATA | CONFIG_EMPTY | CONFIG_FULL) == CONFIG_EMPTY)
+
+    def describe(self):
+        levels = ("nonempty", "empty", "full", "contradictory")
+        return dict(icr=f"0x{self.word:08X}", fsm=self.state.name, buffers=f"0x{self.buffers:02X}",
+                    fifo={name:levels[(self.buffers >> (2*i)) & 3]
+                          for i,name in enumerate(("CD","BC","AB","CFG"))},
+                    init_complete=int(self.init_complete))
 
     def permits(self, action):
         state, flags = self.state, self.buffers
@@ -172,9 +197,9 @@ class Status:
         if action is Action.CONFIG_ENABLE:
             return state in (State.SHUTTER_WAIT, State.CONFIG_WAIT) and flags == EMPTY_ALL
         if action is Action.CONFIG_APPLY:
-            return state is State.CONFIG_WAIT and flags in (EMPTY_DATA, EMPTY_DATA | CONFIG_FULL)
+            return self.config_payload_pending
         if action is Action.READOUT_ENABLE:
-            return state is State.RDOUT_WAIT and (flags & (EMPTY_DATA | CONFIG_EMPTY | CONFIG_FULL)) == CONFIG_EMPTY
+            return self.readout_pending
         return False
 
 

@@ -20,6 +20,8 @@ class StockCompatEngine(MeasurementEngine):
                  reset_preserves_init, config_enable_before_cfg, config_enable_after_cfg, assert_idle_pins):
         if not link.write_permitted or link.snapshot != snapshot or snapshot.synthetic:
             raise SafetyError('physical compat needs an accepted nonsynthetic profile')
+        if not link.matrix_transfer_available:
+            raise SafetyError('Прямая запись CFG заблокирована: безопасный обмен с Багет v2.00 не подтвержден')
         self.mode = Mode.DIRECT_COMPAT
         self.snapshot = snapshot
         self.dcr = dcr
@@ -58,7 +60,7 @@ class StockCompatEngine(MeasurementEngine):
             raise SafetyError('DCR no longer matches approved stock bytes')
         if not self._matches_omr(self.transport.read_register(OMR)):
             raise SafetyError('OMR no longer matches the accepted profile')
-        initial = self._wait(State.SHUTTER_WAIT, lambda s: s.idle_ready, 'before_stock_reset')
+        initial = self._wait(State.SHUTTER_WAIT, lambda s: s.shutter_wait_empty, 'before_stock_reset')
         self._stock_write(initial, Action.FSM_RESET)
         reset = self._wait(State.CONFIG_WAIT,
             lambda s: self.reset_preserves_init is None or
@@ -91,16 +93,17 @@ class StockCompatEngine(MeasurementEngine):
         self.transport.spi_write(Opcode.WRITE_MATRIX_CFG, MATRIX_DUMMY,
                                  pack_config(self.staged.words) + WIN205_CFG_TRAILER)
         filled = self._wait(State.CONFIG_WAIT,
-            lambda s: self._matches_config_gate(s, self.config_enable_after_cfg, (0x15, 0x95)),
+            lambda s: s.config_payload_pending and
+                      self._matches_config_gate(s, self.config_enable_after_cfg, (0x15, 0x95)),
             'stock_config_buffer_filled')
         self._stock_write(filled, Action.CONFIG_APPLY)
-        self._wait(State.MATRIX_CLR_FINISH, lambda s: s.buffers & 0x7f == EMPTY_ALL,
+        self._wait(State.MATRIX_CLR_FINISH, lambda s: s.buffers == EMPTY_ALL,
                    'after_stock_config_apply')
         self.transport.spi_write(Opcode.WRITE_ARRAY, OMR.address, STAND_OMR.to_bytes(6, 'little'))
         if not self._matches_omr(self.transport.read_register(OMR)):
             raise SafetyError('OMR readback differs after the stock write')
         cleared = self._read_status()
-        if cleared.state != State.MATRIX_CLR_FINISH or cleared.buffers & 0x7f != EMPTY_ALL:
+        if cleared.state != State.MATRIX_CLR_FINISH or cleared.buffers != EMPTY_ALL:
             raise SafetyError('ICR changed before completing initialization')
         self._stock_write(cleared, Action.INIT_FINISH)
         self._wait(State.SHUTTER_WAIT, lambda s: s.idle_ready, 'after_stock_init_finish_set')

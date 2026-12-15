@@ -12,7 +12,7 @@ from calibration_campaign.storage import digest, utc, write_json
 from comparator_characterization.hardware import build_standard_characterization_pixel_configs
 from mgpd_direct.matrix import OWNED_COLUMN
 from mgpd_direct.protocol import SafetyError
-from mgpd_direct.registers import CHIP_ID, CHIP_ID_VALUE, DCR, ICR, KIPIX, KIPIX_DACS, OMR, Status, State, stand_omr_matches
+from mgpd_direct.registers import CHIP_ID, CHIP_ID_VALUE, DCR, ICR, KIPIX, KIPIX_DACS, OMR, Status, stand_omr_matches
 from mgpd_direct.sequence_plan import DACS
 from .session import SHUTTER_US, UNCERTAIN
 
@@ -29,7 +29,7 @@ def compare_registers(client,stock):
         raise SafetyError("LEGACY: не подтвержден ASIC C0FFEE02")
     omr=int.from_bytes(read_block(client,OMR.address,OMR.size),"little")
     icr=Status(int.from_bytes(read_block(client,ICR.address,4),"little"))
-    if not stand_omr_matches(omr,stock["pol"]) or icr.state is not State.SHUTTER_WAIT or not icr.idle_ready:
+    if not stand_omr_matches(omr,stock["pol"]) or not icr.shutter_wait_empty:
         raise SafetyError("LEGACY: ASIC не в штатном режиме ожидания")
     if sha256(read_block(client,DCR.address,DCR.size)).hexdigest()!=stock["dcr_sha256"]:
         raise SafetyError("LEGACY: DCR отличается от проверенного рабочего профиля")

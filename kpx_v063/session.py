@@ -23,10 +23,11 @@ from mgpd_direct.kpx import Controls, DirectBackend, DirectOwner
 from mgpd_direct.matrix import MatrixSnapshot
 from mgpd_direct.profiling import OperationProfile
 from mgpd_direct.protocol import BagetTransport, Opcode, SafetyError
-from mgpd_direct.registers import DL_MASK, DL_OFFSET, KIPIX, KIPIX_DACS, dac_fields, dac_bytes
+from mgpd_direct.registers import Action, DL_MASK, DL_OFFSET, KIPIX, KIPIX_DACS, Status, dac_fields, dac_bytes
 from mgpd_direct.sequence import SequenceEngine, SequenceLink
 from mgpd_direct.sequence_plan import BIAS, DACS, NUM_FIELDS, REFERENCE_CLOCKS, RunOptions
 from mgpd_direct.snapshot import import_stock_payload, reconstruct_stock_export
+from mgpd_direct.stock_compat import ICR_OBSERVED
 from . import VERSION
 
 
@@ -37,7 +38,11 @@ SHUTTER_US = 10000
 VB5 = KIPIX_DACS["DAC_CMP_VB5"]-KIPIX.address
 BIAS_OFFSET = KIPIX_DACS[BIAS]-KIPIX.address
 READY_SCHEMA = "kpx-v063-observed-check"
-UNCERTAIN = "kpx-v063-uncertain"
+UNCERTAIN = "kpx-v063-uncertain"  # existing markers must remain recoverable
+CFG_BLOCKED = ("Прямая запись CFG остановлена перед отправкой. "
+               "На Багет v2.00 зарегистрировано повреждение ответа, безопасная запись CFG через DIRECT не подтверждена.")
+LEGACY_ACTION = "Восстановите профиль через штатный MGPDLab и используйте LEGACY."
+RECOVERY_ACTION = "Отключите DIRECT, восстановите профиль через MGPDLab, закройте MGPDLab и проверьте восстановление."
 
 
 def app_home():
@@ -89,20 +94,49 @@ def live_read(link, profiler):
     transport=BagetTransport(link,profiler=profiler)
     expected=SimpleNamespace(server_version="2.00",adapter_revision=1,shutter_idle=SHUTTER_IDLE)
     found=_inspect(transport,expected,require_idle=False)
-    pins=found["pins"]
-    required={"PCB":1,"VA":1,"VD":1,"SS":1,"POR":1,"RST":1,
-              "SHTR":SHUTTER_IDLE,"CTRL":0,"CSEL":0,"M1":0}
-    bad=[k for k,value in required.items() if pins.get(k)!=value]
-    if bad or pins.get("POL") not in (0,1) or "BP" not in pins:
-        raise SafetyError("GPIO вне штатного режима: "+", ".join(bad or ["POL/BP"]))
-    from mgpd_direct.acceptance import _require_idle
-    _require_idle(found,SHUTTER_IDLE)
     kipix=transport.spi_read(Opcode.READ_ARRAY,KIPIX.address,KIPIX.size)
     return dict(found,server_version="2.00",adapter_revision=1),kipix
 
 
+def require_working_idle(found):
+    pins=found["pins"]
+    required={"PCB":1,"VA":1,"VD":1,"SS":1,"POR":1,"RST":1,
+              "SHTR":SHUTTER_IDLE,"CTRL":0,"CSEL":0,"M1":0}
+    bad=[f"{k}={pins.get(k)} (ожидается {value})"
+         for k,value in required.items() if pins.get(k)!=value]
+    if pins.get("POL") not in (0,1) or "BP" not in pins:
+        bad.append("нет корректного POL или BP")
+    status=Status(int(found["icr"],16))
+    unexpected=status.word & ~ICR_OBSERVED
+    if unexpected:
+        bad.append(f"неожиданные биты ICR=0x{unexpected:08X}")
+    if not status.shutter_wait_empty:
+        bad.append(f"FSM={status.state.name}, FIFO=0x{status.buffers:02X}")
+    if bad:
+        expected="SHUTTER_WAIT, пустые FIFO, SHTR=1, CTRL=0 и штатные GPIO"
+        error=SafetyError(", ".join(bad))
+        error.expected=expected
+        error.icr_details=status.describe()
+        raise error
+    return status
+
+
+def same_registers(first, second):
+    a=first.copy()
+    b=second.copy()
+    for doc in (a,b):
+        doc["icr"]=int(doc["icr"],16)&~int(Action.INIT_FINISH)
+    return a==b
+
+
 class QuickLink(SequenceLink):
     kipix_addresses=SequenceLink.kipix_addresses | {KIPIX.address+VB5,KIPIX.address+VB5+1}
+    single_frame=None
+
+    def _permits(self,packet):
+        if self.single_frame is not None:
+            return self.single_frame.permits(packet)
+        return super()._permits(packet)
 
 
 class QuickEngine(SequenceEngine):
@@ -155,6 +189,10 @@ class QuickOwner(DirectOwner):
         self._engine=None
         self._marker=None
         self._tracked=False
+        self._background_taken=False
+        self._completed_frames=0
+        self.diagnostics=None
+        self._link=None
 
     def connect(self):
         check_vendor_closed()
@@ -184,8 +222,7 @@ class QuickOwner(DirectOwner):
                 self._stock_dcr=bytes.fromhex(initial["dcr_hex"])
                 self._stock_pol=initial["pins"]["POL"]
                 self._contract=contract
-                self._stock=digest(dict(ipv4=self.ipv4,build=initial["server_build"],
-                    matrix=None if matrix is None else matrix.digest,dcr=initial["dcr_hex"],kipix=kipix.hex()))
+                self._stock=self._identity(initial,kipix)
                 write_json(self._out/"before.json",dict(initial,kipix_hex=kipix.hex(),source="live_read"))
                 self._ready.set_result(self._state())
                 phase="ready"
@@ -199,6 +236,7 @@ class QuickOwner(DirectOwner):
                     try:
                         result=call(self._engine)
                     except BaseException as error:
+                        self.diagnostics=self.failure_details(error,phase)
                         with self._mutex:
                             self._error=error
                         future.set_exception(error)
@@ -212,6 +250,8 @@ class QuickOwner(DirectOwner):
             write_json(self._out/"result.json",result)
             self._done.set_result(result)
         except BaseException as error:
+            if self.diagnostics is None:
+                self.diagnostics=self.failure_details(error,phase)
             try:
                 if self._tracked and self._marker is not None:
                     saved=read_json(self._marker,{})
@@ -220,7 +260,7 @@ class QuickOwner(DirectOwner):
                                   phase=self._engine.phase if self._engine else phase,state="recovery_required"))
                 if self._out.is_dir():
                     write_json(self._out/"result.json",dict(state="failed",error=str(error),
-                               recovery_required=self._tracked and self._marker.exists()))
+                               recovery_required=self._tracked and self._marker.exists(),details=self.diagnostics))
             except (OSError,ValueError):
                 # The pre-write marker still blocks further access if logging failed.
                 pass
@@ -237,10 +277,53 @@ class QuickOwner(DirectOwner):
                     future.set_exception(error)
             self._done.set_exception(error)
 
+    def _identity(self, live, kipix):
+        return digest(dict(ipv4=self.ipv4,build=live["server_build"],
+            matrix=None if self.working is None else self.working.matrix.digest,
+            dcr=live["dcr_hex"],kipix=kipix.hex()))
+
+    def failure_details(self,error,phase):
+        engine=self._engine
+        link=self._link
+        last_word=link.last_icr if link is not None else None
+        try:
+            icr=Status(last_word).describe() if last_word is not None else {}
+        except ValueError:
+            icr=dict(icr=f"0x{last_word:08X}",fsm="неизвестно",
+                     buffers=f"0x{(last_word >> 16)&255:02X}",init_complete=int(bool(last_word & Action.INIT_FINISH)))
+        recorded=getattr(error,"icr_details",None) or icr
+        return dict(operation=getattr(error,"operation",None) or getattr(engine,"failed_phase",None)
+                    or getattr(engine,"phase",None) or phase, **recorded,
+                    expected=getattr(error,"expected","Точный ответ ПЛК и штатное состояние текущей операции"),
+                    failed_condition=str(error),
+                    next_action=getattr(error,"next_action",RECOVERY_ACTION if self._tracked else
+                                        "Проверьте соединение и штатное состояние в MGPDLab."),
+                    exchange={} if link is None else link.last_exchange,
+                    omr=None if self._diagnosis is None else self._diagnosis["omr"],
+                    dcr=None if self._diagnosis is None else self._diagnosis["dcr_hex"],
+                    completed_frames=self._completed_frames,
+                    session_folder=str(self._out))
+
+    def adopt_matrix(self,working):
+        def adopt(_):
+            if self._tracked or self._engine is not None:
+                raise SafetyError("Для смены рабочего CFG завершите текущую серию")
+            self.working=working
+            self._link.snapshot=working.matrix
+            self._stock=self._identity(self._diagnosis,self._stock_kipix)
+            return self._state()
+        with self._manual():
+            return self._call(adopt)
+
     def _state(self):
         f=self._diagnosis
         engine=self._engine
-        return dict(f,chip_id="C0FFEE02",fsm="SHUTTER_WAIT",server=f["server_build"],
+        current=Status(self._link.last_icr if self._link.last_icr is not None else int(f["icr"],16))
+        return dict(f,chip_id="C0FFEE02",fsm=current.state.name,server=f["server_build"],
+                    status_icr=current.describe(),cfg_transfer_available=self._link.matrix_transfer_available,
+                    preconfigured_background_available=bool(self.working and current.idle_ready and
+                        not self._background_taken and not self._tracked and not self._marker.exists() and
+                        self._stock_pol==0 and f["pins"].get("SHTR")==1 and f["pins"].get("CTRL")==0),
                     pol=self._stock_pol if engine is None else engine.accepted_pins["POL"],
                     dac_code_dl=(self._stock_dcr if engine is None else engine.dcr)[DL_OFFSET]&DL_MASK,
                     shutter_us=SHUTTER_US if engine is None else engine.link.exposure_us,
@@ -259,12 +342,24 @@ class QuickOwner(DirectOwner):
             raise SafetyError("Завершите текущий сеанс")
         def clear(_):
             saved=read_json(self._marker,{})
-            if (saved.get("schema")!=UNCERTAIN or saved.get("profile")!=self._stock or
-                    self.working is None or saved.get("pins")!=self._diagnosis["pins"]):
-                raise SafetyError("Прочитанный профиль отличается от состояния до ошибки")
+            if saved.get("schema")!=UNCERTAIN:
+                raise SafetyError("Нет аварийной записи, относящейся к этому сеансу KPX")
+            if self.working is None:
+                raise SafetyError("Выберите тот рабочий CFG, который был принят до сбоя")
+            current,kipix=live_read(self._link,self._profiler)
+            require_working_idle(current)
+            if saved.get("pins")!=current["pins"]:
+                differing=[key for key,v in current["pins"].items() if saved.get("pins",{}).get(key)!=v]
+                raise SafetyError("GPIO отличаются от исходного состояния: "+", ".join(differing))
+            if saved.get("profile")!=self._identity(current,kipix):
+                raise SafetyError("Не совпадает рабочий CFG, версия ПЛК, DCR или KIPIX с состоянием до сбоя")
+            self._diagnosis=current
+            self._stock_kipix=kipix
+            self._stock_dcr=bytes.fromhex(current["dcr_hex"])
+            self._stock_pol=current["pins"]["POL"]
             # Matrix restoration is an explicit operator action, with no undocumented readback.
             write_json(self._out/"recovery.json",dict(utc=utc(),restored_matrix_declared=True,
-                       registers_and_idle_verified=True,previous=saved))
+                       registers_and_idle_verified=True,current_icr=current["icr"],previous=saved))
             self._marker.unlink()
             return self._state()
         with self._manual():
@@ -278,8 +373,15 @@ class QuickOwner(DirectOwner):
         if self._marker.exists():
             raise SafetyError("Сначала восстановите штатный профиль после предыдущего сбоя")
         live,kipix=live_read(link,profiler)
-        if live!=self._diagnosis or kipix!=self._stock_kipix:
+        require_working_idle(live)
+        if not same_registers(live,self._diagnosis) or kipix!=self._stock_kipix:
             raise SafetyError("Прочитанные регистры изменились после подключения")
+        if not link.matrix_transfer_available:
+            error=SafetyError(CFG_BLOCKED)
+            error.operation="Запись CFG"
+            error.expected="Подтвержденный безопасный способ записи полного рабочего CFG"
+            error.next_action=LEGACY_ACTION
+            raise error
         if dac_fields(kipix[BIAS_OFFSET],kipix[BIAS_OFFSET+1])[1]!=3:
             raise SafetyError("В штатном профиле требуется DAC_CMP_BIAS_LSB_TR=3")
         pins=live["pins"].copy()
@@ -315,7 +417,8 @@ class QuickOwner(DirectOwner):
         engine.authorize_exposure(SHUTTER_US)
         engine._manual_idle()
         verify,kipix=live_read(engine.link,engine.profiler)
-        if verify!=self._diagnosis or kipix!=self._stock_kipix:
+        require_working_idle(verify)
+        if not same_registers(verify,self._diagnosis) or kipix!=self._stock_kipix:
             raise SafetyError("Регистры после восстановления отличаются от исходных")
         write_json(self._out/"after.json",dict(verify,kipix_hex=kipix.hex(),
                    selected_matrix_sha256=engine.snapshot.digest, matrix_readback=False))
@@ -351,15 +454,22 @@ class QuickOwner(DirectOwner):
                     niisi_policy="preserve_all_selected_profile_words",snapshot_sha256=engine.snapshot.digest,
                     working_matrix_origin="operator_selected",active_matrix_readback=False)
 
-    def receipt(self):
-        if not self.working or not self._checks or self._checks["status"]!="passed":
-            raise SafetyError("Нужна успешная проверка стенда")
-        stock=dict(profile=self._stock,ipv4=self.ipv4, pins=deepcopy(self._diagnosis["pins"]),
+    def stock_reference(self):
+        if not self.working or self._diagnosis is None or self.failed:
+            raise SafetyError("Для LEGACY нужны диагностическое чтение и рабочий CFG")
+        if self._marker.exists() and not self._tracked:
+            raise SafetyError("Сначала проверьте восстановление")
+        require_working_idle(self._diagnosis)
+        return dict(profile=self._stock,ipv4=self.ipv4, pins=deepcopy(self._diagnosis["pins"]),
                    pol=self._stock_pol,dac_code_dl=self._stock_dcr[DL_OFFSET]&DL_MASK,
                    matrix_sha256=self.working.matrix.digest,kipix_image=self._stock_kipix.hex(),
                    dcr_sha256=sha256(self._stock_dcr).hexdigest(),server_version="2.00",
                    adapter_revision=1,niisi_policy="preserve_all_selected_profile_words")
-        return (stock,deepcopy(self._checks),tuple(self._accepted_options.values()))
+
+    def receipt(self):
+        if not self._checks or self._checks["status"]!="passed":
+            raise SafetyError("Нужна успешная проверка стенда")
+        return (self.stock_reference(),deepcopy(self._checks),tuple(self._accepted_options.values()))
 
     def reuse_check(self,receipt):
         stock,checks,qualified=receipt

@@ -105,7 +105,7 @@ class SequenceEngine(StockCompatEngine):
 
     def _manual_idle(self):
         self._require_idle_session()
-        self._wait(State.SHUTTER_WAIT, lambda s: s.idle_ready, 'manual_idle')
+        self._wait(State.SHUTTER_WAIT, lambda s: s.shutter_wait_empty, 'manual_idle')
         pins = self.transport.pins()
         self._assert_idle_pins(pins)
         if not self._matches_omr(self.transport.read_register(OMR)):
@@ -124,7 +124,7 @@ class SequenceEngine(StockCompatEngine):
         try:
             self._record('manual_polarity', old=before['POL'], target=value)
             self.transport.set_polarity(value)
-            self._wait(State.SHUTTER_WAIT, lambda s: s.idle_ready, 'manual_pol_settled')
+            self._wait(State.SHUTTER_WAIT, lambda s: s.shutter_wait_empty, 'manual_pol_settled')
             after = self.transport.pins()
             if after != dict(before, POL=value) or not stand_omr_matches(self.transport.read_register(OMR), value):
                 raise SafetyError('POL, OMR or a protected GPIO changed unexpectedly')
@@ -221,8 +221,9 @@ class SequenceEngine(StockCompatEngine):
         # Skip only the reload. Clearing counters remains necessary for freshness.
         if self.transport.spi_read(Opcode.READ_ARRAY, DCR.address, DCR.size) != self.dcr:
             raise SafetyError('DCR no longer matches approved stock bytes')
-        idle = self._wait(State.SHUTTER_WAIT, lambda s: s.idle_ready, 'before_fast_clear')
-        self._stock_write(idle, Action.INIT_FINISH)
+        idle = self._wait(State.SHUTTER_WAIT, lambda s: s.shutter_wait_empty, 'before_fast_clear')
+        if idle.init_complete:
+            self._stock_write(idle, Action.INIT_FINISH)
         cleared = self._wait(State.SHUTTER_WAIT,
                              lambda s: s.buffers == EMPTY_ALL and not s.word & Action.INIT_FINISH,
                              'before_fast_matrix_clear')

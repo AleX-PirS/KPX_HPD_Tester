@@ -1,0 +1,124 @@
+{
+  "source_capture_sha256": "7e250dc3c74dac51ea9063a06d41dde1e3383bac3b09d9a02de77c765e4fad76",
+  "source_packet_count": 602,
+  "recorded_operations": [
+    {
+      "index": 84,
+      "request_first_frame": 358,
+      "request_last_frame": 360,
+      "response_first_frame": 362,
+      "response_last_frame": 362,
+      "response_payload_bytes": 0,
+      "body_sha256": "ec4ccff0e0148ff8b6d6e8f780fc204ee975d61ffbb486808e556893219c9ace",
+      "echo_matches": false,
+      "echo_suffix_matches": true,
+      "overwritten_bytes_match_tail": true
+    },
+    {
+      "index": 85,
+      "request_first_frame": 363,
+      "request_last_frame": 363,
+      "response_first_frame": 364,
+      "response_last_frame": 364,
+      "response_payload_bytes": 4,
+      "icr": "0x17950000"
+    },
+    {
+      "index": 87,
+      "request_first_frame": 367,
+      "request_last_frame": 367,
+      "response_first_frame": 368,
+      "response_last_frame": 368,
+      "response_payload_bytes": 0,
+      "icr": "0x37950000"
+    },
+    {
+      "index": 88,
+      "request_first_frame": 369,
+      "request_last_frame": 369,
+      "response_first_frame": 370,
+      "response_last_frame": 370,
+      "response_payload_bytes": 4,
+      "icr": "0x0B550000"
+    },
+    {
+      "index": 94,
+      "request_first_frame": 381,
+      "request_last_frame": 381,
+      "response_first_frame": 382,
+      "response_last_frame": 382,
+      "response_payload_bytes": 4,
+      "icr": "0x01550200"
+    },
+    {
+      "index": 100,
+      "request_first_frame": 464,
+      "request_last_frame": 464,
+      "response_first_frame": 465,
+      "response_last_frame": 465,
+      "response_payload_bytes": 0
+    },
+    {
+      "index": 101,
+      "request_first_frame": 466,
+      "request_last_frame": 466,
+      "response_first_frame": 467,
+      "response_last_frame": 467,
+      "response_payload_bytes": 0
+    },
+    {
+      "index": 102,
+      "request_first_frame": 490,
+      "request_last_frame": 490,
+      "response_first_frame": 491,
+      "response_last_frame": 491,
+      "response_payload_bytes": 4,
+      "icr": "0x04400200"
+    },
+    {
+      "index": 104,
+      "request_first_frame": 494,
+      "request_last_frame": 494,
+      "response_first_frame": 495,
+      "response_last_frame": 495,
+      "response_payload_bytes": 0,
+      "icr": "0x44400200"
+    },
+    {
+      "index": 105,
+      "request_first_frame": 496,
+      "request_last_frame": 496,
+      "response_first_frame": 497,
+      "response_last_frame": 498,
+      "response_payload_bytes": 2048,
+      "body_sha256": "e257312a31755ac8567a20360b1dc0ebc1fa91d437fcbed65c2f6802cd1d0e8a"
+    },
+    {
+      "index": 106,
+      "request_first_frame": 500,
+      "request_last_frame": 500,
+      "response_first_frame": 502,
+      "response_last_frame": 503,
+      "response_payload_bytes": 2048,
+      "body_sha256": "98e1afa6479ffb11c40a951cae2ac806528b1a7517cc5b57c733500deb706b60"
+    },
+    {
+      "index": 107,
+      "request_first_frame": 505,
+      "request_last_frame": 505,
+      "response_first_frame": 506,
+      "response_last_frame": 507,
+      "response_payload_bytes": 2048,
+      "body_sha256": "3cf58617f28d89384651a6b9749bd9636bf2a0f14f15b9be0c04ee0bdc2ff233"
+    },
+    {
+      "index": 110,
+      "request_first_frame": 543,
+      "request_last_frame": 543,
+      "response_first_frame": 544,
+      "response_last_frame": 544,
+      "response_payload_bytes": 4,
+      "icr": "0x01550000"
+    }
+  ]
+}

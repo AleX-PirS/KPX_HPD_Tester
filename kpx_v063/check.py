@@ -123,6 +123,7 @@ def run_check(owner,settings=None,notify=None):
             counts=brief(engine.last_frame,ids)
             if any(row["bytes"]!=2048 or row["invalid"] for row in counts.values()):
                 raise SafetyError("Неполный FIFO или недопустимое слово LFSR в активной области")
+            owner._completed_frames+=1
             item=dict(frames=frames,channels=counts,global_code=code,num=trim[0],injection=inject,
                       capture_id=frame.details["attempt_id"])
             last_counts=item

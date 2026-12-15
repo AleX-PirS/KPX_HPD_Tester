@@ -1,0 +1,18 @@
+test_asymmetric_pattern_detects_reversed_order_without_width_change (test_backend_benchmark.CompareTests.test_asymmetric_pattern_detects_reversed_order_without_width_change) ... ok
+test_failed_fifo_restart_new_instance_and_preserved_shots (test_backend_benchmark.CompareTests.test_failed_fifo_restart_new_instance_and_preserved_shots) ... ok
+test_fault_exposure_configuration_missing_decode (test_backend_benchmark.CompareTests.test_fault_exposure_configuration_missing_decode) ... ok
+test_measured_variability_shift_and_report (test_backend_benchmark.CompareTests.test_measured_variability_shift_and_report) ... ok
+test_permutation_and_width_change_in_paid_profiles (test_backend_benchmark.CompareTests.test_permutation_and_width_change_in_paid_profiles) ... ok
+test_plan_and_calibrated_axis_integrity (test_backend_benchmark.CompareTests.test_plan_and_calibrated_axis_integrity) ... ok
+test_plans_budget_and_exact_repetitions (test_backend_benchmark.CompareTests.test_plans_budget_and_exact_repetitions) ... ok
+test_predeclared_pass_fail_inconclusive (test_backend_benchmark.CompareTests.test_predeclared_pass_fail_inconclusive) ... ok
+test_stop_and_replay_control_preserve_parent (test_backend_benchmark.CompareTests.test_stop_and_replay_control_preserve_parent) ... ok
+test_time_and_scaling_avoid_nested_sums (test_backend_benchmark.CompareTests.test_time_and_scaling_avoid_nested_sums) ... ok
+test_existing_panel_opens_comparison (test_backend_benchmark.QtTests.test_existing_panel_opens_comparison) ... This plugin does not support propagateSizeHints()
+This plugin does not support propagateSizeHints()
+ok
+
+----------------------------------------------------------------------
+Ran 11 tests in 6.934s
+
+OK

@@ -271,11 +271,22 @@ def test_automatic_compare_no_handoff_files_full_pilot_and_arm_order(tmp_path,mo
     assert not list(tmp_path.rglob("acceptance"))
 
 
-def test_main_window_physical_buttons_on_local_peer(tmp_path,monkeypatch):
+_operator_qt_app = None
+
+
+def operator_test_app():
+    # Keep one QApplication alive across the operator tests and their clipboard checks.
+    global _operator_qt_app
     from PyQt6.QtWidgets import QApplication
+    if _operator_qt_app is None:
+        _operator_qt_app = QApplication.instance() or QApplication([])
+    return _operator_qt_app
+
+
+def test_main_window_physical_buttons_on_local_peer(tmp_path,monkeypatch):
     from kpx_v063 import gui
     from PyQt6.QtCore import QSettings
-    app=QApplication.instance() or QApplication([])
+    app=operator_test_app()
     monkeypatch.setattr(gui,"app_home",lambda:tmp_path/"gui")
     monkeypatch.setattr(gui,"QSettings",lambda *_:QSettings(str(tmp_path/"ui.ini"),QSettings.Format.IniFormat))
 

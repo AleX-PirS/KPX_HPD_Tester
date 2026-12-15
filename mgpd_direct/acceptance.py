@@ -152,6 +152,19 @@ class SocketLink:
         self.cfg = None if snapshot is None else pack_config(snapshot.words) + WIN205_CFG_TRAILER
         self.clock_script = FCLK_BANKS[5] + FCLK_BANKS[100]
         self.clock_offset = 0
+        self.last_exchange = {}
+        self.last_icr = None
+
+    def observe_exchange(self, command, response, ok, payload_size, expected_size):
+        self.last_exchange = dict(command=command.decode('ascii').rstrip(), response=repr(response[:512]),
+                                  expected_echo=command.decode('ascii').rstrip(),
+                                  response_bytes=len(response), payload_bytes=payload_size,
+                                  expected_response_bytes=expected_size, accepted=ok)
+        if not ok and command.startswith(b'SPI WRITE CMD 120 ') and payload_size==4100:
+            self.last_exchange['observed_cfg_echo_anomaly'] = (
+                response.startswith(WIN205_CFG_TRAILER) and response[4:] == command[4:])
+        if ok and expected_size == ICR.size and command.startswith(b'SPI READ CMD 3 ADDR 0 SIZE '):
+            self.last_icr = int.from_bytes(response[-ICR.size:], 'little')
 
     def _record(self, direction, data):
         self.wire_log.append(dict(utc=utc(), monotonic_ns=time.monotonic_ns(), direction=direction,
@@ -193,7 +206,16 @@ class SocketLink:
                 (b'SET_PINS SHUTTER 1 TIME 10000000', b'SET_PINS CTRL 0')
                 or self.stage == Stage.SIGNAL and header == b'SET_PINS CTRL 1 F=100 W=5000')
 
+    @property
+    def matrix_transfer_available(self):
+        # The production connector opens IPv4 TCP. AF_UNIX is used only by the
+        # isolated protocol fixtures, which have no PLC receiver to overrun.
+        return getattr(self.control, 'family', None) == getattr(socket, 'AF_UNIX', -1)
+
     def send(self, packet, timeout):
+        header, _, payload = packet.partition(b'\r\n')
+        if not self.matrix_transfer_available and (header.startswith(b'SPI WRITE CMD 120 ') or len(payload) > 4096):
+            raise SafetyError('Прямая запись CFG заблокирована: безопасный обмен с Багет v2.00 не подтвержден')
         if self.closed or not self._permits(packet):
             raise SafetyError('command outside the authorized DIRECT_COMPAT stage')
         self.check_streams()
@@ -286,8 +308,8 @@ def _check_stable_pins(current, baseline):
 def _require_idle(observed, shutter_idle):
     _pins_idle(observed['pins'], shutter_idle)
     icr = Status(int(observed['icr'], 16))
-    if icr.state != State.SHUTTER_WAIT or not icr.idle_ready:
-        raise SafetyError('no initialized SHUTTER_WAIT with empty FIFO')
+    if not icr.shutter_wait_empty:
+        raise SafetyError(f'ICR=0x{icr.word:08X}: требуется SHUTTER_WAIT и пустые FIFO (0x55)')
 
 
 def _inspect(transport, profile, *, require_idle):

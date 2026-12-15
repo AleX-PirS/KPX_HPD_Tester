@@ -171,7 +171,7 @@ class MeasurementEngine:
                 self.state = SessionState.IDENTIFIED
                 if not self._matches_omr(self.transport.read_register(OMR)):
                     raise SafetyError('unexpected OMR, profile validation failed')
-                self._wait(State.SHUTTER_WAIT, lambda s: s.idle_ready, 'connect_idle')
+                self._wait(State.SHUTTER_WAIT, lambda s: s.shutter_wait_empty, 'connect_idle')
                 self.state = SessionState.VALIDATED
                 self._record('validated', firmware=self.server.build, profile_omr=f'{STAND_OMR:012X}',
                              snapshot=self.snapshot.digest, source=self.snapshot.source)
@@ -219,7 +219,22 @@ class MeasurementEngine:
             else:
                 successes = 0
             self.clock.sleep(0.001)
-        raise TimeoutError(f'{phase}: FSM {state.name} timeout, last ICR={self.status_word:#010x}')
+        last = Status(self.status_word).describe() if self.status_word is not None else {}
+        error = TimeoutError(f'{phase}: FSM {state.name} timeout, last ICR={last.get("icr", "unavailable")}')
+        error.operation = phase
+        error.icr_details = last
+        error.expected = {
+            'connect_idle': 'SHUTTER_WAIT и все FIFO пусты',
+            'before_stock_reset': 'SHUTTER_WAIT и все FIFO пусты',
+            'stock_config_buffer_filled': 'CONFIG_WAIT, FIFO данных пусты, CFG больше не пуст',
+            'after_stock_config_apply': 'MATRIX_CLR_FINISH, все FIFO пусты',
+            'after_stock_init_finish_set': 'SHUTTER_WAIT, все FIFO пусты, INIT_COMPLETE=1',
+            'pre_shutter': 'SHUTTER_WAIT, все FIFO пусты, INIT_COMPLETE=1',
+            'new_data': 'RDOUT_WAIT, три FIFO данных непусты, CFG пуст, INIT_COMPLETE=1',
+            'readout_gate': 'RDOUT_RUN и FIFO AB, BC, CD готовы',
+            'post_readout': 'SHUTTER_WAIT и все FIFO пусты, INIT_COMPLETE=0 или 1',
+        }.get(phase, f'FSM={state.name} и штатные флаги текущей операции')
+        raise error
 
     def _strobe(self, action):
         status = self._read_status()
@@ -232,7 +247,7 @@ class MeasurementEngine:
         if not self.staged.preserves_other_half(self.snapshot):
             raise SafetyError('unowned columns changed relative to the full snapshot')
         digest = self.staged.digest
-        self._wait(State.SHUTTER_WAIT, lambda s: s.idle_ready, 'config_precondition')
+        self._wait(State.SHUTTER_WAIT, lambda s: s.shutter_wait_empty, 'config_precondition')
         if self.mode is Mode.DIRECT_FAST and self.installed_digest == digest and not force:
             return False
         compat = self.mode is Mode.DIRECT_COMPAT
@@ -278,7 +293,7 @@ class MeasurementEngine:
                 raise
 
     def _analog_idle(self):
-        self._wait(State.SHUTTER_WAIT, lambda s: s.idle_ready, 'analog_idle')
+        self._wait(State.SHUTTER_WAIT, lambda s: s.shutter_wait_empty, 'analog_idle')
 
     def _before_frame_publish(self):
         pass
@@ -424,13 +439,13 @@ class MeasurementEngine:
                 # a subsequent state/flag transition are separate checks.
                 self._exposure_wait(duration_us / 1e6)
                 ready = self._wait(State.RDOUT_WAIT,
-                    lambda s: (s.buffers & (EMPTY_DATA | CONFIG_FULL | CONFIG_EMPTY)) == CONFIG_EMPTY,
+                    lambda s: s.readout_pending,
                     'new_data', timeout=0.35)
                 self._readout_clock()
                 self._record('readout', icr=f'{ready.word:08X}')
                 self._strobe(Action.READOUT_ENABLE)
                 buffers = tuple(self.transport.spi_read(channel, MATRIX_DUMMY, 2048) for channel in COUNTERS)
-                after = self._wait(State.SHUTTER_WAIT, lambda s: s.idle_ready, 'post_readout')
+                after = self._wait(State.SHUTTER_WAIT, lambda s: s.shutter_wait_empty, 'post_readout')
                 self.transport.ctrl(False)
                 self._finish_frame_clock()
                 self._before_frame_publish()
