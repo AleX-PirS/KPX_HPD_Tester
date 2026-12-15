@@ -4,15 +4,17 @@ from contextlib import contextmanager
 from dataclasses import replace
 from hashlib import sha256
 from pathlib import Path
+from ipaddress import IPv4Address
 
 from calibration_campaign.backend import READ_ERROR, open_stand
+from mgpd import MGPDClient
 from calibration_campaign.hardware_owner import physical_owner
 from calibration_campaign.interfaces import LegacyBackend, StopAdapter, StopRequested
 from calibration_campaign.storage import digest, utc, write_json
 from comparator_characterization.hardware import build_standard_characterization_pixel_configs
 from mgpd_direct.matrix import OWNED_COLUMN
 from mgpd_direct.protocol import SafetyError
-from mgpd_direct.registers import CHIP_ID, CHIP_ID_VALUE, DCR, ICR, KIPIX, KIPIX_DACS, OMR, Status, stand_omr_matches
+from mgpd_direct.registers import CHIP_ID, CHIP_ID_VALUE, DCR, DL_MASK, DL_OFFSET, ICR, KIPIX, KIPIX_DACS, OMR, Status, stand_omr_matches
 from mgpd_direct.sequence_plan import DACS
 from .session import SHUTTER_US, UNCERTAIN
 
@@ -24,17 +26,40 @@ def read_block(client,start,length):
     return bytes(data)
 
 
-def compare_registers(client,stock):
+def read_profile(client):
     if int.from_bytes(read_block(client,CHIP_ID.address,4),"little")!=CHIP_ID_VALUE:
         raise SafetyError("LEGACY: не подтвержден ASIC C0FFEE02")
     omr=int.from_bytes(read_block(client,OMR.address,OMR.size),"little")
-    icr=Status(int.from_bytes(read_block(client,ICR.address,4),"little"))
-    if not stand_omr_matches(omr,stock["pol"]) or not icr.shutter_wait_empty:
-        raise SafetyError("LEGACY: ASIC не в штатном режиме ожидания")
-    if sha256(read_block(client,DCR.address,DCR.size)).hexdigest()!=stock["dcr_sha256"]:
+    state=Status(int.from_bytes(read_block(client,ICR.address,4),"little"))
+    if not stand_omr_matches(omr) or not state.shutter_wait_empty:
+        raise SafetyError("LEGACY: нужны штатный OMR, POL=0 и пустые FIFO в SHUTTER_WAIT")
+    dcr=read_block(client,DCR.address,DCR.size)
+    if dcr[DL_OFFSET]&DL_MASK!=16:
+        raise SafetyError("LEGACY: установите DL=16 в MGPDLab")
+    kipix=read_block(client,KIPIX.address,KIPIX.size)
+    return dict(pol=0,dac_code_dl=16,dcr_sha256=sha256(dcr).hexdigest(),
+                kipix_image=kipix.hex(),omr=f"{omr:012X}")
+
+
+def compare_registers(client,stock):
+    current=read_profile(client)
+    if current["pol"]!=stock["pol"] or current["dac_code_dl"]!=stock.get("dac_code_dl",16):
+        raise SafetyError("LEGACY: отличается POL или DL")
+    if current["dcr_sha256"]!=stock["dcr_sha256"]:
         raise SafetyError("LEGACY: DCR отличается от проверенного рабочего профиля")
-    if read_block(client,KIPIX.address,KIPIX.size).hex()!=stock["kipix_image"]:
-        raise SafetyError("LEGACY: восстановите конфигурацию KIPIX, использованную при проверке DIRECT")
+    if current["kipix_image"]!=stock["kipix_image"]:
+        raise SafetyError("LEGACY: отличается исходная конфигурация KIPIX")
+
+
+def read_legacy_reference(ipv4, working, *, timeout=10.0):
+    """Read the initial profile through the local official MGPDLab API."""
+    ipv4=str(IPv4Address(ipv4))
+    with physical_owner(legacy=True), MGPDClient(timeout=timeout,auto_retry_commands=False,
+                                                auto_enable_kipix=False) as client:
+        profile=read_profile(client)
+    profile.update(ipv4=ipv4,matrix_sha256=working.matrix.digest,source="local_mgpdlab_registers")
+    profile["profile"]=digest(profile)
+    return profile
 
 
 def halves(snapshot):
@@ -142,8 +167,13 @@ class SnapshotLegacy:
             def init(pixels,**options):
                 nonlocal touched
                 if not touched:
-                    write_json(marker,dict(schema=UNCERTAIN,profile=self.stock["profile"],pins=self.stock["pins"],
-                               source="LEGACY",state="in_progress",utc=utc()))
+                    record=dict(schema=UNCERTAIN,profile=self.stock["profile"],pins=self.stock.get("pins"),
+                                source="LEGACY",state="in_progress",utc=utc())
+                    if self.stock.get("source")=="local_mgpdlab_registers":
+                        record.update(source="LEGACY_LOCAL",matrix_sha256=self.stock["matrix_sha256"],
+                                      dcr_sha256=self.stock["dcr_sha256"],
+                                      kipix_sha256=sha256(bytes.fromhex(self.stock["kipix_image"])).hexdigest())
+                    write_json(marker,record)
                     touched=True
                     if not native.client.enable_kipix_control():
                         raise IOError("MGPDLab не подтвердил активацию KIPIX")

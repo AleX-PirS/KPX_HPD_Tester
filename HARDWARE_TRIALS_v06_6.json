@@ -1,0 +1,102 @@
+[
+  {
+    "archive": "20261215T092651-6db386.zip",
+    "archive_sha256": "0156985b8bb8a61efcc894847e7c1332495514324d79324777d46f8636e73410",
+    "attempt_id": "20261215T092846-fd8f1b",
+    "matrix_sha256": "057ded484e9d284116400964299589406938b5aa1d42d5593abb165909e3c804",
+    "kipix_sha256": "ed78ad93b39ec75b39375bb9758ed12399b1087bb5bc6c8b7ba06a9ae5472b73",
+    "dcr_hex": "10171e103300ae022802d7016601",
+    "pol": 0,
+    "sclk_mhz": 5,
+    "fclk_mhz": null,
+    "icr_after": "0x01550000",
+    "data_bytes": 6144,
+    "channels": {
+      "CD": {
+        "positive": [],
+        "invalid": 0,
+        "count_sum": 0
+      },
+      "BC": {
+        "positive": [],
+        "invalid": 0,
+        "count_sum": 0
+      },
+      "AB": {
+        "positive": [],
+        "invalid": 0,
+        "count_sum": 0
+      }
+    },
+    "frame_ms": 127.44900002144277,
+    "fifo_ms": [
+      8.448,
+      7.9317,
+      8.6277
+    ],
+    "fifo_span_ms": 27.8226
+  },
+  {
+    "archive": "20261215T095108-59a9a2.zip",
+    "archive_sha256": "d5af5592282ff33c0fc44500b3ff10575fd71bfaf62034a98d7a5f88370c6a93",
+    "attempt_id": "20261215T095127-861198",
+    "matrix_sha256": "4497fe929043e2d3012330b31fe127093e888632e2d4d389cc1a2319abd5d9c9",
+    "kipix_sha256": "e36a0590c733bb3fdc25746c70e3bc78e875a238932034f8010b442d1642c427",
+    "dcr_hex": "10171e103300ae022802d7016601",
+    "pol": 0,
+    "sclk_mhz": 5,
+    "fclk_mhz": null,
+    "icr_after": "0x01550000",
+    "data_bytes": 6144,
+    "channels": {
+      "CD": {
+        "positive": [
+          {
+            "row": 13,
+            "col": 16,
+            "count": 8
+          },
+          {
+            "row": 17,
+            "col": 21,
+            "count": 1
+          },
+          {
+            "row": 18,
+            "col": 19,
+            "count": 10
+          },
+          {
+            "row": 28,
+            "col": 29,
+            "count": 4
+          },
+          {
+            "row": 29,
+            "col": 16,
+            "count": 35
+          }
+        ],
+        "invalid": 0,
+        "count_sum": 58
+      },
+      "BC": {
+        "positive": [],
+        "invalid": 0,
+        "count_sum": 0
+      },
+      "AB": {
+        "positive": [],
+        "invalid": 0,
+        "count_sum": 0
+      }
+    },
+    "frame_ms": 128.14139993861318,
+    "fifo_ms": [
+      8.936,
+      7.6667,
+      8.0655
+    ],
+    "fifo_span_ms": 27.2951
+  }
+]

@@ -82,7 +82,7 @@ def test_gate_rejects_power_commands_configuration_and_non_readout_icr():
 
 
 @contextmanager
-def captured_owner(tmp_path, *, fault="",init=True):
+def captured_owner(tmp_path, *, fault="",init=True,repeat=False,stop=None):
     class ObservedPeer(old.BenchPeer):
         def __init__(self,*args,**kwargs):
             super().__init__(*args,**kwargs)
@@ -103,12 +103,12 @@ def captured_owner(tmp_path, *, fault="",init=True):
                         elif line==b"GET_PINS\r\n":
                             self.reply(line)
                         elif line==b"SET_PINS SHUTTER 0 TIME 10000000\r\n":
-                            assert self.icr==0x01550200 and not self.shutters
+                            assert self.icr==0x01550200 and (repeat or not self.shutters)
                             self.shutters+=1
                             self.icr=0x04400000 if fault=="wrong_state" else 0x04400200
                             self.reply(line if fault!="bad_echo" else b"unexpected shutter reply\r\n")
                         elif line==b"CRW STOP\r\n":
-                            assert self.shutters==1
+                            assert self.shutters==self.crw_stops+1
                             self.crw_stops+=1
                             self.reply(line)
                         else:
@@ -117,12 +117,20 @@ def captured_owner(tmp_path, *, fault="",init=True):
                             if direction==b"WRITE":
                                 body=fd.read(n)
                                 self.tx_writes.append((op,addr,body))
-                                assert self.crw_stops==1 and (op,addr)==(2,0) and frequency in (1,5)
-                                assert body==bytes.fromhex("00024044")
-                                self.icr=0x05400200
+                                assert (op,addr)==(2,0) and frequency in (1,5)
+                                if self.icr==0x01550000 and repeat:
+                                    assert body==bytes.fromhex("00045501")
+                                    self.icr=0x0B550000 if fault!="stuck_rearm" else 0x0A550000
+                                elif self.icr==0x0B550000 and repeat:
+                                    assert body==bytes.fromhex("0002550b")
+                                    self.icr=0x01550200
+                                else:
+                                    assert self.crw_stops==self.shutters and self.icr==0x04400200
+                                    assert body==bytes.fromhex("00024044")
+                                    self.icr=0x05400200
                                 self.reply(line)
                             elif op in FIFO:
-                                assert self.icr==0x05400200 and op==85+len(self.read_order)
+                                assert self.icr==0x05400200 and op==85+len(self.read_order)%3
                                 self.read_order.append(op)
                                 if fault=="short_fifo" and op==86:
                                     self.reply(line+FIFO[op][:179])
@@ -142,7 +150,7 @@ def captured_owner(tmp_path, *, fault="",init=True):
 
     with patch.object(old,"BenchPeer",ObservedPeer), \
          patch.object(old.fixture.FragmentedControl,"family",socket.AF_INET,create=True), \
-         old.local_owner(tmp_path,fault=fault) as items:
+         old.local_owner(tmp_path,fault=fault,stop=stop) as items:
         owner=items[0]
         moment=0
         def monotonic():

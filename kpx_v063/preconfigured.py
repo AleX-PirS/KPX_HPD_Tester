@@ -1,13 +1,14 @@
-"""One bounded SRW background frame from a matrix prepared by MGPDLab."""
+"""Bounded SRW background acquisition from a matrix prepared by MGPDLab."""
 
 from hashlib import sha256
+from statistics import mean
 
 from calibration_campaign.interfaces import StopRequested
 from calibration_campaign.storage import fresh_id, utc, write_json
-from mgpd_direct.engine import PhysicalFrame
+from mgpd_direct.engine import Journal, PhysicalFrame
 from mgpd_direct.matrix import COUNTERS, WINDOWS, COUNTER_BYTES
 from mgpd_direct.protocol import BagetTransport, Opcode, SafetyError, SpiClocks
-from mgpd_direct.registers import Action, ICR, MATRIX_DUMMY, Status
+from mgpd_direct.registers import Action, ICR, MATRIX_DUMMY, State, Status
 from mgpd_direct.stock_compat import ICR_OBSERVED, stock_icr_word
 
 
@@ -40,7 +41,26 @@ class SingleFrameWire:
         self.packet = packet
 
 
+class RearmingWire(SingleFrameWire):
+    """Add only the PMUX2 counter-clear and initialization strobes."""
+
+    def permits(self, packet):
+        if super().permits(packet):
+            return True
+        if packet!=self.packet:
+            return False
+        return packet in (
+            self.icr_write + (0x01550000 | Action.MATRIX_CLEAR).to_bytes(4,"little"),
+            self.icr_write + (0x0B550000 | Action.INIT_FINISH).to_bytes(4,"little"),
+        )
+
+
 def capture_background(owner, sclk_mhz):
+    with owner._manual():
+        return _capture_frame(owner,sclk_mhz)
+
+
+def _capture_frame(owner,sclk_mhz,*,series=False,fast_poll=False):
     from .session import RECOVERY_ACTION, UNCERTAIN, live_read, require_working_idle, same_registers
 
     if type(sclk_mhz) is not int or sclk_mhz not in ALLOWED_SCLK:
@@ -52,7 +72,7 @@ def capture_background(owner, sclk_mhz):
     def capture(engine):
         phase = "Исходное состояние"
         link = owner._link
-        if engine is not None or owner._tracked or owner._marker.exists() or owner._background_taken:
+        if engine is not None or owner._tracked or owner._marker.exists() or (owner._background_taken and not series):
             raise SafetyError("Для фонового кадра нужен новый сеанс после штатной настройки MGPDLab")
         if owner.working is None:
             raise SafetyError("Выберите тот рабочий CFG, который применялся в MGPDLab")
@@ -62,7 +82,9 @@ def capture_background(owner, sclk_mhz):
             raise SafetyError("Регистры изменились после диагностического подключения")
         if prior["pins"]["POL"] != 0:
             raise SafetyError("Фоновый кадр соответствует захвату MGPDLab при POL=0")
-        if not state.idle_ready:
+        reference=owner.working.matrix.digest
+        rearm=bool(series and not state.init_complete and owner._background_reference==reference)
+        if not state.idle_ready and not rearm:
             error = SafetyError("Перед фоновым кадром требуется штатно настроенная матрица")
             error.expected = "SHUTTER_WAIT, пустые FIFO, INIT_COMPLETE=1"
             error.next_action = "Отключите DIRECT, примените рабочий CFG в MGPDLab и подключите DIRECT повторно."
@@ -72,7 +94,7 @@ def capture_background(owner, sclk_mhz):
         write_json(owner._marker, dict(schema=UNCERTAIN, profile=owner._stock, pins=prior["pins"],
                    state="in_progress", started=utc(), source="preconfigured_background", evidence_dir=str(owner._out)))
         owner._tracked = True
-        gate = SingleFrameWire(sclk_mhz)
+        gate = (RearmingWire if series else SingleFrameWire)(sclk_mhz)
         link.single_frame = gate
         transport = BagetTransport(link, clock=owner.clock.monotonic, profiler=owner._profiler,
                                    sclk=SpiClocks(sclk_mhz, sclk_mhz, sclk_mhz))
@@ -89,13 +111,32 @@ def capture_background(owner, sclk_mhz):
                 good = good+1 if predicate(latest) else 0
                 if good == 2:
                     return latest
-                owner.clock.sleep(.010)
+                owner.clock.sleep(.001 if fast_poll else .010)
             raise TimeoutError(f"{phase}. Последний ICR=0x{latest.word:08X}")
 
         started = owner.clock.monotonic()
         expected = "Эхо штатной команды затвора. CTRL=0 по исходному чтению"
+        timings={}
         try:
+            if rearm:
+                phase="Повторная подготовка счетчиков"
+                expected="MATRIX_CLR_FINISH, затем SHUTTER_WAIT, FIFO пусты, INIT_COMPLETE=1"
+                t=owner.clock.monotonic()
+                def strobe(status,action):
+                    if not status.permits(action):
+                        raise SafetyError(f"Недопустимый переход {action.name} из {status.state.name}")
+                    body=stock_icr_word(status,action).to_bytes(4,"little")
+                    gate.expect(gate.icr_write+body)
+                    transport.spi_write(Opcode.WRITE_ARRAY,ICR.address,body)
+                strobe(state,Action.MATRIX_CLEAR)
+                cleared=wait_status(lambda s:s.state is State.MATRIX_CLR_FINISH and
+                                     s.buffers==0x55 and not s.init_complete,1.0)
+                strobe(cleared,Action.INIT_FINISH)
+                wait_status(lambda s:s.idle_ready,1.0)
+                timings["rearm_s"]=owner.clock.monotonic()-t
             phase = "SHUTTER"
+            expected = "Эхо штатной команды затвора. CTRL=0 по исходному чтению"
+            t=owner.clock.monotonic()
             gate.expect(b"SET_PINS SHUTTER 0 TIME 10000000\r\n")
             transport.shutter(OBSERVED_EXPOSURE_US, level=0)
             owner.clock.sleep(OBSERVED_EXPOSURE_US/1e6)
@@ -106,6 +147,7 @@ def capture_background(owner, sclk_mhz):
             phase = "Ожидание FIFO"
             expected = "RDOUT_WAIT, непустые FIFO данных, пустой CFG, INIT_COMPLETE=1"
             ready = wait_status(lambda s:s.readout_pending, 4.5)
+            timings["shutter_to_readout_s"]=owner.clock.monotonic()-t
             phase = "Разрешение чтения"
             expected = "Эхо штатной записи ICR.READOUT_ENABLE"
             word = stock_icr_word(ready, Action.READOUT_ENABLE).to_bytes(4,"little")
@@ -116,7 +158,9 @@ def capture_background(owner, sclk_mhz):
                 phase = "Чтение FIFO " + counter.name
                 expected = "Точное эхо и полный блок из 2048 байт"
                 gate.expect(f"SPI READ CMD {counter.value} ADDR {MATRIX_DUMMY} SIZE {COUNTER_BYTES} FRQ {sclk_mhz} MHz\r\n".encode())
+                t=owner.clock.monotonic()
                 buffers.append(transport.spi_read(counter, MATRIX_DUMMY, COUNTER_BYTES))
+                timings[f"fifo_{counter.name.lower()}_s"]=owner.clock.monotonic()-t
             phase = "Завершение кадра"
             expected = "SHUTTER_WAIT, пустые FIFO, INIT_COMPLETE=0 как в захвате MGPDLab"
             after = wait_status(lambda s:s.shutter_wait_empty and not s.init_complete, 6.0)
@@ -126,27 +170,35 @@ def capture_background(owner, sclk_mhz):
             require_working_idle(final)
             if not same_registers(final,prior) or final_kipix != kipix:
                 raise SafetyError("После кадра изменились исходные регистры или GPIO")
+            t=owner.clock.monotonic()
             metadata = dict(attempt_id=fresh_id(),utc=utc(),source="BAGET_DIRECT_PRECONFIGURED_BACKGROUND",
                             firmware=prior["server_build"],requested_sclk_mhz=sclk_mhz,fclk_mhz=None,
                             exposure_command_us=OBSERVED_EXPOSURE_US,stimulus=False,
                             icr_ready=ready.describe()["icr"],icr_after=after.describe()["icr"],
-                            cfg_reference=owner.working.matrix.digest,active_cfg_readback=False,
+                            cfg_reference=reference,active_cfg_readback=False,
+                            counter_order=[c.name for c in COUNTERS],rearmed=rearm,
+                            icr_poll_ms=1 if fast_poll else 10,timing_s=timings,
+                            dcr_hex=prior["dcr_hex"],pol=prior["pins"]["POL"],
+                            kipix_sha256=sha256(kipix).hexdigest(),
                             buffer_sha256=[sha256(b).hexdigest() for b in buffers],
                             elapsed_s=owner.clock.monotonic()-started)
             frame = PhysicalFrame.from_buffers(tuple(buffers),metadata)
-            frame.save(owner._out)
             channels={}
             for name,counter in WINDOWS.items():
                 samples=[frame.count(counter,r,c) for r in range(32) for c in range(16,32)]
                 channels[name]=dict(bytes=COUNTER_BYTES,positive=sum(v is not None and v>0 for v,_ in samples),
                                     invalid=sum(v is None for v,_ in samples),
-                                    saturated=sum(flag for _,flag in samples))
+                                    saturated=sum(flag for _,flag in samples),
+                                    count_sum=sum(v or 0 for v,_ in samples))
+            timings["decode_s"]=owner.clock.monotonic()-t
+            frame.save(owner._out)
             result = dict(metadata,channels=channels,completed_frames=1,full_direct_check_passed=False)
             write_json(owner._out/"preconfigured_background.json",result)
             owner._results.append(dict(status="preconfigured_background",frames=1,attempt_id=metadata["attempt_id"]))
             owner._completed_frames += 1
             owner._marker.unlink()
             owner._tracked = False
+            owner._background_reference=reference
             return result
         except Exception as error:
             error.operation = phase
@@ -156,5 +208,24 @@ def capture_background(owner, sclk_mhz):
         finally:
             link.single_frame = None
 
+    return owner._call(capture)
+
+
+def capture_series(owner,count,sclk_mhz,*,fast_poll=False,on_frame=None):
+    """Commit each frame before dispatching the next within this owner/session."""
+    if type(count) is not int or count<1 or type(fast_poll) is not bool:
+        raise ValueError("Укажите положительное число кадров и допустимый профиль опроса")
+    records=[]
     with owner._manual():
-        return owner._call(capture)
+        journal=Journal(owner._out/"preconfigured_series.jsonl")
+        for _ in range(count):
+            if owner.stop is not None and owner.stop.is_set():
+                break
+            result=_capture_frame(owner,sclk_mhz,series=True,fast_poll=fast_poll)
+            journal.append(result)
+            records.append(result["elapsed_s"])
+            if on_frame is not None:
+                on_frame(result,owner._out/(result["attempt_id"]+".frame"))
+    return dict(planned=count,completed=len(records),stopped=len(records)<count,
+                mean_frame_s=mean(records) if records else None)
+

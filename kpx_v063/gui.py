@@ -11,21 +11,21 @@ import sys
 from PyQt6.QtCore import QSettings, QUrl
 from PyQt6.QtGui import QDesktopServices
 from PyQt6.QtWidgets import (
-    QApplication, QComboBox, QDialog, QFileDialog, QGroupBox, QHBoxLayout, QLabel,
+    QApplication, QCheckBox, QComboBox, QDialog, QFileDialog, QGroupBox, QHBoxLayout, QLabel,
     QInputDialog, QLineEdit, QMessageBox, QPlainTextEdit, QPushButton, QVBoxLayout,
 )
 
 from calibration_campaign.direct_setup import DirectSetup
 from calibration_campaign.hardware_gui import HardwareWindow
 from calibration_campaign.interfaces import StopRequested, select_backend
-from calibration_campaign.settings import ROOT
-from calibration_campaign.storage import fresh_id
+from calibration_campaign.settings import Limits, ROOT, prepare
+from calibration_campaign.storage import fresh_id, read_json, write_json
 from mgpd_direct.kpx import Controls
 from . import VERSION
 from .check import run_check
-from .comparison import Provider, compare
-from .legacy import SnapshotLegacy
-from .preconfigured import capture_background
+from .fixed_comparison import compare_fixed, estimate
+from .legacy import SnapshotLegacy, read_legacy_reference
+from .preconfigured import capture_background, capture_series
 from .qualification import LABELS, candidate, qualify
 from .session import BASE, QuickOwner, WorkingMatrix, app_home
 
@@ -51,6 +51,7 @@ class HardwareWindowV063(HardwareWindow):
         self.last_folder=Path(previous_folder) if previous_folder else None
         self.last_failure=None
         self.preconfigured_available=False
+        self.preconfigured_series_available=False
         self.comparison_estimate=None
         self.working=None
         self.working_path=app_home()/"working_matrix.json"
@@ -116,6 +117,11 @@ class HardwareWindowV063(HardwareWindow):
         self.copy_button=self.button(log_actions,"Скопировать диагностику",self.copy_diagnostics)
         self.folder_button=self.button(log_actions,"Открыть папку проверки",self.open_session_folder)
         layout.addLayout(log_actions)
+        measurement_actions=QHBoxLayout()
+        self.series_button=self.button(measurement_actions,"Серия по текущему CFG",self.capture_direct_series)
+        self.legacy_dark_button=self.button(measurement_actions,"Фон LEGACY",lambda:self.capture_legacy(False))
+        self.legacy_injection_button=self.button(measurement_actions,"Инжекция LEGACY",lambda:self.capture_legacy(True))
+        layout.insertLayout(layout.indexOf(self.message),measurement_actions)
         self.diagnostic_text=QPlainTextEdit()
         self.diagnostic_text.setReadOnly(True)
         self.diagnostic_text.setFixedHeight(155)
@@ -161,22 +167,22 @@ class HardwareWindowV063(HardwareWindow):
         valid_options=wanted is not None and (not feature or not direct or
                           (checked and wanted.options in self.owner._accepted_options.values()))
         matched=self.applied is not None and wanted==self.applied
-        same_receipt=bool(self.legacy_stock and self.working and
-            self.legacy_stock["matrix_sha256"]==self.working.matrix.digest and
-            self.legacy_stock["ipv4"]==self.ip.text().strip() and
-            self.legacy_stock["pol"]==0 and self.legacy_stock["dac_code_dl"]==16)
         self.backend.setEnabled(not busy and not attached)
         self.ip.setEnabled(not busy and not attached)
         self.matrix_button.setEnabled(not busy and (not attached or
                                       bool(self.owner and not faulted and not self.owner._tracked)))
-        self.connect_button.setEnabled(not busy and not attached and (name!="LEGACY" or same_receipt))
+        self.connect_button.setEnabled(not busy and not attached and (name!="LEGACY" or self.working is not None))
         self.check_button.setEnabled(not busy and direct and not faulted and not unresolved)
         self.apply_button.setEnabled(not busy and valid_options and (checked if direct else attached))
         self.capture_button.setEnabled(not busy and matched and not faulted and name!="LEGACY")
         self.start_button.setEnabled(not busy and matched and not faulted)
         self.close_button.setEnabled(not busy and attached)
         self.stop_button.setEnabled(self.measuring and not self.stop_event.is_set())
-        self.compare_button.setEnabled(not busy and (checked or (not attached and self.working is not None)))
+        self.compare_button.setEnabled(not busy and self.working is not None and not faulted and not unresolved)
+        self.series_button.setEnabled(not busy and direct and self.preconfigured_series_available and not faulted
+                                      and not unresolved and self.owner is not None)
+        for button in (self.legacy_dark_button,self.legacy_injection_button):
+            button.setEnabled(not busy and matched and self.bound_backend=="LEGACY")
         self.background_button.setEnabled(not busy and direct and self.preconfigured_available and not faulted
                                           and not unresolved and self.owner is not None)
         self.detail_button.setEnabled(bool(self.details))
@@ -239,7 +245,9 @@ class HardwareWindowV063(HardwareWindow):
             self.bound_backend=name
             self.connection.setText("Локальная симуляция" if name=="SIMULATION" else "LEGACY · MGPDLab")
             self.chip.setText("C0FFEE02 (модель)" if name=="SIMULATION" else "C0FFEE02")
-            self.acceptance.setText("Симуляция" if name=="SIMULATION" else "Рабочий профиль выбран")
+            self.acceptance.setText("Симуляция" if name=="SIMULATION" else "Проверка при запуске")
+            if name=="LEGACY" and self.dl.value()==16 and self.pol.value()==0 and self.shutter.value()==10000:
+                self.applied=self.request()
             self.update()
             return
         try:
@@ -260,6 +268,7 @@ class HardwareWindowV063(HardwareWindow):
         self.connection.setText(f"Подключен · {state['server']} · адаптер 1")
         self.chip.setText(state["chip_id"])
         self.preconfigured_available=state.get("preconfigured_background_available",False)
+        self.preconfigured_series_available=state.get("preconfigured_series_available",False)
         observed=state["status_icr"]
         self.fsm.setText(f"{state['fsm']} · ICR={observed['icr']} · FIFO={observed['buffers']} · "
                          f"INIT_COMPLETE={observed['init_complete']}")
@@ -276,10 +285,6 @@ class HardwareWindowV063(HardwareWindow):
         self.message.setText(message)
 
     def check_stand(self):
-        if self.working is None:
-            self.choose_matrix()
-            if self.working is None or self.future is not None:
-                return
         fresh=self.owner is None
         if fresh:
             try:
@@ -298,9 +303,16 @@ class HardwareWindowV063(HardwareWindow):
         def run():
             if fresh:
                 self.events.put(("state",owner.connect()))
+            if not owner.status()["cfg_transfer_available"] or owner.working is None:
+                return dict(status="diagnostic",detail=owner.diagnose())
             return run_check(owner,self.settings,lambda row:self.events.put(("check",row)))
         def finished(report):
             self.details=report
+            if report["status"]=="diagnostic":
+                self.acceptance.setText("Диагностика завершена")
+                self.message.setText("Подтверждены идентификатор, регистры и состояние ожидания.")
+                self.remember_folder(report["detail"]["session_folder"])
+                return
             self.acceptance.setText(STATUS[report["status"]])
             frames=report["steps"][-1].get("frames",0)
             self.message.setText(f"{STATUS[report['status']]} · {frames} кадров · {report['elapsed_s']:.1f} с")
@@ -331,6 +343,86 @@ class HardwareWindowV063(HardwareWindow):
             self.details=result
             self.acceptance.setText("Фоновый кадр получен")
             self.message.setText(f"Получен 1 фоновый кадр · {self.counts(result)}")
+        self.submit(run,finish)
+
+    def capture_direct_series(self):
+        value,ok=QInputDialog.getText(self,"Серия по текущему CFG","Количество фоновых кадров")
+        try:
+            count=int(value) if ok else 0
+        except ValueError:
+            count=0
+        if not ok:
+            return
+        if count<=0:
+            self.message.setText("Укажите положительное целое число кадров.")
+            return
+        sclk,ok=QInputDialog.getItem(self,"Серия по текущему CFG","SCLK, МГц",("5","1"),0,False)
+        if not ok:
+            return
+        self.clear_error()
+        self.stop_event.clear()
+        self.measuring=True
+        owner=self.owner
+        def run():
+            received=0
+            def progress(_result,_raw):
+                nonlocal received
+                received+=1
+                self.events.put(("progress",("Фоновая серия DIRECT",received,count)))
+            result=capture_series(owner,count,int(sclk),on_frame=progress)
+            return result,owner.status()
+        def finish(data):
+            result,state=data
+            self.display(state)
+            self.details=result
+            self.acceptance.setText("Серия остановлена" if result["stopped"] else "Фоновая серия завершена")
+            self.message.setText(f"Сохранено кадров {result['completed']} из {count}")
+        self.submit(run,finish)
+
+    def legacy_backend(self, *, resume=None):
+        if not self.handoff("LEGACY"):
+            raise StopRequested("Запуск LEGACY отменен")
+        ip=str(IPv4Address(self.ip.text().strip()))
+        cached=self.legacy_stock
+        if resume is not None:
+            content=read_json(Path(resume)/"metadata"/"campaign.json",{})
+            cached=(content.get("hardware_profile") or {}).get("snapshot")
+        if not cached or cached["ipv4"]!=ip or cached["matrix_sha256"]!=self.working.matrix.digest:
+            if resume is not None:
+                raise RuntimeError("Для продолжения нужны исходный CFG и профиль LEGACY")
+            cached=read_legacy_reference(ip,self.working)
+        return SnapshotLegacy(working=self.working,stock=cached,stop=self.stop_event)
+
+    def capture_legacy(self,stimulus):
+        self.clear_error()
+        self.stop_event.clear()
+        self.measuring=True
+        settings=replace(self.settings,exposure_s=.010,experimental_delta_tiles=False)
+        path=app_home()/"legacy_frames"/fresh_id()
+        def run():
+            from numpy import savez_compressed
+            limits=Limits()
+            prepared=prepare(settings,limits)
+            mode=(settings.single_comparator,settings.nominal_bias_lsb)
+            pixels=tuple(p for p in limits.pixels if p not in prepared["masked"])
+            if not pixels:
+                raise RuntimeError("После маски плохих пикселей выборка пуста")
+            backend=self.legacy_backend()
+            with backend.open(prepared,settings,limits) as stand:
+                frame=stand.acquire(mode,prepared["upper"][mode[0]],(16,)*len(pixels),512,pixels,
+                                    signal=stimulus,amplitude=0 if stimulus else None,
+                                    tile=pixels if stimulus else ())
+            path.mkdir(parents=True,exist_ok=False)
+            savez_compressed(path/"frame.npz",pixels=pixels,count=frame.count,raw=frame.raw,flags=frame.flags)
+            record=dict(comparator=mode[0],bias=mode[1],global_code=512,num=16,signal=stimulus,
+                        injection_nominal=1000 if stimulus else 0,hardware=backend.hardware_profile,
+                        actual_injections=frame.details.get("actual_injections"))
+            write_json(path/"frame.json",record)
+            return record
+        def finish(record):
+            self.remember_folder(path)
+            self.details=record
+            self.message.setText("Кадр LEGACY с инжекцией сохранен." if stimulus else "Фоновый кадр LEGACY сохранен.")
         self.submit(run,finish)
 
     def speed_check(self):
@@ -427,9 +519,15 @@ class HardwareWindowV063(HardwareWindow):
                 self.last_receipt=row
             elif kind=="handoff":
                 name,response=row
-                msg=("Запустите MGPDLab, подключите нужный стенд, выберите SHUTTER Auto 10000 мкс "
-                     "и SCLK 1 МГц. Оставьте MGPDLab открытым."
-                     if name=="LEGACY" else "Закройте MGPDLab и другие клиенты PLC.")
+                instructions={
+                    "LEGACY":"Откройте MGPDLab для этого стенда. Установите SHUTTER Auto 10000 мкс, POL=0, DL=16. "
+                             "Оставьте MGPDLab открытым.",
+                    "LEGACY_FIXED":"Откройте MGPDLab для этого стенда. Установите SHUTTER Auto 10000 мкс, POL=0, DL=16, "
+                                   "SCLK 5 МГц. Оставьте MGPDLab открытым.",
+                    "DIRECT_FIXED":"В MGPDLab примените тот же рабочий CFG и FCLK 25 МГц. Кадр в MGPDLab не запускайте. "
+                                    "Затем закройте MGPDLab и остальные клиенты ПЛК.",
+                }
+                msg=instructions.get(name,"Закройте MGPDLab и другие клиенты PLC.")
                 response.set_result(not self.stop_event.is_set() and QMessageBox.question(
                     self,f"Переключение на {name}",msg,
                     QMessageBox.StandardButton.Ok|QMessageBox.StandardButton.Cancel)==QMessageBox.StandardButton.Ok)
@@ -484,87 +582,63 @@ class HardwareWindowV063(HardwareWindow):
 
     def open_comparison(self):
         dialog=QDialog(self)
-        dialog.setWindowTitle("Сравнение интерфейсов")
+        dialog.setWindowTitle("Сравнение фона с неизменным CFG")
         layout=QVBoxLayout(dialog)
-        info=QLabel(f"Стенд {self.ip.text()} · {self.matrix_label.text()}")
-        layout.addWidget(info)
+        layout.addWidget(QLabel(f"Стенд {self.ip.text()} · {self.matrix_label.text()}"))
         levels=QComboBox()
         levels.addItems(["QUICK","STANDARD","EXTENDED"])
-        choices=QComboBox()
-        choices.addItem("LEGACY + DIRECT_COMPAT",("DIRECT_COMPAT",))
-        if self.last_receipt and self.last_receipt[2]:
-            choices.addItem("LEGACY + DIRECT_FAST",("DIRECT_FAST",))
-            choices.addItem("LEGACY + DIRECT_COMPAT + DIRECT_FAST",("DIRECT_COMPAT","DIRECT_FAST"))
+        fast=QCheckBox("Добавить DIRECT_FAST с опросом ICR через 1 мс")
+        fast.setChecked(True)
+        summary=QLabel()
+        summary.setWordWrap(True)
+        def preview(*_):
+            plan=estimate(levels.currentText(),include_fast=fast.isChecked())
+            summary.setText(f"{plan['exposures']} экспозиций · около {plan['seconds_low']:.0f}-"
+                            f"{plan['seconds_high']:.0f} с для кадров. Переходы между клиентами, подготовка "
+                            "и проверки регистров учитываются отдельно. Сравнение охватывает фон.")
+        levels.currentTextChanged.connect(preview)
+        fast.toggled.connect(preview)
         layout.addWidget(levels)
-        layout.addWidget(choices)
+        layout.addWidget(fast)
+        layout.addWidget(summary)
+        preview()
         actions=QHBoxLayout()
         self.button(actions,"Запустить",dialog.accept)
-        self.button(actions,"Продолжить…",lambda:dialog.done(2))
+        self.button(actions,"Отмена",dialog.reject)
         layout.addLayout(actions)
-        choice=dialog.exec()
-        if not choice:
+        if dialog.exec()!=QDialog.DialogCode.Accepted:
             return
-        interfaces=choices.currentData()
-        profile=levels.currentText()
-        if choice==1 and profile=="QUICK" and len(interfaces)!=1:
-            self.message.setText("Для QUICK выберите два интерфейса.")
-            return
-        requested=self.clock_profile.currentData()
-        default=app_home()/"comparisons"
-        default.mkdir(parents=True,exist_ok=True)
-        if choice==2:
-            folder=QFileDialog.getExistingDirectory(self,"Каталог сохраненного сравнения",str(default))
-            if not folder:
-                return
-            path=Path(folder)
-        else:
-            path=default/fresh_id()
-        start_owner=self.owner
         try:
-            owner=start_owner or self._new_owner()
+            ipv4=str(IPv4Address(self.ip.text().strip()))
         except ValueError as error:
             self.message.setText(str(error))
             return
+        original=self.owner
+        working=self.working
+        profile=levels.currentText()
+        include_fast=fast.isChecked()
+        path=app_home()/"comparisons"/fresh_id()
         self.stop_event.clear()
-        self.details={}
-        self.applied=None
-        self.measuring=True
         self.clear_error()
-        self.comparison_estimate=None
-        self.message.setText("Автоматическая подготовка физического сравнения")
+        self.details={}
+        self.measuring=True
+        self.applied=None
+        self.connection.setText("Сравнение фона")
         def run():
             try:
-                if start_owner is None:
-                    owner.connect()
-                    outcome=run_check(owner,self.settings,lambda row:self.events.put(("check",row)))
-                    if outcome["status"]!="passed":
-                        raise SafetyError("Базовая проверка стенда не пройдена: "+outcome["status"])
-                receipt=owner.receipt()
-                self.events.put(("receipt",receipt))
-            except Exception as error:
-                if owner.diagnostics:
-                    error.check_diagnostics=owner.diagnostics
-                raise
-            finally:
-                if owner._thread and not owner.failed:
-                    owner.close()
-            fast=candidate(requested) if requested else (receipt[2][-1] if receipt[2] else None)
-            provider=Provider(receipt=receipt,working=self.working,stop=self.stop_event,
-                              handoff=self.handoff,fast=fast)
-            report=compare(path,profile,interfaces,provider,
-                           lambda *row:self.events.put(("progress",row)),resume=choice==2)
-            return report
-        self.owner=None
-        self.connection.setText("Управление сравнением")
-        def complete(report):
-            self.connection.setText("Отключен")
-            self.message.setText(f"Отчет готов. {report}")
-        def execute_comparison():
-            try:
-                return run()
+                if original:
+                    original.close()
+                return compare_fixed(path,ipv4=ipv4,working=working,stop=self.stop_event,
+                         handoff=self.handoff,profile=profile,include_fast=include_fast,
+                         progress=lambda *row:self.events.put(("progress",row)))
             finally:
                 self.events.put(("comparison_closed",None))
-        self.submit(execute_comparison,complete)
+        def complete(folder):
+            self.remember_folder(folder)
+            self.details=read_json(folder/"comparison.json",{})
+            self.message.setText(f"Результаты сравнения фона сохранены. {folder}")
+        self.owner=self.bound_backend=None
+        self.submit(run,complete)
 
     def start(self):
         if self.bound_backend!="LEGACY":
@@ -573,14 +647,13 @@ class HardwareWindowV063(HardwareWindow):
         from calibration_campaign.campaign import execute
         from calibration_campaign.profiling import profile
         from run_calibration_campaign import launch_monitor
-        backend=SnapshotLegacy(working=self.working,stock=self.legacy_stock,stop=self.stop_event)
         mode=self.mode.currentData()
+        resume=self.resume_from
         settings=replace(self.settings,exposure_s=.010,experimental_delta_tiles=False)
         self.stop_event.clear()
         self.measuring=True
         def run():
-            if not self.handoff("LEGACY"):
-                raise StopRequested("Запуск отменен")
+            backend=self.legacy_backend(resume=resume)
             if mode=="profiling":
                 return profile(settings,backend=backend)
             return execute(mode,config=settings,backend=backend,source_path=self.map_source,
@@ -594,6 +667,7 @@ class HardwareWindowV063(HardwareWindow):
         def done(result):
             self.owner=self.bound_backend=self.applied=None
             self.preconfigured_available=False
+            self.preconfigured_series_available=False
             self.connection.setText("Отключен")
             self.chip.setText("-")
             self.fsm.setText("-")

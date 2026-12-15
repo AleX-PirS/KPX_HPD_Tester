@@ -224,6 +224,10 @@ def test_gui_displays_and_copies_failure_and_offers_legacy(tmp_path,monkeypatch)
         assert "INIT_COMPLETE=0" in w.fsm.text()
         w.check_button.click()
         wait_ui(w)
+        assert w.details["status"]=="diagnostic"
+        assert not owner.failed
+        w.submit(lambda:run_check(owner))
+        wait_ui(w)
         assert "Запись CFG" in w.diagnostic_text.toPlainText()
         assert "ICR: 0x01550000" in w.diagnostic_text.toPlainText()
         w.copy_button.click()

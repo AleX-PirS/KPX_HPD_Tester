@@ -1,0 +1,167 @@
+{
+  "observed": {
+    "source": "two_v065_hardware_archives_distinct_cfg_and_kipix",
+    "frames": 2,
+    "frame_ms": [
+      127.44900002144277,
+      128.14139993861318
+    ],
+    "avg_frame_ms": 127.79519998002797,
+    "fifo_transactions_ms": [
+      [
+        8.448,
+        7.9317,
+        8.6277
+      ],
+      [
+        8.936,
+        7.6667,
+        8.0655
+      ]
+    ],
+    "fifo_transaction_sums_ms": [
+      25.0074,
+      24.6682
+    ],
+    "fifo_span_ms": [
+      27.8226,
+      27.2951
+    ]
+  },
+  "legacy_science": {
+    "fast": {
+      "origin": "historical_legacy_projection",
+      "group_ms": 1100.0,
+      "acquisition_s": 61903.944,
+      "gui_s": 0.0,
+      "analysis_s": 0.0,
+      "total_hours": 17.19554,
+      "planned_exposures": 56225
+    },
+    "full_single": {
+      "origin": "historical_legacy_projection",
+      "group_ms": 1100.0,
+      "acquisition_s": 39722.414,
+      "gui_s": 0.0,
+      "analysis_s": 0.0,
+      "total_hours": 11.034003888888888,
+      "planned_exposures": 36085
+    },
+    "full_all": {
+      "origin": "historical_legacy_projection",
+      "group_ms": 1100.0,
+      "acquisition_s": 119166.14199999999,
+      "gui_s": 0.0,
+      "analysis_s": 0.0,
+      "total_hours": 33.101706111111106,
+      "planned_exposures": 108254
+    },
+    "statistical": {
+      "origin": "historical_legacy_projection",
+      "group_ms": 1100.0,
+      "acquisition_s": 86498.01008000001,
+      "gui_s": 0.0,
+      "analysis_s": 0.0,
+      "total_hours": 24.027225022222225,
+      "planned_exposures": 78586
+    },
+    "neural": {
+      "origin": "historical_legacy_projection",
+      "group_ms": 1100.0,
+      "acquisition_s": 124534.17008000001,
+      "gui_s": 0.0,
+      "analysis_s": 0.0,
+      "total_hours": 34.59282502222222,
+      "planned_exposures": 113146
+    },
+    "verification": {
+      "origin": "historical_legacy_projection",
+      "group_ms": 1100.0,
+      "acquisition_s": 12752.623666666666,
+      "gui_s": 0.0,
+      "analysis_s": 0.0,
+      "total_hours": 3.542395462962963,
+      "planned_exposures": 11583
+    },
+    "scurves": {
+      "origin": "historical_legacy_projection",
+      "group_ms": 1100.0,
+      "acquisition_s": 7165.9242,
+      "gui_s": 0.0,
+      "analysis_s": 0.0,
+      "total_hours": 1.9905345,
+      "planned_exposures": 6510
+    },
+    "semifull": {
+      "origin": "historical_legacy_projection",
+      "group_ms": 1100.0,
+      "acquisition_s": 131491.90295999998,
+      "gui_s": 0.0,
+      "analysis_s": 0.0,
+      "total_hours": 36.525528599999994,
+      "planned_exposures": 119448
+    },
+    "allinclusive": {
+      "origin": "historical_legacy_projection",
+      "group_ms": 1100.0,
+      "acquisition_s": 652101.05744,
+      "gui_s": 0.0,
+      "analysis_s": 0.0,
+      "total_hours": 181.13918262222222,
+      "planned_exposures": 592440
+    },
+    "analysis": {
+      "origin": "historical_legacy_projection",
+      "group_ms": 1100.0,
+      "acquisition_s": 0.0,
+      "gui_s": 0.0,
+      "analysis_s": 0.0,
+      "total_hours": 0.0,
+      "planned_exposures": 0
+    },
+    "profiling": {
+      "origin": "historical_legacy_projection",
+      "group_ms": 1100.0,
+      "acquisition_s": 990.0,
+      "gui_s": 0.0,
+      "analysis_s": 0.0,
+      "total_hours": 0.275,
+      "planned_exposures": 900
+    }
+  },
+  "full_direct_compat": null,
+  "full_direct_fast": null,
+  "scientific_speedup": null,
+  "first_frame_scope": "fixed_cfg_background_without_counter_rearm",
+  "fixed_cfg_comparison": {
+    "QUICK": {
+      "legacy": 4,
+      "direct_compat": 3,
+      "direct_fast": 3,
+      "exposures": 10,
+      "seconds_low": 4.368,
+      "seconds_high": 14.1,
+      "source": "planning_scenario_excluding_operator_handoff_staging_and_register_validation"
+    },
+    "STANDARD": {
+      "legacy": 12,
+      "direct_compat": 12,
+      "direct_fast": 12,
+      "exposures": 36,
+      "seconds_low": 13.872,
+      "seconds_high": 44.4,
+      "source": "planning_scenario_excluding_operator_handoff_staging_and_register_validation"
+    },
+    "EXTENDED": {
+      "legacy": 24,
+      "direct_compat": 30,
+      "direct_fast": 30,
+      "exposures": 84,
+      "seconds_low": 29.28,
+      "seconds_high": 93.0,
+      "source": "planning_scenario_excluding_operator_handoff_staging_and_register_validation"
+    }
+  },
+  "rearm_duration": "unmeasured_on_hardware",
+  "planning_note": "Legacy science durations use the existing 1100 ms per group extrapolation; physical rates for altered CFG, CTRL and scientific campaigns require new observations."
+}

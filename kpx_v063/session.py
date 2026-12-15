@@ -190,6 +190,7 @@ class QuickOwner(DirectOwner):
         self._marker=None
         self._tracked=False
         self._background_taken=False
+        self._background_reference=None
         self._completed_frames=0
         self.diagnostics=None
         self._link=None
@@ -308,6 +309,8 @@ class QuickOwner(DirectOwner):
         def adopt(_):
             if self._tracked or self._engine is not None:
                 raise SafetyError("Для смены рабочего CFG завершите текущую серию")
+            if self.working is None or self.working.matrix.digest!=working.matrix.digest:
+                self._background_reference=None
             self.working=working
             self._link.snapshot=working.matrix
             self._stock=self._identity(self._diagnosis,self._stock_kipix)
@@ -321,6 +324,10 @@ class QuickOwner(DirectOwner):
         current=Status(self._link.last_icr if self._link.last_icr is not None else int(f["icr"],16))
         return dict(f,chip_id="C0FFEE02",fsm=current.state.name,server=f["server_build"],
                     status_icr=current.describe(),cfg_transfer_available=self._link.matrix_transfer_available,
+                    preconfigured_series_available=bool(self.working and current.shutter_wait_empty and
+                        (current.init_complete or self._background_reference==self.working.matrix.digest) and
+                        not self._tracked and not self._marker.exists() and self._stock_pol==0 and
+                        f["pins"].get("SHTR")==1 and f["pins"].get("CTRL")==0),
                     preconfigured_background_available=bool(self.working and current.idle_ready and
                         not self._background_taken and not self._tracked and not self._marker.exists() and
                         self._stock_pol==0 and f["pins"].get("SHTR")==1 and f["pins"].get("CTRL")==0),
@@ -336,6 +343,20 @@ class QuickOwner(DirectOwner):
         with self._manual():
             return self._call(lambda engine:self._state())
 
+    def diagnose(self):
+        def read(_):
+            live,kipix=live_read(self._link,self._profiler)
+            state=require_working_idle(live)
+            return dict(chip_id=live["chip_id"],server=live["server_build"],registers=live,
+                        kipix_sha256=sha256(kipix).hexdigest(),icr=state.describe(),
+                        matches_initial=same_registers(live,self._diagnosis) and kipix==self._stock_kipix,
+                        cfg_readback=False,direct_cfg_available=self._link.matrix_transfer_available,
+                        session_folder=str(self._out))
+        with self._manual():
+            report=self._call(read)
+            write_json(self._out/"stand_diagnostic.json",report)
+            return report
+
     def recover(self):
         """Clear our previous uncertainty only after separately restored hardware is reread."""
         if self._tracked:
@@ -348,11 +369,18 @@ class QuickOwner(DirectOwner):
                 raise SafetyError("Выберите тот рабочий CFG, который был принят до сбоя")
             current,kipix=live_read(self._link,self._profiler)
             require_working_idle(current)
-            if saved.get("pins")!=current["pins"]:
-                differing=[key for key,v in current["pins"].items() if saved.get("pins",{}).get(key)!=v]
-                raise SafetyError("GPIO отличаются от исходного состояния: "+", ".join(differing))
-            if saved.get("profile")!=self._identity(current,kipix):
-                raise SafetyError("Не совпадает рабочий CFG, версия ПЛК, DCR или KIPIX с состоянием до сбоя")
+            if saved.get("source")=="LEGACY_LOCAL":
+                old=(saved.get("matrix_sha256"),saved.get("dcr_sha256"),saved.get("kipix_sha256"))
+                now=(self.working.matrix.digest,sha256(bytes.fromhex(current["dcr_hex"])).hexdigest(),
+                     sha256(kipix).hexdigest())
+                if old!=now:
+                    raise SafetyError("При восстановлении LEGACY отличаются CFG, DCR или KIPIX")
+            else:
+                if saved.get("pins")!=current["pins"]:
+                    differing=[key for key,v in current["pins"].items() if (saved.get("pins") or {}).get(key)!=v]
+                    raise SafetyError("GPIO отличаются от исходного состояния: "+", ".join(differing))
+                if saved.get("profile")!=self._identity(current,kipix):
+                    raise SafetyError("Не совпадает рабочий CFG, версия ПЛК, DCR или KIPIX с состоянием до сбоя")
             self._diagnosis=current
             self._stock_kipix=kipix
             self._stock_dcr=bytes.fromhex(current["dcr_hex"])
