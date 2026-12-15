@@ -295,7 +295,10 @@ class DirectStand:
             stop = self.backend.owner.stop
             if stop is not None and stop.is_set():
                 return None
-            return self.adapter.acquire(*args, **kwargs)
+            frame=self.adapter.acquire(*args, **kwargs)
+            if hasattr(self.backend.owner,"_completed_frames"):
+                self.backend.owner._completed_frames+=1
+            return frame
         frame = self.backend.owner._call(acquire_point)
         if frame is None:
             raise StopRequested("Остановка оператором перед следующей экспозицией")

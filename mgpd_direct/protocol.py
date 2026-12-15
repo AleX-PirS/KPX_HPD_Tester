@@ -176,7 +176,11 @@ class BagetTransport:
                     if not header.startswith(line[:-2]):
                         raise ProtocolError(f'unexpected Baget reply: {header!r}')
                 elif header != line:
-                    raise ProtocolError(f'command echo differs: {header!r}')
+                    # Only the narrowly scoped, verified v2.00 stock-CFG route
+                    # may recognize its captured reply. Other links remain strict.
+                    matches = getattr(self.link, 'matches_stock_cfg_reply', None)
+                    if matches is None or size != 0 or not matches(line, payload, header):
+                        raise ProtocolError(f'command echo differs: {header!r}')
                 while len(self._incoming) < size:
                     self._receive(deadline)
                 if len(self._incoming) != size:

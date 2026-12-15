@@ -24,6 +24,9 @@ _KIPIX_DAC_BYTES = frozenset(KIPIX_DACS[name] + offset for name in DACS for offs
 
 
 class SequenceLink(SocketLink):
+    shutter_level = 1
+    allow_counter_rearm = False
+    allow_crw_stop = False
     kipix_addresses = _KIPIX_DAC_BYTES
 
     def __init__(self, ctl, data, snapshot, dcr, log, *, plan=None):
@@ -70,12 +73,14 @@ class SequenceLink(SocketLink):
         if self.pol_transaction is not None and normalized == f'SET_PINS POLARITY {self.pol_transaction}\r\n'.encode():
             return True
         if header.startswith(b'SET_PINS SHUTTER'):
-            return not payload and header == f'SET_PINS SHUTTER 1 TIME {self.exposure_us*1000}'.encode()
+            return not payload and header == f'SET_PINS SHUTTER {self.shutter_level} TIME {self.exposure_us*1000}'.encode()
+        if self.allow_crw_stop and packet == b'CRW STOP\r\n':
+            return True
         if self.kipix_transaction is not None:
             address, value = self.kipix_transaction
             if normalized == (f'SPI WRITE CMD 18 ADDR {address} SIZE 1 FRQ 1 MHz\r\n'.encode() + bytes((value,))):
                 return address in self.kipix_addresses or (address, value) == (KIPIX_ENABLE, 0xA5) and self.plan.kipix_latch
-        if self.plan.skip_reload and normalized.startswith(b'SPI WRITE CMD 2 ADDR 0 SIZE 4 FRQ 1 MHz\r\n'):
+        if (self.plan.skip_reload or self.allow_counter_rearm) and normalized.startswith(b'SPI WRITE CMD 2 ADDR 0 SIZE 4 FRQ 1 MHz\r\n'):
             word = int.from_bytes(payload, 'little')
             if word & Action.MATRIX_CLEAR and len(payload) == 4:
                 allowed = 0x0FFF0200 | int(Action.MATRIX_CLEAR)

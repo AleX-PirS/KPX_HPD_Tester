@@ -305,7 +305,7 @@ def test_main_window_physical_buttons_on_local_peer(tmp_path,monkeypatch):
         monkeypatch.setattr(w,"_new_owner",lambda:owner)
         w.update()
         assert w.connect_button.isEnabled() and w.check_button.isEnabled()
-        assert not w.start_button.isEnabled()
+        assert w.start_button.isEnabled() and "MGPDLab" in w.start_button.text()
         w.connect_button.click()
         wait_ui(w)
         assert "v2.00" in w.connection.text()

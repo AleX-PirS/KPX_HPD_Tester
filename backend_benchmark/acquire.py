@@ -448,7 +448,7 @@ def run_next(study, *, handoff=None, work=None, setup=None, stop=None, fixture=N
 
 
 def run_pilot(path, *, work=None, handoff=None, pattern="all", group=0, step=16, stop=None, progress=None,
-              provider=None):
+              provider=None, resume=False):
     """A distinct LEGACY experiment used only to freeze informative grid locations."""
     cfg,limits,prep,common=preflight(pattern=pattern,group=group)
     stock=provider.stock if provider else stock_profile(work)
@@ -456,7 +456,15 @@ def run_pilot(path, *, work=None, handoff=None, pattern="all", group=0, step=16,
     accepted=None if provider else validate_handoff(handoff,block)
     timing=Timing()
     path=Path(path)
-    path.mkdir(parents=True,exist_ok=False)
+    path.mkdir(parents=True,exist_ok=resume)
+    if resume:
+        request=dict(common_sha256=digest(common),stock=stock,step=step)
+        saved=read_json(path/"pilot_request.json",None)
+        if saved is not None and saved!=request:
+            raise ValueError("Аппаратный профиль или сетка пилота изменились")
+        if saved is None and (path/"raw/campaign.sqlite").exists():
+            raise ValueError("Для продолжения пилота нужны исходные настройки")
+        write_json(path/"pilot_request.json",request)
     grid=pilot_grid(common,step)
     session_context=provider.open(block,cfg,limits,prep,timing) if provider else open_fixture(
         block,cfg,limits,prep,timing,stock=stock,handoff=accepted)

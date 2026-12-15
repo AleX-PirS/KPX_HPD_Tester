@@ -55,13 +55,50 @@ class RearmingWire(SingleFrameWire):
         )
 
 
+def commit_rearm(gate,transport,wait_status,*,clear_first):
+    """Continue the observed PMUX2 clear protocol with one write per strobe."""
+    def strobe(status,action):
+        if not status.permits(action):
+            raise SafetyError(f"Недопустимый переход {action.name} из {status.state.name}")
+        body=stock_icr_word(status,action).to_bytes(4,"little")
+        gate.expect(gate.icr_write+body)
+        transport.spi_write(Opcode.WRITE_ARRAY,ICR.address,body)
+
+    if clear_first is not None:
+        strobe(clear_first,Action.MATRIX_CLEAR)
+    transient=int(Action.MATRIX_CLEAR)
+    cleared=wait_status(lambda s:s.state is State.MATRIX_CLR_FINISH and
+                        s.buffers==0x55 and not s.init_complete,1.0,transient=transient)
+    strobe(Status(cleared.word&~transient),Action.INIT_FINISH)
+    return wait_status(lambda s:s.idle_ready and not s.word&transient,1.0,transient=transient)
+
+
+def status_poller(owner,gate,transport,sclk_mhz,phase,poll_s):
+    def wait_status(predicate,timeout,*,transient=0):
+        latest=None
+        good=0
+        limit=owner.clock.monotonic()+timeout
+        while owner.clock.monotonic()<limit:
+            gate.expect(f"SPI READ CMD 3 ADDR 0 SIZE 4 FRQ {sclk_mhz} MHz\r\n".encode())
+            latest=Status(transport.read_register(ICR))
+            if latest.word & ~(ICR_OBSERVED | transient):
+                raise SafetyError(f"Неожиданные биты ICR=0x{latest.word:08X}")
+            good=good+1 if predicate(latest) else 0
+            if good==2:
+                return latest
+            owner.clock.sleep(poll_s)
+        word=f"0x{latest.word:08X}" if latest is not None else "нет чтения"
+        raise TimeoutError(f"{phase()}. Последний ICR={word}")
+    return wait_status
+
+
 def capture_background(owner, sclk_mhz):
     with owner._manual():
         return _capture_frame(owner,sclk_mhz)
 
 
 def _capture_frame(owner,sclk_mhz,*,series=False,fast_poll=False):
-    from .session import RECOVERY_ACTION, UNCERTAIN, live_read, require_working_idle, same_registers
+    from .session import UNCERTAIN, live_read, require_working_idle, same_registers
 
     if type(sclk_mhz) is not int or sclk_mhz not in ALLOWED_SCLK:
         raise ValueError("SCLK фонового кадра должен быть 5 или 1 МГц")
@@ -92,27 +129,15 @@ def _capture_frame(owner,sclk_mhz,*,series=False,fast_poll=False):
 
         owner._background_taken = True
         write_json(owner._marker, dict(schema=UNCERTAIN, profile=owner._stock, pins=prior["pins"],
-                   state="in_progress", started=utc(), source="preconfigured_background", evidence_dir=str(owner._out)))
+                   state="in_progress", started=utc(), source="preconfigured_background",
+                   matrix_sha256=reference, sclk_mhz=sclk_mhz, evidence_dir=str(owner._out)))
         owner._tracked = True
         gate = (RearmingWire if series else SingleFrameWire)(sclk_mhz)
         link.single_frame = gate
         transport = BagetTransport(link, clock=owner.clock.monotonic, profiler=owner._profiler,
                                    sclk=SpiClocks(sclk_mhz, sclk_mhz, sclk_mhz))
 
-        def wait_status(predicate, timeout):
-            latest = state
-            good = 0
-            limit = owner.clock.monotonic() + timeout
-            while owner.clock.monotonic() < limit:
-                gate.expect(f"SPI READ CMD 3 ADDR 0 SIZE 4 FRQ {sclk_mhz} MHz\r\n".encode())
-                latest = Status(transport.read_register(ICR))
-                if latest.word & ~ICR_OBSERVED:
-                    raise SafetyError(f"Неожиданные биты ICR=0x{latest.word:08X}")
-                good = good+1 if predicate(latest) else 0
-                if good == 2:
-                    return latest
-                owner.clock.sleep(.001 if fast_poll else .010)
-            raise TimeoutError(f"{phase}. Последний ICR=0x{latest.word:08X}")
+        wait_status=status_poller(owner,gate,transport,sclk_mhz,lambda:phase,.001 if fast_poll else .010)
 
         started = owner.clock.monotonic()
         expected = "Эхо штатной команды затвора. CTRL=0 по исходному чтению"
@@ -122,17 +147,7 @@ def _capture_frame(owner,sclk_mhz,*,series=False,fast_poll=False):
                 phase="Повторная подготовка счетчиков"
                 expected="MATRIX_CLR_FINISH, затем SHUTTER_WAIT, FIFO пусты, INIT_COMPLETE=1"
                 t=owner.clock.monotonic()
-                def strobe(status,action):
-                    if not status.permits(action):
-                        raise SafetyError(f"Недопустимый переход {action.name} из {status.state.name}")
-                    body=stock_icr_word(status,action).to_bytes(4,"little")
-                    gate.expect(gate.icr_write+body)
-                    transport.spi_write(Opcode.WRITE_ARRAY,ICR.address,body)
-                strobe(state,Action.MATRIX_CLEAR)
-                cleared=wait_status(lambda s:s.state is State.MATRIX_CLR_FINISH and
-                                     s.buffers==0x55 and not s.init_complete,1.0)
-                strobe(cleared,Action.INIT_FINISH)
-                wait_status(lambda s:s.idle_ready,1.0)
+                commit_rearm(gate,transport,wait_status,clear_first=state)
                 timings["rearm_s"]=owner.clock.monotonic()-t
             phase = "SHUTTER"
             expected = "Эхо штатной команды затвора. CTRL=0 по исходному чтению"
@@ -203,7 +218,7 @@ def _capture_frame(owner,sclk_mhz,*,series=False,fast_poll=False):
         except Exception as error:
             error.operation = phase
             error.expected = expected
-            error.next_action = RECOVERY_ACTION
+            error.next_action = "Нажмите «Восстановить стенд» и проверьте результат диагностики."
             raise
         finally:
             link.single_frame = None
@@ -221,7 +236,12 @@ def capture_series(owner,count,sclk_mhz,*,fast_poll=False,on_frame=None):
         for _ in range(count):
             if owner.stop is not None and owner.stop.is_set():
                 break
-            result=_capture_frame(owner,sclk_mhz,series=True,fast_poll=fast_poll)
+            started=owner.clock.monotonic()
+            try:
+                result=_capture_frame(owner,sclk_mhz,series=True,fast_poll=fast_poll)
+            except StopRequested:
+                break
+            result["cycle_through_raw_s"]=owner.clock.monotonic()-started
             journal.append(result)
             records.append(result["elapsed_s"])
             if on_frame is not None:

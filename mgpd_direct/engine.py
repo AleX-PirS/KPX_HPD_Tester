@@ -105,6 +105,9 @@ class PhysicalFrame:
 
 
 class MeasurementEngine:
+    shutter_level = 1
+    ctrl_after_configuration = False
+
     def __init__(self, mode=Mode.DIRECT_COMPAT, *, simulator=None, snapshot=None,
                  link_options=None, journal=None, raw_directory=None):
         self.mode = Mode(mode)
@@ -426,14 +429,16 @@ class MeasurementEngine:
                 if not self._matches_omr(self.transport.read_register(OMR)):
                     raise SafetyError('OMR changed after session validation')
                 self._begin_frame_clock()
-                self.transport.ctrl(stimulus)
+                self.transport.ctrl(False if self.ctrl_after_configuration else stimulus)
                 changed = self._configure()
                 self._exposure_clock()
                 self._pre_exposure_delays()
+                if self.ctrl_after_configuration and stimulus:
+                    self.transport.ctrl(True)
                 self._wait(State.SHUTTER_WAIT, lambda s: s.idle_ready, 'pre_shutter')
                 self._record('shutter_dispatched')
                 self.last_shutter_dispatched = True
-                self.transport.shutter(duration_us)
+                self.transport.shutter(duration_us, level=self.shutter_level)
                 self._record('wait_new_exposure')
                 # PLC echo acknowledges scheduling. A minimum exposure interval and
                 # a subsequent state/flag transition are separate checks.

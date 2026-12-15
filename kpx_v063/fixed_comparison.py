@@ -1,9 +1,10 @@
 """Drift-controlled background comparison with the same operator-selected matrix."""
 
+from collections import defaultdict
 from contextlib import contextmanager
 from hashlib import sha256
 from pathlib import Path
-from statistics import median
+from statistics import mean, median, stdev
 from time import perf_counter
 
 import numpy as np
@@ -15,22 +16,13 @@ from mgpd import MGPDClient
 from mgpd_direct.engine import Journal, PhysicalFrame
 from mgpd_direct.matrix import COUNTERS, WINDOWS, pack_counter
 from mgpd_direct.protocol import SafetyError
-from .legacy import compare_registers, read_profile
+from .legacy import compare_registers, legacy_marker, read_profile, stage_matrix, verify_cfg_ready
+from .diagnostics import attach, current, note
 from .preconfigured import capture_series
-from .session import QuickOwner, UNCERTAIN
+from .session import QuickOwner
 
 
-COUNTS={"QUICK":(2,3),"STANDARD":(6,12),"EXTENDED":(12,30)}
-
-
-def estimate(profile, *, include_fast=True):
-    legacy,direct=COUNTS[profile]
-    # Scenario, not a measured mixed-interface campaign.
-    return dict(legacy=2*legacy,direct_compat=direct,direct_fast=direct if include_fast else 0,
-                exposures=2*legacy+direct*(2 if include_fast else 1),
-                seconds_low=2*legacy*.9+direct*(2 if include_fast else 1)*.128,
-                seconds_high=2*legacy*3.0+direct*(2 if include_fast else 1)*.35,
-                source="planning_scenario_excluding_operator_handoff_staging_and_register_validation")
+from .timing import COUNTS, estimate, update as update_forecast
 
 
 class LegacyFixed:
@@ -41,26 +33,24 @@ class LegacyFixed:
 
     @contextmanager
     def open(self, target=None):
+        run=current()
         with physical_owner(legacy=True), MGPDClient(timeout=10.0,auto_enable_kipix=False,
-                                                     auto_retry_commands=False) as client:
-            current=read_profile(client)
+                                                     auto_retry_commands=False,
+                                                     command_observer=None if run is None else run.command) as client:
+            registers=read_profile(client)
             if target:
                 compare_registers(client,target)
-            reference=current|dict(ipv4=self.ipv4,matrix_sha256=self.working.matrix.digest,
+            reference=registers|dict(ipv4=self.ipv4,matrix_sha256=self.working.matrix.digest,
                                    source="local_mgpdlab_registers")
             reference["profile"]=digest(reference)
             if self.stop.is_set():
                 raise StopRequested("Остановка до подготовки LEGACY")
-            write_json(self.marker,dict(schema=UNCERTAIN,source="LEGACY_LOCAL",state="in_progress",
-                       matrix_sha256=reference["matrix_sha256"],dcr_sha256=reference["dcr_sha256"],
-                       kipix_sha256=sha256(bytes.fromhex(reference["kipix_image"])).hexdigest()))
+            write_json(self.marker,legacy_marker(reference))
+            note("LEGACY · установка FCLK и рабочего CFG")
             start=perf_counter()
             if not client.set_fclk(25) or not client.set_ctrl(0):
                 raise SafetyError("MGPDLab не подтвердил FCLK 25 МГц или CTRL=0")
-            for i,word in enumerate(self.working.matrix.words):
-                r,c=divmod(i,32)
-                if not client.set_pixel_cfg(r,c,word):
-                    raise SafetyError(f"MGPDLab не подтвердил виртуальное слово ({r},{c})")
+            stage_matrix(client,self.working.matrix)
             write_json(self.path/"preparation.json",dict(elapsed_s=perf_counter()-start,
                        matrix_sha256=self.working.matrix.digest,reference=reference))
             try:
@@ -72,6 +62,15 @@ class LegacyFixed:
             else:
                 compare_registers(client,reference)
                 self.marker.unlink()
+
+    def prepare_direct(self,client,reference):
+        note("LEGACY · подготовка рабочего CFG для DIRECT")
+        started=perf_counter()
+        if not client.write_pixel_cfg_to_chip():
+            raise SafetyError("MGPDLab не подтвердил штатную запись рабочего CFG")
+        icr=verify_cfg_ready(client,reference)
+        write_json(self.path/"handoff_profile.json",dict(utc=utc(),elapsed_s=perf_counter()-started,status=icr.describe(),
+                                                       matrix_sha256=reference["matrix_sha256"]))
 
     def frame(self,client,reference):
         if self.stop.is_set():
@@ -156,6 +155,7 @@ def compare_fixed(path, *, ipv4, working, stop, handoff, profile="QUICK", includ
     """Run A1/B/C/A2 sequentially. Protect incomplete evidence from relabeling."""
     path=Path(path)
     path.mkdir(parents=True,exist_ok=False)
+    attach(path)
     plan=estimate(profile,include_fast=include_fast)
     active=tuple(divmod(i,32) for i,w in enumerate(working.matrix.words) if i%32>=16 and w&(1<<8))
     if not active:
@@ -169,30 +169,56 @@ def compare_fixed(path, *, ipv4, working, stop, handoff, profile="QUICK", includ
     write_json(matrix,working.matrix.document())
     accum={}
     timings={}
+    stages=defaultdict(list)
     reference=None
+
+    def transfer(name):
+        start=perf_counter()
+        try:
+            return handoff(name)
+        finally:
+            stages[f"handoff_{name.lower()}"].append(perf_counter()-start)
+
     started=perf_counter()
 
-    def record(label,frame,raw):
+    def record(label,frame,raw,cycle_s=None):
+        stamp=perf_counter()
         rel=str(raw.relative_to(path))
+        if cycle_s is not None:
+            stages[f"{label}.cycle_through_raw_s"].append(cycle_s)
+        for key,value in frame.metadata.get("timing_s",{}).items():
+            stages[f"{label}.{key}"].append(value)
+        for key in ("shot_s","pixel_read_s"):
+            if key in frame.metadata:
+                stages[f"{label}.{key}"].append(frame.metadata[key])
         Journal(path/"frames.jsonl").append(dict(block=label,file=rel,utc=utc(),
                     elapsed_s=frame.metadata["elapsed_s"],counts=summarize(frame,active)))
         accum[label].append(frame)
         timings[label].append(frame.metadata["elapsed_s"])
+        stages[f"{label}.frame_index_and_summary_s"].append(perf_counter()-stamp)
         if progress:
             progress(label,sum(len(a) for a in accum.values()),plan["exposures"])
 
     def legacy(label,n,expected=None):
-        if not handoff("LEGACY_FIXED"):
+        if not transfer("LEGACY_FIXED"):
             raise StopRequested("Передача LEGACY отменена")
         block=path/label
         block.mkdir()
         accum[label],timings[label]=[],[]
         source=legacy_factory(block,working,ipv4,stop)
+        stamp=perf_counter()
         with source.open(expected) as (client,stock):
+            stages[f"{label}.configuration_and_registers_s"].append(perf_counter()-stamp)
             for _ in range(n):
                 if stop.is_set():
                     break
-                record(label,*source.frame(client,stock))
+                stamp=perf_counter()
+                frame,raw=source.frame(client,stock)
+                record(label,frame,raw,perf_counter()-stamp)
+            if label=="LEGACY_A1" and not stop.is_set():
+                stamp=perf_counter()
+                source.prepare_direct(client,stock)
+                stages["legacy_cfg_commit_and_verify_s"].append(perf_counter()-stamp)
         if stop.is_set():
             raise StopRequested("Сравнение остановлено на границе кадра")
         return stock
@@ -200,11 +226,14 @@ def compare_fixed(path, *, ipv4, working, stop, handoff, profile="QUICK", includ
     legacy_n,direct_n=COUNTS[profile]
     try:
         reference=legacy("LEGACY_A1",legacy_n)
-        if not handoff("DIRECT_FIXED"):
+        if not transfer("DIRECT_FIXED"):
             raise StopRequested("Передача DIRECT отменена")
         owner=owner_factory(ipv4=ipv4,working=working,stop=stop,logs=path/"direct")
         try:
+            note("DIRECT · подключение и чтение регистров")
+            stamp=perf_counter()
             state=owner.connect()
+            stages["direct_connect_s"].append(perf_counter()-stamp)
             check=owner.stock_reference()
             for field in ("pol","dac_code_dl","dcr_sha256","kipix_image","matrix_sha256"):
                 if check[field]!=reference[field]:
@@ -217,7 +246,7 @@ def compare_fixed(path, *, ipv4, working, stop, handoff, profile="QUICK", includ
             for label,flag in modes:
                 accum[label],timings[label]=[],[]
                 result=capture_series(owner,direct_n,5,fast_poll=flag,
-                    on_frame=lambda _meta,raw:record(label,PhysicalFrame.load(raw),raw))
+                    on_frame=lambda meta,raw:record(label,PhysicalFrame.load(raw),raw,meta.get("cycle_through_raw_s")))
                 if result["stopped"]:
                     raise StopRequested("Сравнение остановлено на границе кадра")
         finally:
@@ -235,15 +264,31 @@ def compare_fixed(path, *, ipv4, working, stop, handoff, profile="QUICK", includ
         raise
     finally:
         for label,frames in accum.items():
-            report["blocks"][label]=dict(frames=len(frames),median_frame_s=median(timings[label]) if frames else None,
-                                         channels=spatial_statistics(frames,active))
+            series=timings[label]
+            report["blocks"][label]=dict(frames=len(frames),median_frame_s=median(series) if series else None,
+                                         mean_frame_s=mean(series) if series else None,
+                                         sd_frame_s=stdev(series) if len(series)>1 else None,
+                                         times_s=series,channels=spatial_statistics(frames,active))
         a,b=[report["blocks"].get(tag,{}) for tag in ("LEGACY_A1","LEGACY_A2")]
         base=[q["median_frame_s"] for q in (a,b) if q.get("median_frame_s") is not None]
         report["within_profile_relative_speed"]={}
         if report["status"]=="complete" and len(base)==2:
             for label,q in report["blocks"].items():
                 if label.startswith("DIRECT") and q["median_frame_s"]>0:
-                    report["within_profile_relative_speed"][label]=median(base)/q["median_frame_s"]
+                    report["within_profile_relative_speed"][label]=a["median_frame_s"]/q["median_frame_s"]
+            report["timing_reference"]="LEGACY_A1_median; LEGACY_A2 retained for drift and diagnostics"
+            for label in ("DIRECT_COMPAT","DIRECT_FAST"):
+                if label not in report["blocks"]:
+                    continue
+                q=report["blocks"][label]
+                for channel in WINDOWS:
+                    first,last=[d["channels"][channel]["pixel_mean"] for d in (a,b)]
+                    x=(np.asarray(first,dtype=float)+np.asarray(last,dtype=float))/2
+                    y=np.asarray(q["channels"][channel]["pixel_mean"],dtype=float)
+                    mask=np.isfinite(x)&np.isfinite(y)
+                    corr=(float(np.corrcoef(x[mask],y[mask])[0,1])
+                          if mask.sum()>1 and np.std(x[mask])>0 and np.std(y[mask])>0 else None)
+                    q["channels"][channel]["correlation_vs_pooled_legacy_map"]=corr
             drift={}
             for channel in WINDOWS:
                 x,y=[q["channels"][channel]["mean"] for q in (a,b)]
@@ -254,4 +299,6 @@ def compare_fixed(path, *, ipv4, working, stop, handoff, profile="QUICK", includ
             report["register_reference_sha256"]=digest(reference)
         write_json(path/"comparison.json",report)
         write_summary(path,report)
+    if report["status"]=="complete":
+        update_forecast(path,report,stages)
     return path

@@ -228,15 +228,18 @@ def round_plan(profile, anchors, round_index):
 
 
 def build(profile, common, anchors, *, comparison=None, origin="synthetic", criteria=Criteria(),
-          options=(), evidence=None):
+          options=(), evidence=None, reference_only=False):
     if profile not in PROFILES:
         raise ValueError("Неизвестный профиль исследования")
-    if comparison is None:
+    if reference_only:
+        if comparison is not None or options:
+            raise ValueError("Эталон LEGACY использует только один интерфейс")
+        comparison=()
+    elif comparison is None:
         comparison=("DIRECT_COMPAT",) if profile=="QUICK" else PHYSICAL[1:]
-    if not comparison or len(set(comparison))!=len(comparison) or any(b not in PHYSICAL[1:] for b in comparison):
+    if ((not comparison and not reference_only) or len(set(comparison))!=len(comparison)
+            or any(b not in PHYSICAL[1:] for b in comparison)):
         raise ValueError("Выберите допустимые DIRECT интерфейсы")
-    if profile=="QUICK" and len(comparison)!=1:
-        raise ValueError("QUICK сопоставляет два интерфейса")
     if len(set(options))!=len(options) or any(x not in FEATURES or x=="25_5" for x in options) or (
             options and profile!="EXTENDED"):
         raise ValueError("Изолированные ускорения доступны в EXTENDED")
@@ -254,7 +257,7 @@ def build(profile, common, anchors, *, comparison=None, origin="synthetic", crit
     blocks.append(dict(id="A2",backend="LEGACY",round=1))
     return dict(version=VERSION,revision="fixed-plan-1",profile=profile,origin=origin,common=common,
                 anchors=anchors,criteria=asdict(criteria),maps=maps(common["pixels"]),rounds=rounds,
-                blocks=blocks,evidence=evidence)
+                blocks=blocks,evidence=evidence,**({"scope":"legacy_reference"} if reference_only else {}))
 
 
 def budget(plan, rates=None):

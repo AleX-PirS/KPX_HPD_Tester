@@ -82,7 +82,7 @@ def test_gate_rejects_power_commands_configuration_and_non_readout_icr():
 
 
 @contextmanager
-def captured_owner(tmp_path, *, fault="",init=True,repeat=False,stop=None):
+def captured_owner(tmp_path, *, fault="",init=True,repeat=False,stop=None,sticky=False):
     class ObservedPeer(old.BenchPeer):
         def __init__(self,*args,**kwargs):
             super().__init__(*args,**kwargs)
@@ -91,6 +91,12 @@ def captured_owner(tmp_path, *, fault="",init=True,repeat=False,stop=None):
             self.tx_writes=[]
             self.shutters=0
             self.crw_stops=0
+            self.icr_settling=[]
+
+        def _read(self,op,addr):
+            if (op,addr)==(3,0) and self.icr_settling:
+                return self.icr_settling.pop(0).to_bytes(4,"little")
+            return super()._read(op,addr)
 
         def serve(self):
             try:
@@ -121,9 +127,14 @@ def captured_owner(tmp_path, *, fault="",init=True,repeat=False,stop=None):
                                 if self.icr==0x01550000 and repeat:
                                     assert body==bytes.fromhex("00045501")
                                     self.icr=0x0B550000 if fault!="stuck_rearm" else 0x0A550000
-                                elif self.icr==0x0B550000 and repeat:
+                                    if sticky and fault!="stuck_rearm":
+                                        self.icr=0x0B550400
+                                        self.icr_settling=[0x01550400]
+                                elif self.icr in (0x0B550000,0x0B550400) and repeat:
                                     assert body==bytes.fromhex("0002550b")
                                     self.icr=0x01550200
+                                    if sticky:
+                                        self.icr_settling=[0x0B550200]
                                 else:
                                     assert self.crw_stops==self.shutters and self.icr==0x04400200
                                     assert body==bytes.fromhex("00024044")
@@ -254,13 +265,13 @@ def test_main_window_can_request_one_preconfigured_background(tmp_path,monkeypat
         window.show()
         window.connect_button.click()
         wait_ui(window)
-        assert window.background_button.isEnabled() and not window.start_button.isEnabled()
+        assert window.background_button.isEnabled() and window.start_button.isEnabled()
         window.background_button.click()
         wait_ui(window)
         assert "1 фоновый кадр" in window.message.text()
         assert "INIT_COMPLETE=0" in window.fsm.text()
         assert not window.background_button.isEnabled()
-        assert not window.start_button.isEnabled()
+        assert window.start_button.isEnabled() and "MGPDLab" in window.start_button.text()
         assert peer.shutters==1
         window.close_button.click()
         wait_ui(window)

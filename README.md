@@ -1,4 +1,17 @@
+# KPX HPD Tester v7.2c
+
+**Текущий запуск:** `start_kpx_v72c.bat`. См. [первый запуск](FIRST_RUN_WINDOWS_v72c.md), [изменения](CHANGES_v72c.md) и [результаты программной проверки](TEST_REPORT_v72c.md). Разделы ниже относятся к историческим версиям.
+
 # KPX_HPD_Tester v06.6
+
+## Версия v07.1
+
+Для запуска панели откройте [start_kpx_v071.bat](start_kpx_v071.bat).
+Первые действия описаны в [FIRST_RUN_WINDOWS_v071.md](FIRST_RUN_WINDOWS_v071.md).
+Доступность операций и границы аппаратной проверки приведены в
+[PHYSICAL_OPERATIONS_v071.md](PHYSICAL_OPERATIONS_v071.md) и
+[TEST_REPORT_v071.md](TEST_REPORT_v071.md).
+
 
 - [Первый запуск](FIRST_RUN_WINDOWS_v06_6.md).
 - [Изменения и границы режимов](CHANGES_v06_v06_6.md).

@@ -20,19 +20,30 @@ from mgpd_direct.acceptance import _bench_lease, _check_stable_pins, _inspect, _
 from mgpd_direct.adaptive import EXACT_FIELDS, pixel_policy
 from mgpd_direct.engine import Journal
 from mgpd_direct.kpx import Controls, DirectBackend, DirectOwner
-from mgpd_direct.matrix import MatrixSnapshot
+from mgpd_direct.matrix import MatrixSnapshot, WIN205_CFG_TRAILER
 from mgpd_direct.profiling import OperationProfile
-from mgpd_direct.protocol import BagetTransport, Opcode, SafetyError
-from mgpd_direct.registers import Action, DL_MASK, DL_OFFSET, KIPIX, KIPIX_DACS, Status, dac_fields, dac_bytes
+from mgpd_direct.protocol import BagetTransport, Opcode, SafetyError, SpiClocks, VERSIONS
+from mgpd_direct.registers import Action, DCR, DL_MASK, DL_OFFSET, KIPIX, KIPIX_DACS, KIPIX_ENABLE, State, Status, dac_fields, dac_bytes
 from mgpd_direct.sequence import SequenceEngine, SequenceLink
 from mgpd_direct.sequence_plan import BIAS, DACS, NUM_FIELDS, REFERENCE_CLOCKS, RunOptions
 from mgpd_direct.snapshot import import_stock_payload, reconstruct_stock_export
-from mgpd_direct.stock_compat import ICR_OBSERVED
+from mgpd_direct.stock_compat import ICR_OBSERVED, StockCompatEngine
 from . import VERSION
+from .diagnostics import WireJournal, observe_owner
 
 
 BASE_CLOCKS = replace(REFERENCE_CLOCKS,configure=100)
 BASE = RunOptions(clocks=BASE_CLOCKS)
+# The full v7.2c path starts at the tested 25/5 MHz operating point.
+# Retain the old BASE for historical diagnostic and legacy workflows.
+FULL_CLOCKS = replace(BASE_CLOCKS, exposure=25, readout=25,
+                      sclk=SpiClocks(5, 5, 5))
+FULL_COMPAT = RunOptions(clocks=FULL_CLOCKS)
+FULL_FAST = RunOptions(clocks=FULL_CLOCKS, mode="DIRECT_FAST", skip_reload=True,
+                       omit_500ms=True, omit_50ms=True, hold_fclk=True)
+CFG_RISK = ("Совместимость v2.00: штатный CFG 4100 байт, наблюдаемая особенность эха. "
+            "Корректность записи проверяется по FSM и пространственному отклику. "
+            "Исправление памяти конкретной сборки ПЛК не подтверждено.")
 SHUTTER_IDLE = 1
 SHUTTER_US = 10000
 VB5 = KIPIX_DACS["DAC_CMP_VB5"]-KIPIX.address
@@ -78,14 +89,15 @@ class WorkingMatrix:
         return cls(snapshot,doc["provenance"])
 
 
-def check_vendor_closed():
+def check_vendor_closed(selected=None):
     """Catch the known local Windows client before touching the PLC."""
     if platform.system()!="Windows":
         return
     import psutil
+    selected_name=Path(selected).name.casefold() if selected else None
     for process in psutil.process_iter(["name"]):
         name=(process.info["name"] or "").lower()
-        if name.endswith(".exe") and ("mgpdlab" in name or name in (
+        if name.endswith(".exe") and (name==selected_name or "mgpdlab" in name or name in (
                 "mgpd.exe","sila_mgpd.exe","mgpdlab_2.05.exe","mgpd32x32v2.exe")):
             raise SafetyError("Закройте штатное окно MGPDLab перед прямым подключением")
 
@@ -132,17 +144,135 @@ def same_registers(first, second):
 class QuickLink(SequenceLink):
     kipix_addresses=SequenceLink.kipix_addresses | {KIPIX.address+VB5,KIPIX.address+VB5+1}
     single_frame=None
+    stock_cfg_enabled=False
+
+    @property
+    def matrix_transfer_available(self):
+        return self.stock_cfg_enabled or super().matrix_transfer_available
+
+    def _stock_cfg_packet(self, line, payload):
+        # Scope the known stock operation to the confirmed v2.00 profile, an
+        # exact locally staged image, its fixed trailer and its configuration
+        # gate. Never accept arbitrary oversized writes or other malformed echoes.
+        expected = (f"SPI WRITE CMD 120 ADDR 4660 SIZE 4100 FRQ "
+                    f"{self.plan.clocks.sclk.config} MHz\r\n").encode("ascii")
+        return (self.stock_cfg_enabled and self.write_permitted and self.single_frame is None
+                and self.last_icr == 0x17550000 and line == expected
+                and isinstance(self.cfg,bytes) and payload == self.cfg
+                and len(payload) == 4100 and payload.endswith(WIN205_CFG_TRAILER))
+
+    def send(self, packet, timeout):
+        if self.stock_cfg_enabled:
+            head, delim, payload = packet.partition(b"\r\n")
+            if head.startswith(b"SPI WRITE CMD 120 ") or len(payload)>4096:
+                if not delim or not self._stock_cfg_packet(head+delim,payload):
+                    raise SafetyError("CFG: неверный профиль, образ, длина или состояние конфигурационного FIFO")
+        return super().send(packet,timeout)
+
+    def matches_stock_cfg_reply(self,line,payload,reply):
+        return (self._stock_cfg_packet(line,payload) and
+                reply == WIN205_CFG_TRAILER+line[4:])
+
+    def observe_exchange(self,command,response,accepted,payload_size,expected_size):
+        super().observe_exchange(command,response,accepted,payload_size,expected_size)
+        self.last_exchange["utc"]=utc()
+        if command.startswith(b"SPI WRITE CMD 120 ") and payload_size==4100:
+            self.last_exchange["observed_cfg_echo_anomaly"] = (response == WIN205_CFG_TRAILER+command[4:])
+            if accepted and self.last_exchange["observed_cfg_echo_anomaly"]:
+                WireJournal(self.wire_log.path.with_name("cfg_echo.jsonl")).append(dict(utc=utc(),event="known_stock_cfg_echo",accepted=True,
+                    meaning="echo_only_not_configuration_success",response_hex=response.hex()))
+        if accepted and expected_size==4 and command.startswith(b"SPI READ CMD 3 ADDR 0 SIZE "):
+            if not hasattr(self,"icr_log"):
+                self.icr_log=WireJournal(self.wire_log.path.with_name("icr.jsonl"))
+            word=self.last_icr
+            try:
+                status=Status(word).describe()
+            except ValueError:
+                status=dict(icr=f"0x{word:08X}",fsm="unknown",buffers=f"0x{(word>>16)&255:02X}")
+            self.icr_log.append(dict(utc=self.last_exchange["utc"],**status))
 
     def _permits(self,packet):
         if self.single_frame is not None:
             return self.single_frame.permits(packet)
+        if self.stock_cfg_enabled and self.write_permitted and self.kipix_transaction==(KIPIX_ENABLE,0xA5):
+            expected=f"SPI WRITE CMD 18 ADDR {KIPIX_ENABLE} SIZE 1 FRQ {self.plan.clocks.sclk.registers} MHz\r\n".encode()+b"\xa5"
+            if packet==expected:
+                return self.last_icr in (0x01550000,0x01550200)
         return super()._permits(packet)
 
 
 class QuickEngine(SequenceEngine):
     def __init__(self,*args,vb5_original,**kwargs):
         self.vb5_original=vb5_original
+        self.kipix_activated=False
         super().__init__(*args,**kwargs)
+        # Keep older isolated test/staged entrypoints unchanged. The new
+        # operator path uses the physical semantics recovered from the capture.
+        if self.link.stock_cfg_enabled:
+            self.shutter_level=0
+            self.ctrl_after_configuration=True
+            self.link.shutter_level=0
+            self.link.allow_counter_rearm=True
+            self.link.allow_crw_stop=True
+
+    def _matches_config_gate(self,status,expected_enable,flag_values):
+        if self.link.stock_cfg_enabled:
+            wanted=0x17550000 if flag_values==(0x55,) else 0x17950000
+            return status.word==wanted
+        return super()._matches_config_gate(status,expected_enable,flag_values)
+
+    def _wait(self,state,predicate,phase,**options):
+        if self.link.stock_cfg_enabled:
+            if phase=="new_data":
+                options["timeout"]=4.5
+            elif phase=="post_readout":
+                options["timeout"]=6.0
+            elif phase.startswith("stock_") or phase.startswith("before_stock_") or phase.startswith("after_stock_"):
+                options["timeout"]=1.0
+        return super()._wait(state,predicate,phase,**options)
+
+    def _exposure_wait(self,seconds):
+        super()._exposure_wait(seconds)
+        if self.link.stock_cfg_enabled:
+            self._record("stop_crw")
+            self.transport.stop_crw()
+
+    def _strobe(self,action):
+        if self.link.stock_cfg_enabled and action==Action.READOUT_ENABLE:
+            # Original v2.05 and the successful v06.6 path read the three
+            # FIFOs directly after this verified strobe, without a new state wait.
+            status=self._read_status()
+            if not status.readout_pending:
+                raise SafetyError(f"READOUT_ENABLE refused at ICR={status.word:#010x}")
+            return self._stock_write(status,action)
+        return super()._strobe(action)
+
+    def _configure(self,*,force=False):
+        if not self.link.stock_cfg_enabled:
+            return super()._configure(force=force)
+        if force or self.installed_digest!=self.staged.digest:
+            return StockCompatEngine._configure(self,force=True)
+        # Reuse an acknowledged image, not a merely selected file. A freshly
+        # committed matrix is already initialized, while a readout clears bit 9.
+        if self.transport.spi_read(Opcode.READ_ARRAY, DCR.address, DCR.size) != self.dcr:
+            raise SafetyError("DCR изменился перед повторным кадром")
+        status=self._read_status()
+        if not status.shutter_wait_empty or status.word&~ICR_OBSERVED:
+            raise SafetyError(f"Подготовка счетчиков: неожиданный ICR={status.word:#010x}")
+        if status.idle_ready:
+            return False
+        self._record("rearm_counters")
+        self._stock_write(status,Action.MATRIX_CLEAR)
+        transient=int(Action.MATRIX_CLEAR)
+        def checked(s):
+            if s.word&~(ICR_OBSERVED|transient):
+                raise SafetyError(f"Повторная подготовка: неожиданный ICR={s.word:#010x}")
+            return not s.init_complete and s.buffers==0x55
+        cleared=self._wait(State.MATRIX_CLR_FINISH,checked,"rearm_clear_finish",timeout=1.0)
+        self._stock_write(Status(cleared.word&~transient),Action.INIT_FINISH)
+        self._wait(State.SHUTTER_WAIT,lambda s:s.idle_ready and not s.word&~ICR_OBSERVED,
+                   "rearm_init_finish",timeout=1.0)
+        return False
 
     def apply_kipix(self, *, expected, target):
         if len(target)!=KIPIX.size:
@@ -157,6 +287,13 @@ class QuickEngine(SequenceEngine):
         if dac_fields(old[BIAS_OFFSET],old[BIAS_OFFSET+1])[1]!=3:
             raise SafetyError("Проверьте штатный DAC_CMP_BIAS_LSB_TR=3 в MGPDLab")
         self._set_frequency(self.plan.clocks.configure)
+        if self.link.stock_cfg_enabled and not self.kipix_activated:
+            self._manual_idle()
+            self._write_kipix_verified_policy(KIPIX_ENABLE,0xA5)
+            if self.transport.spi_read(Opcode.READ_ARRAY,KIPIX.address,KIPIX.size)!=old:
+                raise SafetyError("KIPIX изменился после штатной активации")
+            self.kipix_activated=True
+            self._record("kipix_activation_command_ack",address=KIPIX_ENABLE,value=0xA5)
         value=dac_bytes(700,old[VB5+1])
         target=old[:VB5]+value+old[VB5+2:]
         self.apply_kipix(expected=old,target=target)
@@ -171,7 +308,7 @@ def policy():
 
 
 class QuickOwner(DirectOwner):
-    def __init__(self, *, ipv4, working=None, stop=None, logs=None, leases=None, clock=time):
+    def __init__(self, *, ipv4, working=None, stop=None, logs=None, leases=None, clock=time, selected_vendor=None, enable_stock_cfg=False):
         super().__init__(work=None,stop=stop)
         ip=IPv4Address(ipv4)
         if ip.is_unspecified or ip.is_loopback or ip.is_multicast or ip.is_reserved:
@@ -181,6 +318,8 @@ class QuickOwner(DirectOwner):
         self.logs=Path(logs) if logs is not None else app_home()/"sessions"
         self.leases=Path(leases) if leases is not None else Path.home()/".mgpd-direct-r02"
         self.clock=clock
+        self.selected_vendor=selected_vendor
+        self.enable_stock_cfg=bool(enable_stock_cfg)
         self._grants=policy()
         self._options=BASE
         self._checks=None
@@ -196,7 +335,8 @@ class QuickOwner(DirectOwner):
         self._link=None
 
     def connect(self):
-        check_vendor_closed()
+        observe_owner(self)
+        check_vendor_closed(self.selected_vendor)
         if self._thread is not None:
             raise SafetyError("Откройте новый сеанс после отключения")
         contract=verify_release()
@@ -213,11 +353,16 @@ class QuickOwner(DirectOwner):
             journal=Journal(self._out/"events.jsonl",profiler=profiler)
             with _bench_lease(self.leases,self.ipv4) as marker, ExitStack() as stack:
                 self._marker=marker
+                check_vendor_closed(self.selected_vendor)
                 control,data=_open_pair(stack,self.ipv4,journal)
                 matrix=None if self.working is None else self.working.matrix
-                link=QuickLink(control,data,matrix,b"",Journal(self._out/"wire.jsonl",profiler=profiler),plan=BASE)
+                link=QuickLink(control,data,matrix,b"",WireJournal(self._out/"wire.jsonl",profiler),plan=BASE)
                 self._link,self._profiler,self._journal=link,profiler,journal
                 initial,kipix=live_read(link,profiler)
+                # _inspect has checked the exact build, adapter V.01, demo OFF,
+                # C0FFEE02 and OMR. The actual write path rechecks idle/pins/profile.
+                link.stock_cfg_enabled=(self.enable_stock_cfg and
+                    initial["server_build"]==VERSIONS["2.00"].decode("ascii"))
                 self._diagnosis=initial
                 self._stock_kipix=kipix
                 self._stock_dcr=bytes.fromhex(initial["dcr_hex"])
@@ -238,6 +383,7 @@ class QuickOwner(DirectOwner):
                         result=call(self._engine)
                     except BaseException as error:
                         self.diagnostics=self.failure_details(error,phase)
+                        error.check_diagnostics=self.diagnostics
                         with self._mutex:
                             self._error=error
                         future.set_exception(error)
@@ -253,6 +399,7 @@ class QuickOwner(DirectOwner):
         except BaseException as error:
             if self.diagnostics is None:
                 self.diagnostics=self.failure_details(error,phase)
+            error.check_diagnostics=self.diagnostics
             try:
                 if self._tracked and self._marker is not None:
                     saved=read_json(self._marker,{})
@@ -302,6 +449,8 @@ class QuickOwner(DirectOwner):
                     exchange={} if link is None else link.last_exchange,
                     omr=None if self._diagnosis is None else self._diagnosis["omr"],
                     dcr=None if self._diagnosis is None else self._diagnosis["dcr_hex"],
+                    gpio=None if self._diagnosis is None else self._diagnosis["pins"],
+                    kipix_hex=None if self._diagnosis is None else self._stock_kipix.hex(),
                     completed_frames=self._completed_frames,
                     session_folder=str(self._out))
 
@@ -357,8 +506,12 @@ class QuickOwner(DirectOwner):
             write_json(self._out/"stand_diagnostic.json",report)
             return report
 
-    def recover(self):
-        """Clear our previous uncertainty only after separately restored hardware is reread."""
+    def recover(self,*,automatic=False,progress=None):
+        """Verify a manual restore or finish a provable counter-only transition."""
+        from .preconfigured import RearmingWire, commit_rearm, status_poller
+        def stage(text):
+            if progress is not None:
+                progress(text)
         if self._tracked:
             raise SafetyError("Завершите текущий сеанс")
         def clear(_):
@@ -367,8 +520,19 @@ class QuickOwner(DirectOwner):
                 raise SafetyError("Нет аварийной записи, относящейся к этому сеансу KPX")
             if self.working is None:
                 raise SafetyError("Выберите тот рабочий CFG, который был принят до сбоя")
+            counter_only=saved.get("source")=="preconfigured_background"
+            if automatic and not counter_only:
+                raise SafetyError("В этой операции мог измениться CFG или KIPIX. Примените исходный профиль в MGPDLab, закройте его и подтвердите восстановление.")
+            stage("Восстановление · чтение регистров и GPIO")
             current,kipix=live_read(self._link,self._profiler)
-            require_working_idle(current)
+            state=Status(int(current["icr"],16))
+            sticky=(automatic and state.state is State.MATRIX_CLR_FINISH and state.buffers==0x55
+                    and not state.init_complete and not state.word & ~(ICR_OBSERVED | int(Action.MATRIX_CLEAR)))
+            if sticky:
+                # Check GPIO with the same rules as idle; only the FSM is temporarily different.
+                require_working_idle(dict(current,icr="01550000"))
+            else:
+                require_working_idle(current)
             if saved.get("source")=="LEGACY_LOCAL":
                 old=(saved.get("matrix_sha256"),saved.get("dcr_sha256"),saved.get("kipix_sha256"))
                 now=(self.working.matrix.digest,sha256(bytes.fromhex(current["dcr_hex"])).hexdigest(),
@@ -381,14 +545,40 @@ class QuickOwner(DirectOwner):
                     raise SafetyError("GPIO отличаются от исходного состояния: "+", ".join(differing))
                 if saved.get("profile")!=self._identity(current,kipix):
                     raise SafetyError("Не совпадает рабочий CFG, версия ПЛК, DCR или KIPIX с состоянием до сбоя")
+            if sticky:
+                if saved.get("recovery_init_dispatched"):
+                    raise SafetyError("Ранее отправленный INIT_FINISH не подтвержден. Восстановите профиль в MGPDLab.")
+                stage("Восстановление · завершение очистки счетчиков")
+                sclk=saved.get("sclk_mhz",1)
+                if sclk not in (1,5):
+                    raise SafetyError("Неизвестный SCLK прерванного сеанса")
+                gate=RearmingWire(sclk)
+                self._link.single_frame=gate
+                transport=BagetTransport(self._link,clock=self.clock.monotonic,profiler=self._profiler,
+                                         sclk=SpiClocks(sclk,sclk,sclk))
+                wait=status_poller(self,gate,transport,sclk,lambda:"Восстановление счетчиков",.010)
+                write_json(self._marker,dict(saved,recovery_init_dispatched=True,recovery_started=utc()))
+                try:
+                    commit_rearm(gate,transport,wait,clear_first=None)
+                finally:
+                    self._link.single_frame=None
+                previous=current
+                current,new_kipix=live_read(self._link,self._profiler)
+                require_working_idle(current)
+                if new_kipix!=kipix or current["pins"]!=previous["pins"] or self._identity(current,new_kipix)!=saved["profile"]:
+                    raise SafetyError("Профиль изменился при завершении очистки счетчиков")
             self._diagnosis=current
             self._stock_kipix=kipix
             self._stock_dcr=bytes.fromhex(current["dcr_hex"])
             self._stock_pol=current["pins"]["POL"]
             # Matrix restoration is an explicit operator action, with no undocumented readback.
-            write_json(self._out/"recovery.json",dict(utc=utc(),restored_matrix_declared=True,
+            write_json(self._out/"recovery.json",dict(utc=utc(),restored_matrix_declared=not automatic,
+                       method="complete_counter_clear" if sticky else "verified_idle",
                        registers_and_idle_verified=True,current_icr=current["icr"],previous=saved))
+            if automatic:
+                self._background_reference=self.working.matrix.digest
             self._marker.unlink()
+            stage("Восстановление · проверка завершена")
             return self._state()
         with self._manual():
             return self._call(clear)
@@ -453,14 +643,21 @@ class QuickOwner(DirectOwner):
 
     def apply(self,controls,options=None):
         options=options or self._options
-        if self._checks is None or self._checks["status"]!="passed":
-            raise SafetyError("Сначала выполните «Проверка стенда»")
-        if options!=BASE and digest(asdict(options)) not in self._accepted_options:
-            raise SafetyError("Этот точный профиль ускорения пока не проверен")
+        if not self.enable_stock_cfg:
+            if self._checks is None or self._checks["status"]!="passed":
+                raise SafetyError("Сначала выполните «Проверка стенда»")
+            if options!=BASE and digest(asdict(options)) not in self._accepted_options:
+                raise SafetyError("Этот точный профиль ускорения пока не проверен")
+        elif options.group_i2c or any(v not in (1,5) for v in asdict(options.clocks.sclk).values()):
+            raise SafetyError("Для v7.2c используйте подтвержденные SCLK 1/5 МГц и одиночные I2C-записи")
         if not isinstance(controls,Controls):
             raise ValueError("Некорректные POL, DL или экспозиция")
         with self._manual():
-            self._config=self._call(lambda engine:self._apply(engine,controls,options))
+            def work(engine):
+                if engine is None:
+                    engine=self._start_writes(self._link,self._profiler,self._journal)
+                return self._apply(engine,controls,options)
+            self._config=self._call(work)
             self._options=options
             return deepcopy(self._config)
 
@@ -471,16 +668,24 @@ class QuickOwner(DirectOwner):
         engine.set_manual_dl(controls.dac_code_dl)
         engine.authorize_exposure(controls.shutter_us)
         engine.switch_options(options)
+        if self.enable_stock_cfg:
+            engine._set_frequency(options.clocks.configure)
+            engine.staged=engine.snapshot
+            engine.commit()
         state=self._state()
-        return dict(backend=options.mode,kpx=VERSION,driver="MGPD_DIRECT_v063",
+        return dict(backend=options.mode,kpx=VERSION,driver="MGPD_DIRECT_v7.2c",
                     chip_id=state["chip_id"],server=state["server"],shutter_us=controls.shutter_us,
                     pol=state["pol"],dac_code_dl=state["dac_code_dl"],clocks=asdict(options.clocks),
                     fclk_measured_mhz=None,config_sha256={"matrix":engine.snapshot.digest,
                     "kipix":sha256(engine.expected_kipix).hexdigest(),"dcr":sha256(engine.dcr).hexdigest(),
                     "contract":self._contract},exposure_source="baget_v200_timed_shutter_command",
-                    optimizations=options.optimizations,kipix_latch=False,source_base=self._stock,
+                    optimizations=options.optimizations,kipix_latch=False,
+                    kipix_activation="documented_0x803c_0xa5_before_science" if self.enable_stock_cfg else "historical",
+                    source_base=self._stock,
                     niisi_policy="preserve_all_selected_profile_words",snapshot_sha256=engine.snapshot.digest,
-                    working_matrix_origin="operator_selected",active_matrix_readback=False)
+                    working_matrix_origin="operator_selected",active_matrix_readback=False,
+                    cfg_transport="stock_v200_4100" if self.enable_stock_cfg else "historical",
+                    server_memory_fix_verified=False)
 
     def stock_reference(self):
         if not self.working or self._diagnosis is None or self.failed:
@@ -517,13 +722,16 @@ class QuickOwner(DirectOwner):
             def capture(engine):
                 engine.point="manual_background"
                 frame=engine.acquire(duration_us=self._config["shutter_us"],stimulus=False)
+                self._completed_frames+=1
                 return dict(attempt_id=frame.metadata["attempt_id"],channels=brief(frame,PIXELS),
                             waiting_after_frame=True)
             return self._call(capture)
 
     def backend(self):
-        if self._config is None or self._checks is None or self._checks["status"]!="passed":
-            raise SafetyError("Нужна успешная проверка стенда в текущем сеансе")
+        if not self.enable_stock_cfg and (self._checks is None or self._checks["status"]!="passed"):
+            raise SafetyError("Нужна успешная проверка стенда")
+        if self._config is None:
+            raise SafetyError("Сначала примените рабочий профиль")
         return QuickBackend(self,deepcopy(self._config))
 
 

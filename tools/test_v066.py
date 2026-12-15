@@ -94,6 +94,10 @@ def test_comparison_handoff_and_independent_drift(tmp_path):
                     assert expected==ref
                 yield object(),ref
 
+            def prepare_direct(self,_,reference):
+                assert reference==ref
+                assert not dial.called
+
             def frame(self,_,reference):
                 self.count+=1
                 buffers=tuple(FIFO[i] for i in (85,86,87))
@@ -185,7 +189,7 @@ def test_gui_fixed_series_starts_from_confirmed_profile(tmp_path,monkeypatch):
         window.show()
         window.connect_button.click()
         wait(window)
-        assert window.series_button.isEnabled() and not window.start_button.isEnabled()
+        assert window.series_button.isEnabled() and window.start_button.isEnabled()
         window.series_button.click()
         wait(window)
         assert window.details["completed"]==3 and window.series_button.isEnabled() and peer.shutters==3

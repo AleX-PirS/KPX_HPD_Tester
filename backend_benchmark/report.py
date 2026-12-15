@@ -196,6 +196,8 @@ def figures(out, study, analysis):
         "Изолированные ускорения DIRECT_FAST")
     done=[]
     for index,title in enumerate(titles,1):
+        if study.plan.get("scope")=="legacy_reference" and index in (8,9,10,13,14):
+            continue
         fig,ax=plt.subplots(figsize=(8,4.7),layout="constrained")
         fig.suptitle("СИНТЕТИЧЕСКИЕ ДАННЫЕ" if study.plan["origin"]=="synthetic" else study.manifest["id"],
                      fontsize=9,color="#46617a")
@@ -388,6 +390,7 @@ def render(study, destination=None):
     times=[dict(block=b["block"]["id"],backend=b["block"]["backend"],**item)
            for b in analysis["blocks"] for item in b["timings"]]
     cmp=analysis["comparatives"]
+    legacy_reference=study.plan.get("scope")=="legacy_reference"
     paired_rows=[dict(backend=name,metric=metric,**stat) for name,v in cmp.items()
                  for metric,stat in v["metrics"].items()]
     csv_file(out/"performance.csv",rows)
@@ -420,19 +423,27 @@ def render(study, destination=None):
     charts,representative=figures(out/"figures",study,analysis)
     write_json(out/"summary.json",nullable(dict(
         version=study.plan["version"],origin=study.plan["origin"],plan_sha256=study.manifest["plan_sha256"],
-        profile=study.plan["profile"],criteria=study.plan["criteria"],blocks=sources,performance=rows,
+        profile=study.plan["profile"],scope=study.plan.get("scope","comparison"),criteria=study.plan["criteria"],blocks=sources,performance=rows,
         calendar_elapsed_s=elapsed,active_blocks_s=sum(b["wall_s"] for b in analysis["blocks"]),
         comparatives=cmp,repeatability=analysis["repeats"],optimizations=analysis["opt"],
         representative_pixels=[pixels[i] for i in representative],nominal_exe_delays_ms=[500,50]
     )))
-    marker=("Синтетические данные для проверки программы." if study.plan["origin"]=="synthetic"
-            else "Зафиксированы результаты сравнительного исследования.")
+    if legacy_reference:
+        marker="Научный эталон. Оба блока получены через LEGACY."
+        title="Повторяемость измерений LEGACY"
+        description=("Рассчитаны парные разности между двумя измерениями через штатное УПО. "
+                     "Сокращенная калибровка описана в каталоге calibration.")
+    else:
+        marker=("Синтетические данные для проверки программы." if study.plan["origin"]=="synthetic"
+                else "Зафиксированы результаты сравнительного исследования.")
+        title="Сравнение аппаратных интерфейсов KPX"
+        description=("Парные разности рассчитаны в координатах ASIC. Интервалы медианы оценены "
+                     "пространственным бутстрэпом блоков 8×8. Системный временной дрейф оценивается по LEGACY "
+                     "до и после DIRECT. Два плеча позволяют оценить чувствительность к дрейфу.")
     conclusions=[dict(backend=name,**v) for name,v in cmp.items()]
-    content=[CSS,"<h1>Сравнение аппаратных интерфейсов KPX</h1>",
+    content=[CSS,f"<h1>{title}</h1>",
              f"<p class=notice>{marker} Профиль {escape(study.plan['profile'])}.</p>",
-             "<p>Парные разности рассчитаны в координатах ASIC. Интервалы медианы оценены пространственным "
-             "бутстрэпом блоков 8×8. Системный временной дрейф оценивается по LEGACY до и после DIRECT. "
-             "Два плеча позволяют оценить чувствительность к дрейфу в этом исследовании.</p>",
+             f"<p>{description}</p>",
              table(conclusions,[("backend","Интерфейс"),("status","Итог"),("reason","Критерий"),
                                 ("same_clocks","Одинаковые частоты"),("speedup_cycle","Отношение времен"),
                                 ("seconds_saved_per_cycle","Экономия на кадр, с")]),

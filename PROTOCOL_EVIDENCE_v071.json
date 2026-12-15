@@ -1,0 +1,51 @@
+{
+  "capture": {
+    "file": "MGPDLab_v205_capture.pcapng",
+    "sha256": "7e250dc3c74dac51ea9063a06d41dde1e3383bac3b09d9a02de77c765e4fad76",
+    "packets": 602,
+    "firmware_status": [
+      "v2.00 2026.07.30 17:30"
+    ],
+    "configuration_bytes": 4100,
+    "request_frames": [
+      358,
+      360
+    ],
+    "response_frame": 362,
+    "exact_echo": false,
+    "data_equal_to_archived_direct": true,
+    "image_sha256": "ec4ccff0e0148ff8b6d6e8f780fc204ee975d61ffbb486808e556893219c9ace",
+    "data_fifos": [
+      {
+        "opcode": 85,
+        "bytes": 2048
+      },
+      {
+        "opcode": 86,
+        "bytes": 2048
+      },
+      {
+        "opcode": 87,
+        "bytes": 2048
+      }
+    ]
+  },
+  "build_memory_fix_confirmed": false,
+  "reported_vendor_status": "fix reported, executable and exact build of fix unavailable",
+  "previous_hardware_quick": {
+    "run": "20261215T111349-afd54e",
+    "frames": 10,
+    "sticky_icr_reads": 10,
+    "rearm_total": 5,
+    "median_ms": {
+      "LEGACY_A1": 1715.499100042507,
+      "DIRECT_COMPAT": 172.83230018801987,
+      "DIRECT_FAST": 122.58920003660023,
+      "LEGACY_A2": 6355.510450084694
+    },
+    "pooled_cd_correlation": {
+      "DIRECT_COMPAT": 0.9974082861259327,
+      "DIRECT_FAST": 0.9961596008923207
+    }
+  }
+}
