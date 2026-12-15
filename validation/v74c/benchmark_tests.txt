@@ -1,0 +1,14 @@
+................F                                                        [100%]
+=================================== FAILURES ===================================
+_________________ QtTests.test_existing_panel_opens_comparison _________________
+
+self = <test_backend_benchmark.QtTests testMethod=test_existing_panel_opens_comparison>
+
+    def test_existing_panel_opens_comparison(self):
+>       from PyQt6.QtWidgets import QApplication,QPushButton
+E       ModuleNotFoundError: No module named 'PyQt6'
+
+backend_benchmark_tests/test_backend_benchmark.py:207: ModuleNotFoundError
+=========================== short test summary info ============================
+FAILED backend_benchmark_tests/test_backend_benchmark.py::QtTests::test_existing_panel_opens_comparison - ModuleNotFoundError: No module named 'PyQt6'
+1 failed, 16 passed in 18.76s

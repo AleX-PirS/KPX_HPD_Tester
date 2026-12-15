@@ -22,6 +22,8 @@ CAMPAIGN_VERSION = '2.00'
 
 # Register/value writes reconstructed from the Board constructor and set_fclk.
 FCLK_BANKS = {
+    # Extracted from exact MGPDLab v2.05; used in temporary paired-clock trial.
+    50: bytes.fromhex('03ff 1080 1180 1280 1380 1480 1580 1680 1780 b7c0 1a00 1b01 1c00 1d10 1e00 1f00 2000 2100 b1a0 100f 2ae4 2bf8 2c00 2d07 2e00 2ff0 305b 3180 a500 03fe'),
     5: bytes.fromhex('03ff 1080 1180 1280 1380 1480 1580 1680 1780 b7c0 1a00 1b01 1c00 1d10 1e00'
                      ' 1f00 2000 2100 b1a0 100f 2a42 2b36 2c00 2d58 2e00 2ff3 3060 3100 a500 03fe'),
     100: bytes.fromhex('03ff 1080 1180 1280 1380 1480 1580 1680 1780 b792 1ae5 1b02 1c00 1d0d 1eff'

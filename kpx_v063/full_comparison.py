@@ -99,7 +99,7 @@ def _run_full_comparison(path,profile,provider,notify,*,include_fast,resume):
             raise ValueError('Для продолжения нужны те же CFG, регистры, интерфейсы и частоты')
         if previous.get('version')=='v7.2c' and not (path/'study').exists():
             migration=True
-        elif previous.get('version')!=VERSION or previous.get('common_sha256')!=request['common_sha256']:
+        elif previous.get('version') not in (VERSION,'v7.3c') or previous.get('common_sha256')!=request['common_sha256']:
             raise ValueError('Нельзя смешивать планы разных методик. Выберите совместимый каталог')
     elif previous is not None:
         raise ValueError('Каталог сравнения уже существует')

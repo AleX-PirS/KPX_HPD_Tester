@@ -46,7 +46,7 @@ class HardwareWindowV063(HardwareWindow):
         super().__init__(backend="DIRECT_COMPAT",setup=DirectSetup(Controls(),BASE))
         self.setWindowTitle(f"KPX HPD Tester {VERSION}")
         self.setMinimumWidth(740)
-        self.resize(900,690)
+        self.resize(960,800)
         self.saved=QSettings("KPX", "HPD Tester v06.3")
         self.events=Queue()
         self.details={}
@@ -149,6 +149,16 @@ class HardwareWindowV063(HardwareWindow):
         self.direct_injection_button=self.button(direct_actions,"Инжекция DIRECT",lambda:self.capture_scientific_direct(True))
         self.direct_dark_button=self.button(direct_actions,"Фон DIRECT",lambda:self.capture_scientific_direct(False))
         layout.insertLayout(layout.indexOf(self.message),direct_actions)
+        # TEMPORARY_EXPERIMENTS_V74C: remove this group and its two handlers before production release.
+        self.experimental_group=QGroupBox("ВРЕМЕННЫЕ ИСПЫТАНИЯ v7.4c (удалить перед релизом)")
+        trial_layout=QVBoxLayout(self.experimental_group)
+        trial_actions=QHBoxLayout()
+        self.dl_experiment_button=self.button(trial_actions,"DL 16/63 × экспозиция 10/5/2 мс",lambda:self.run_noise_experiment("dl_exposure"))
+        self.clock_experiment_button=self.button(trial_actions,"Ширина шума: 4 пары SCLK/FCLK",lambda:self.run_noise_experiment("clock_noise"))
+        trial_layout.addLayout(trial_actions)
+        trial_note=QLabel("Только DIRECT_FAST. CD, NUM=16, ток 300, POL=0. Частотный тест: 16 опорных пикселей, ±20 кодов, DL и экспозиция из полей выше. SCLK 10/20 МГц - экспериментальные.")
+        trial_note.setWordWrap(True);trial_layout.addWidget(trial_note)
+        layout.insertWidget(layout.indexOf(self.message),self.experimental_group)
         self.compatibility_notice=QLabel(CFG_RISK)
         self.compatibility_notice.setWordWrap(True)
         layout.insertWidget(layout.indexOf(self.message),self.compatibility_notice)
@@ -217,6 +227,9 @@ class HardwareWindowV063(HardwareWindow):
         self.start_button.setText("Запустить научный тест")
         self.start_button.setEnabled(not busy and scientific_ready and not faulted and not unresolved)
         self.spatial_button.setEnabled(not busy and direct_ready)
+        experimental_ready=bool(not busy and direct_ready and name=="DIRECT_FAST" and wanted.controls.pol==0)
+        self.dl_experiment_button.setEnabled(experimental_ready)
+        self.clock_experiment_button.setEnabled(experimental_ready and wanted.controls.shutter_us in (2000,5000,10000))
         self.direct_injection_button.setEnabled(not busy and direct_ready)
         self.direct_dark_button.setEnabled(not busy and direct_ready)
         self.compatibility_notice.setVisible(direct)
@@ -508,6 +521,31 @@ class HardwareWindowV063(HardwareWindow):
             self.details=report
             verdict=report.get("analysis",{}).get("status",report["state"])
             self.message.setText(f"Проверка CFG: {verdict}. Архив: {archive.name}")
+        self._submit_direct_operation(run,done,apply=False,close_after=True)
+
+    def run_noise_experiment(self,kind):
+        from .experimental_noise import run_clock_noise, run_dl_exposure, archive_experiment
+        controls=self.request().controls
+        if kind=="clock_noise":
+            explanation=(f"16 опорных пикселей CD, DL={controls.dac_code_dl}, экспозиция {controls.shutter_us/1000:g} мс. "
+                "SCLK/FCLK 1/5, 5/25, 10/50, 20/100 МГц и повтор 1/5. "
+                "Высокие SCLK еще не проверены на стенде. При ошибке операция остановится, штатное восстановление может потребоваться.")
+        else:
+            explanation=("Шум CD на половине МИФИ: DL=16/63 и экспозиции 10/5/2 мс, "
+                "GLOBAL 464-560, шаг 1, два повтора. Контроль инжекции 80 мВ при 10 мс. "
+                "В этом временном тесте настройки DL и экспозиции из основных полей не используются.")
+        if QMessageBox.question(self,"Временное испытание",explanation+"\nЗапустить?")!=QMessageBox.StandardButton.Yes:
+            return
+        operation=run_clock_noise if kind=="clock_noise" else run_dl_exposure
+        settings=self.settings
+        def run(owner,request):
+            return operation(owner,settings,request.controls,lambda label:self.events.put(("stage",label)))
+        def done(data):
+            report,folder=data
+            archive=archive_experiment(folder,kind)
+            self.last_diagnostic=archive;self.saved.setValue("last_diagnostic",str(archive))
+            self.remember_folder(folder);self.details=report
+            self.message.setText(f"Временное испытание: {report['state']}; кадров {report['confirmed_frames']}. Архив: {archive.name}")
         self._submit_direct_operation(run,done,apply=False,close_after=True)
 
     def capture_scientific_direct(self,stimulus):

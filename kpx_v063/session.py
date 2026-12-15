@@ -648,7 +648,8 @@ class QuickOwner(DirectOwner):
                 raise SafetyError("Сначала выполните «Проверка стенда»")
             if options!=BASE and digest(asdict(options)) not in self._accepted_options:
                 raise SafetyError("Этот точный профиль ускорения пока не проверен")
-        elif options.group_i2c or any(v not in (1,5) for v in asdict(options.clocks.sclk).values()):
+        elif (options.group_i2c or any(v not in (1,5) for v in asdict(options.clocks.sclk).values())
+              or any(v not in (5,25,100,None) for v in (options.clocks.configure,options.clocks.exposure,options.clocks.readout,options.clocks.registers))):
             raise SafetyError("Для v7.3c используйте подтвержденные SCLK 1/5 МГц и одиночные I2C-записи")
         if not isinstance(controls,Controls):
             raise ValueError("Некорректные POL, DL или экспозиция")

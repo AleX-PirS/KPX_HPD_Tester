@@ -263,6 +263,7 @@ class DiagnosticRun:
                                 omitted.append(dict(file=target,reason=redact(e)))
                         elif (p.name in _TRACE_NAMES or p.suffix==".frame"
                               or (p.parent.name=="cfg_coordinates" and p.suffix in (".payload",".json",".npz",".png"))
+                              or ("temporary_experiments" in rel.parts and p.suffix in (".json",".csv",".npz",".png"))
                               or re.fullmatch(r"(?:wire|events|icr)\.jsonl\.(?:first|\d+)(?:\.gz)?",p.name)):
                             if p.suffix!=".gz" and p.with_suffix(p.suffix+".gz").exists():
                                 continue

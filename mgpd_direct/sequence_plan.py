@@ -31,7 +31,7 @@ class ClockPlan:
     def __post_init__(self):
         if any(type(mhz) is not int or mhz not in FCLK_BANKS
                for mhz in (self.configure, self.exposure, self.readout, self.standby)):
-            raise ValueError('FCLK phases must use extracted 5, 25 or 100 MHz banks')
+            raise ValueError('FCLK phases must use extracted 5, 25, 50 or 100 MHz banks')
         if self.standby != 100:
             raise ValueError('hand-off restores the approved 100 MHz standby bank')
         if not isinstance(self.sclk, SpiClocks):
