@@ -885,15 +885,15 @@ class HardwareWindowV063(HardwareWindow):
         return accepted
 
     def open_comparison(self):
-        self.message.setText("Историческое сравнение LEGACY завершено. В v7.5c используются постоянные частоты DIRECT.")
+        self.message.setText("Историческое сравнение LEGACY завершено. В v7.6c используются постоянные частоты DIRECT.")
 
     def pick_resume(self):
-        item=self.choose_campaign("Кампания v7.5c для продолжения")
+        item=self.choose_campaign("Кампания v7.5c/v7.6c для продолжения")
         if item:
             folder,doc=item
             cfg=doc.get("config",{})
-            if doc.get("software_version")!="v7.5c" or not cfg.get("fixed_clock_profile"):
-                self.message.setText("Старый профиль несовместим. Начните новую кампанию v7.5c.")
+            if doc.get("software_version") not in ("v7.5c", "v7.6c") or not cfg.get("fixed_clock_profile"):
+                self.message.setText("Старый профиль несовместим. Начните новую кампанию v7.6c.")
                 return
             self.resume_from=folder
             self.mode.setCurrentIndex(self.mode.findData(doc["mode"]))

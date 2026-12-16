@@ -6,6 +6,7 @@ from copy import deepcopy
 from dataclasses import asdict
 from hashlib import sha256
 from pathlib import Path
+import sqlite3
 import EO_cfg
 from pixel_matrix import PixelConfigCodec, PX_DEFAULT_FIELD_VALUES
 from calibration_campaign.storage import read_json, utc, write_json
@@ -238,6 +239,11 @@ class ProductionOwner(QuickOwner):
     def failure_details(self,error,phase):
         report=super().failure_details(error,phase)
         report["next_action"]="Закройте сеанс. При новом подключении будет проверен физический FSM. Стандартная инициализация разрешена только при штатном idle; при нештатном состоянии выясните причину, не принуждайте запись."
+        if isinstance(error, sqlite3.Error) or (isinstance(error, OSError) and error.filename):
+            report.update(operation="campaign_storage", error_category="storage",
+                expected="Успешное сохранение данных на диске (последний обмен ПЛК приведен только для контекста)",
+                next_action="Проверьте доступ к файлам, свободное место и закройте сеанс. "
+                            "После устранения причины продолжите ту же кампанию; штатные проверки FSM обязательны.")
         return report
 
     def control_frame(self):

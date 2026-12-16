@@ -40,15 +40,54 @@ def sha256(path):
     return h.hexdigest()
 
 
+# Bounded retry only for sharing/permission conflicts, not disk-full or I/O errors.
+_JSON_RETRY_DELAYS = (0.01, 0.02, 0.04, 0.08, 0.16, 0.32)
+
+def _sharing_conflict(error):
+    return isinstance(error, PermissionError) or getattr(error, "winerror", None) in (5, 32, 33)
+
+
 def write_json(path, value):
     path = Path(path)
+    payload = canonical(value) + "\n"
     path.parent.mkdir(parents=True, exist_ok=True)
-    temp = path.with_name(path.name + ".tmp")
-    with temp.open("w", encoding="utf-8") as file:
-        file.write(canonical(value) + "\n")
-        file.flush()
-        os.fsync(file.fileno())
-    os.replace(temp, path)
+    temp = None
+    try:
+        # Distinct same-directory temporary file, closed before atomic replacement.
+        with tempfile.NamedTemporaryFile(mode="w", encoding="utf-8", dir=path.parent,
+                                         prefix=path.name+".", suffix=".tmp", delete=False) as file:
+            temp = Path(file.name)
+            file.write(payload)
+            file.flush()
+            os.fsync(file.fileno())
+        for delay in (*_JSON_RETRY_DELAYS, None):
+            try:
+                os.replace(temp, path)
+                return
+            except OSError as error:
+                if delay is None or not _sharing_conflict(error):
+                    raise
+                time.sleep(delay)
+    finally:
+        if temp is not None:
+            try:
+                temp.unlink(missing_ok=True)
+            except OSError:
+                # A locked temporary file must never mask the original exception.
+                pass
+
+
+def write_progress_json(path, value):
+    """Progress is advisory; keep the last valid snapshot on a sharing conflict."""
+    try:
+        write_json(path, value)
+    except OSError as error:
+        if not _sharing_conflict(error):
+            raise
+        print(f"Предупреждение: progress.json временно недоступен: {error}. "
+              "Измерения продолжаются; SQLite и контрольные точки обязательны.", flush=True)
+        return False
+    return True
 
 
 def read_json(path, default=None):

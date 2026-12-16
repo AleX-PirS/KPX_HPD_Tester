@@ -50,9 +50,13 @@ def verify_release(*, science_only=False, allow_user_profiles=False):
         for name, digest in expected.items():
             path = ROOT / name
             if allow_user_profiles and name in manifest.get("editable_profiles",{}):
-                if profile_structure_hash(path)!=manifest["editable_profiles"][name]:
+                if (hashlib.sha256(path.read_bytes()).hexdigest() != digest
+                        and profile_structure_hash(path) not in (manifest["editable_profiles"][name],
+                            manifest.get("editable_profiles_python312", {}).get(name))):
                     raise ValueError(f"Only default values may be changed: {name}")
                 continue
             if name in exclusions or hashlib.sha256(path.read_bytes()).hexdigest() != digest:
                 raise ValueError(f"Файл отличается от контракта v06: {name}")
-    return hashlib.sha256(raw).hexdigest()
+    # The hardware identity is unchanged by the verified persistence-only patch.
+    # Return the original physical compatibility ID, not the current seal hash.
+    return manifest["v75c_compatibility"]["contract_sha256"]

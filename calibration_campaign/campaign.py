@@ -28,7 +28,7 @@ from .settings import (BUDGETS, CURRENTS, FULL, ROOT, SCHEMA, SPECS, Limits, Set
                        full_plan, prepare, result_root, MEASUREMENT_PROTOCOL, RUNTIME_OPTIONS,
                        SOFTWARE_VERSION, SCIENTIFIC_METHOD, THRESHOLD_ESTIMATOR,
                        V04_NOISE_ESTIMATOR, V04_OPTIONS, V05_OPTIONS, HISTORICAL_BIAS_LSB)
-from .storage import References, Store, digest, fresh_id, lock, read_json, sha256, utc, write_json
+from .storage import References, Store, digest, fresh_id, lock, read_json, sha256, utc, write_json, write_progress_json
 from .strategies import (ABLATIONS, NEURAL, STAT_MODELS, Coordinate, Models, Query,
                          estimate_coordinate, trajectory)
 
@@ -255,7 +255,7 @@ class Campaign:
         print(f"{mode[0]}/{mode[1]} {name} G={code}, R={repeat}: сохранено "
               f"{done}/{total}, этапов {macro}/{planned.get('n_stages','?')}, "
               f"ошибок в учтенных базах {failures}, ETA скана {eta/60:.1f} мин",flush=True)
-        write_json(self.path/"metadata"/"progress.json", dict(
+        write_progress_json(self.path/"metadata"/"progress.json", dict(
             phase=name, comparator=mode[0], bias_code=mode[1], global_code=code,
             repeat=repeat, committed=done, total=total, remaining=total-done, eta_s=eta,
             group_shots_per_s=rate, saved_stages=macro, planned_stages=planned.get("n_stages"),
@@ -1060,6 +1060,13 @@ def _config_signature(settings,limits,prep,kind,currents,*,historical=None):
     code = {p.relative_to(ROOT).as_posix():sha256(p)
             for p in (ROOT/"calibration_campaign").rglob("*.py")
             if not p.name.startswith("monitor")}
+    if settings.fixed_clock_profile:
+        # The v7.6c persistence-only patch is compatible with v7.5c data.
+        # Verify current bytes before using the explicitly sealed old hashes.
+        from .release import verify_release
+        verify_release(science_only=True, allow_user_profiles=True)
+        compat = read_json(ROOT/"calibration_campaign"/"release_v06.json")["v75c_compatibility"]
+        code.update(compat["campaign_code"])
     model_hash = v01["model_manifest_sha256"]
     manifest = (ROOT/"MODEL_MANIFEST.csv").read_bytes()
     normalized = manifest.replace(b"\r\n",b"\n").replace(b"\n",b"\r\n")
@@ -1091,7 +1098,7 @@ def _new_campaign(root,settings,limits,prep,kind,physical,signature):
     name = fresh_id()
     path = root/"campaigns"/name
     (path/"metadata").mkdir(parents=True)
-    doc = dict(id=name, schema=SCHEMA, software_version="v7.5c" if settings.fixed_clock_profile else SOFTWARE_VERSION,
+    doc = dict(id=name, schema=SCHEMA, software_version="v7.6c" if settings.fixed_clock_profile else SOFTWARE_VERSION,
                measurement_protocol=MEASUREMENT_PROTOCOL if settings.legacy_protocol else
                    "kpx-v04" if settings.resume_v04 else "kpx-v05",
                threshold_estimator=V04_NOISE_ESTIMATOR if _adaptive_noise(settings) else THRESHOLD_ESTIMATOR,
@@ -1141,7 +1148,7 @@ def execute(mode, *, config=None, backend=None, limits=None, currents=CURRENTS,
     limits.validate()
     root = result_root(settings)
     if settings.fixed_clock_profile and backend is None and mode!="analysis":
-        raise ValueError("Use start_kpx_v75c.bat for fixed production measurements")
+        raise ValueError("Use start_kpx_v76c.bat for fixed production measurements")
     if mode == "analysis":
         from .offline import analyze_saved
         campaigns = read_campaigns(root) if not source_path else []
@@ -1222,7 +1229,7 @@ def execute(mode, *, config=None, backend=None, limits=None, currents=CURRENTS,
                 raise FileNotFoundError("У прерванной кампании отсутствует исходная SQLite")
             if doc.get("software_version") is None:
                 doc["software_version"] = "v01"
-            doc["last_runner_version"] = SOFTWARE_VERSION
+            doc["last_runner_version"] = "v7.6c" if settings.fixed_clock_profile else SOFTWARE_VERSION
             print(f"Продолжение {path.name}. Совместимых незавершенных кампаний: {len(resumed)}",flush=True)
         else:
             path,doc = _new_campaign(root,settings,limits,prepared,kind,physical,signature)
@@ -1305,8 +1312,10 @@ def execute(mode, *, config=None, backend=None, limits=None, currents=CURRENTS,
                 doc["acquisition_status"] = "interrupted"
                 doc["last_error"] = str(error)
                 write_json(metadata,doc)
-                if isinstance(error,(OSError,ConnectionError)):
-                    print("При сбое УПО восстановите УПО и запустите тот же файл повторно.",flush=True)
+                if isinstance(error,OSError) and error.filename:
+                    print("Ошибка файловой системы. Проверьте доступ к файлам и продолжите ту же кампанию.",flush=True)
+                elif isinstance(error,(OSError,ConnectionError)):
+                    print("Проверьте причину сбоя и штатное состояние стенда перед продолжением.",flush=True)
                 raise
             doc["acquisition_status"] = "complete"
             doc.pop("last_error",None)
