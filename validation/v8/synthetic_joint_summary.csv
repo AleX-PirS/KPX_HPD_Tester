@@ -1,0 +1,5 @@
+current,comparators,penalty,target_mv,population,n_valid,all_within_tolerance,fraction_all,rmse_mv,adjacent_rmse_mv,holdout_population,holdout_valid,holdout_fraction_all,verification
+300,3,0,546.0731208,4,4,4,1,0.41679451261,0.55491359595,2,2,1,reference_prediction_only
+300,3,0.25,546.0731208,4,4,4,1,0.44139841663,0.33551667953,2,2,1,reference_prediction_only
+300,3,1,546.0731208,4,4,4,1,0.44139841663,0.33551667953,2,2,1,reference_prediction_only
+300,3,4,546.0731208,4,4,4,1,0.44139841663,0.33551667953,2,2,1,reference_prediction_only

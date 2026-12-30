@@ -340,6 +340,7 @@ class Emulator:
         self.interrupt, self.reconnect_at = interrupt, reconnect_at
         self.calls = []
         self.previous = None
+        self._transient_faults=set()
         self.index = {p: j for j, p in enumerate(p for p in limits.pixels if p not in prepared["masked"])}
 
     def acquire(self, mode, upper, trim, code, pixels, *, amplitude=None, signal=False,
@@ -365,6 +366,15 @@ class Emulator:
         count = np.where(np.isfinite(count), count, 0).astype("<u2")
         flags = np.full(len(i), VALID, np.uint8)
         missing = ((i + 11 * n + current) % 97 == 10)
+        if self.settings.version8:
+            # Simulated transient decode failures: retry the same logical point
+            # once, rather than injecting an unrecoverable permanent fault at every G.
+            for jx in np.flatnonzero(missing):
+                fault=(mode,int(code),int(n[jx]),int(i[jx]),amplitude,signal)
+                if fault in self._transient_faults:
+                    missing[jx]=False
+                else:
+                    self._transient_faults.add(fault)
         flags[missing] = INVALID_DECODE
         saturated = (i % 79 == 3) & (n == 31) & (count > 150)
         count[saturated] = 65534

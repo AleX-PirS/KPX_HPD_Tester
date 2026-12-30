@@ -342,7 +342,7 @@ def analyze(path, root, settings, update=False, *, destination=None, profiler=No
             md,a = db.get(name)
             mode = tuple(md["mode"])
             method = md["method"]
-            source = dict(comparator=mode[0],bias_code=mode[1],method=method,source=src)
+            source = dict(comparator=mode[0],bias_code=mode[1],method=method,source=src,calibration_origin=md.get("calibration_origin","legacy_or_live"))
             chosen = a["codes"]
             if method == "count_stat_reserve":
                 stat_reserve.append(dict(comparator=mode[0],bias_code=mode[1],
@@ -496,7 +496,7 @@ def analyze(path, root, settings, update=False, *, destination=None, profiler=No
             np.savez_compressed(nominal_name,**a)
             phase_costs.append(dict(source,scope="threshold_trajectory",
                 effective_queries=int((paid>=0).sum()),compute_cpu_seconds=md["compute_s"],
-                simulated_group_exposures=md.get("simulated_exposures"),
+                simulated_group_exposures=md.get("simulated_exposures"),virtual_requests=md.get("virtual_requests"),trajectory_wall_s=md.get("trajectory_wall_s"),
                 failed_queries=int(np.sum((paid>=0)&~np.isfinite(y)))))
         reconstruction.extend(common_reconstruction)
         reconstruction.extend(common_support_rows(prediction_sets,src))
@@ -573,6 +573,9 @@ def analyze(path, root, settings, update=False, *, destination=None, profiler=No
             "timing/standalone_costs.csv":phase_costs,"timing/trajectory_actions.csv":traces,
             "diagnostics/maj_targets.csv":profiles,"diagnostics/decisions.csv":diagnostics}
         collect_v04(db,refs,active,volts,Path(spool),tables,settings)
+        if meta.get("software_version") in ("v8.0","v8.1") and oracle:
+            from .v8_joint import analyze_joint
+            tables.update(analyze_joint(oracle,active,tolerance=2.))
         figure_tables = {}
         for filename, rows in tables.items():
             if isinstance(rows, CsvBatches):

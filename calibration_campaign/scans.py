@@ -460,12 +460,15 @@ class Replay:
     """The policy can only request a paid frame from the immutable reference."""
     kind = "replay"
 
-    def __init__(self, reference, prepared, settings, limits, *, retrospective=None):
+    def __init__(self, reference, prepared, settings, limits, *, retrospective=None, stop=None):
         self.reference, self.prepared, self.settings, self.limits = reference, prepared, settings, limits
         self.index = {p: j for j, p in enumerate(p for p in limits.pixels if p not in prepared["masked"])}
         self._frame = lru_cache(maxsize=256)(reference.frame)
         self.scans = dict(reference.scan_docs())
         self.retrospective = retrospective
+        self.allow_inferred = not settings.version8
+        self.stop=stop
+        self.request_frames=0
         self.unavailable_samples = self.requested_samples = 0
         self.inferred_samples = 0
         self.skipped_samples=self.outside_samples=self.invalid_samples=0
@@ -474,6 +477,10 @@ class Replay:
 
     def acquire(self, mode, upper, trim, code, pixels, *, amplitude=None, signal=False,
                 tile=(), settle=None, repeat=0):
+        if self.stop is not None and self.stop.is_set():
+            from .interfaces import StopRequested
+            raise StopRequested("Остановка перед виртуальной экспозицией")
+        self.request_frames+=1
         if amplitude is not None or signal or tile or upper != self.prepared["upper"][mode[0]]:
             raise ValueError("В полном шумовом эталоне нет этого режима измерения")
         result = np.zeros((2, len(pixels)), "<u2")
@@ -503,7 +510,8 @@ class Replay:
                     present=local_idx>=0
                     end=np.full(len(where),-1)
                     end[present]=entry[1]["inferred_end"][local_idx[present]]
-                    origin[where[(end>=0)&(code>end)]]=Origin.INFERRED_ZERO
+                    if self.allow_inferred:
+                        origin[where[(end>=0)&(code>end)]]=Origin.INFERRED_ZERO
                 if repeat==1:
                     first=self._frame(name,code,0)
                     if first and first.details.get("reference_frame_status")=="zero":
@@ -512,6 +520,8 @@ class Replay:
                 if frame is None:
                     continue
                 actual=read_slots(frame.details,len(local))
+                if not len(actual):
+                    continue
                 offsets=np.searchsorted(actual,local_idx)
                 matches=(offsets<len(actual)) & (local_idx>=0)
                 matches &= actual[offsets.clip(max=len(actual)-1)]==local_idx

@@ -14,7 +14,7 @@ from PyQt6.QtCore import QSettings, QUrl
 from PyQt6.QtGui import QDesktopServices
 from PyQt6.QtWidgets import (
     QApplication, QCheckBox, QComboBox, QDialog, QFileDialog, QGroupBox, QHBoxLayout, QLabel,
-    QInputDialog, QLineEdit, QMessageBox, QPlainTextEdit, QPushButton, QVBoxLayout,
+    QInputDialog, QLineEdit, QMessageBox, QPlainTextEdit, QPushButton, QVBoxLayout, QScrollArea,
 )
 
 from calibration_campaign.direct_setup import DirectSetup
@@ -33,7 +33,8 @@ from .preconfigured import capture_background, capture_series
 from .qualification import LABELS, candidate, qualify
 from .session import BASE, FULL_COMPAT, FULL_FAST, CFG_RISK, QuickOwner, WorkingMatrix, app_home, check_vendor_closed
 from .vendor import executable, process_identity, start_vendor
-from .production import ProductionOwner, working_matrix, controls, STANDARD_FAST, STANDARD_COMPAT
+from .production import ProductionOwner, working_matrix, controls, STANDARD_FAST, STANDARD_COMPAT, production_options
+from calibration_campaign.settings import Settings, CURRENTS, SPECS
 
 
 STATUS={"not_run":"Не выполнено","running":"Выполняется","passed":"Успешно",
@@ -44,8 +45,9 @@ STATUS={"not_run":"Не выполнено","running":"Выполняется","
 class HardwareWindowV063(HardwareWindow):
     def __init__(self):
         self._ui_ready=False
-        super().__init__(backend="DIRECT_FAST",setup=DirectSetup(controls(),STANDARD_FAST))
-        self.settings=replace(self.settings,exposure_s=.010,noise_exposure_s=.002,fixed_clock_profile=True,voltage_model="local_linear_21")
+        cfg=Settings.from_user()
+        cfg.validate()
+        super().__init__(backend="DIRECT_FAST",setup=DirectSetup(controls(cfg),production_options(cfg)[1]),settings=cfg)
         self.setWindowTitle(f"KPX HPD Tester {VERSION}")
         self.setMinimumWidth(740)
         self.resize(960,800)
@@ -99,7 +101,7 @@ class HardwareWindowV063(HardwareWindow):
         self.update_matrix_label()
         self.matrix_button.hide(); self.matrix_label.hide()
         self.vendor_button.hide()
-        for key,field,default in (("pol",self.pol,0),("dl",self.dl,controls().dac_code_dl),("shutter",self.shutter,10000)):
+        for key,field,default in (("pol",self.pol,0),("dl",self.dl,controls(self.settings).dac_code_dl),("shutter",self.shutter,self.settings.exposure_us)):
             field.setValue(default)
             field.valueChanged.connect(self.save_preferences)
         self.ip.editingFinished.connect(self.save_preferences)
@@ -111,7 +113,52 @@ class HardwareWindowV063(HardwareWindow):
                 form.removeRow(index)
         form.labelForField(self.shutter).setText("SHUTTER сигнал, мкс (шум 2000)")
         self.clock_profile=QComboBox()
-        self.clock_profile.addItem("FCLK 25 / SCLK 5 МГц (постоянно)", "fixed")
+        self.clock_profile.addItem("SCLK/FCLK 10/50 МГц (основной)", (10,50))
+        self.clock_profile.addItem("SCLK/FCLK 5/25 МГц (резервный)", (5,25))
+        self.clock_profile.setCurrentIndex(0 if self.settings.clock_sclk_mhz==10 else 1)
+        self.scope_comps=QComboBox()
+        for subset in (tuple(SPECS),("CMP_B",),("CMP_C",),("CMP_D",),("CMP_B","CMP_C"),("CMP_B","CMP_D"),("CMP_C","CMP_D")):
+            self.scope_comps.addItem(", ".join(subset),subset)
+        self.scope_comps.setCurrentIndex(max(0,self.scope_comps.findData(self.settings.comparators)))
+        self.scope_currents=QLineEdit(",".join(map(str,self.settings.current_codes)))
+        self.scope_currents.setToolTip("Коды тока через запятую: 100,200,300,400,500,600. Один код для фиксированного тока.")
+        self.model_mode=QComboBox()
+        for name,value in (("REPLAY: эмуляция по первичным данным","replay"),("LIVE: прямые измерения","live"),("BOTH: оба режима","both")):
+            self.model_mode.addItem(name,value)
+        self.model_mode.setCurrentIndex(self.model_mode.findData(self.settings.model_mode))
+        self.measurement_mode=QComboBox()
+        for lbl,val in (("Адаптивный (проверенный v05)","adaptive"),("Ограниченная сетка","bounded"),("Строгая полная сетка","strict")):
+            self.measurement_mode.addItem(lbl,val)
+        self.measurement_mode.setCurrentIndex(self.measurement_mode.findData(self.settings.measurement_profile))
+        self.monitor_auto=QCheckBox("Автоматически открывать монитор")
+        self.monitor_auto.setChecked(self.settings.enable_live_gui)
+        self.clear_maps_button=QPushButton("Новые карты / сброс источника")
+        self.clear_maps_button.clicked.connect(self.clear_map_source)
+        self.reference_policy=QComboBox()
+        for name,value in (("Новый эталон","refresh"),("Использовать совместимый эталон","reuse"),("Только существующий совместимый","require")):
+            self.reference_policy.addItem(name,value)
+        self.reference_policy.setCurrentIndex(self.reference_policy.findData(self.settings.reference_policy))
+        self.sample=QLineEdit(self.settings.sample_id)
+        self.sample_chip=QLineEdit(self.settings.chip_id)
+        self.maps_reuse=QCheckBox("Автоматически искать совместимые сохраненные карты")
+        self.maps_reuse.setChecked(self.settings.reuse_saved_maps)
+        self.sensor=QLineEdit(self.settings.sensor_material)
+        self.sensor_bias=QLineEdit("" if self.settings.sensor_bias_v is None else str(self.settings.sensor_bias_v))
+        self.temperature=QLineEdit("" if self.settings.temperature_c is None else str(self.settings.temperature_c))
+        for title,field in (("Компараторы",self.scope_comps),("Коды тока",self.scope_currents),("Методы",self.model_mode),
+                            ("Научный профиль",self.measurement_mode),("Полный эталон",self.reference_policy),("Карты",self.maps_reuse),("Источник карт",self.clear_maps_button),("Монитор",self.monitor_auto),("Микросхема",self.sample_chip),("Образец",self.sample),("Сенсор",self.sensor),
+                            ("Смещение сенсора, В (если известно)",self.sensor_bias),("Температура, °C (если известна)",self.temperature)):
+            form.addRow(title,field)
+        self.maps_reuse.toggled.connect(self.update)
+        self.plan_label=QLabel()
+        form.addRow("План кампании",self.plan_label)
+        for field in (self.pol,self.dl,self.shutter):
+            form.labelForField(field).hide()
+            field.hide()
+        for field in (self.scope_comps,self.model_mode,self.measurement_mode,self.reference_policy,self.mode):
+            field.currentIndexChanged.connect(self.update)
+        for field in (self.scope_currents,self.sample,self.sample_chip,self.sensor,self.sensor_bias,self.temperature):
+            field.textChanged.connect(self.update)
         self.exp_button=QPushButton("Проверить выбранный профиль")
         self.exp_button.clicked.connect(self.speed_check)
         self.exp_button.hide()  # No prior qualification required for the tested clocks.
@@ -134,7 +181,8 @@ class HardwareWindowV063(HardwareWindow):
         layout.insertLayout(layout.indexOf(self.message),actions)
         log_actions=QHBoxLayout()
         self.copy_button=self.button(log_actions,"Скопировать диагностику",self.copy_diagnostics)
-        self.folder_button=self.button(log_actions,"Открыть папку проверки",self.open_session_folder)
+        self.folder_button=self.button(log_actions,"Открыть диагностику",self.open_session_folder)
+        self.monitor_button=self.button(log_actions,"Открыть монитор",self.open_monitor)
         self.archive_button=self.button(log_actions,"Сохранить архив диагностики",self.save_diagnostic)
         self.elapsed=QLabel()
         layout.insertWidget(layout.indexOf(self.message)+1,self.elapsed)
@@ -151,10 +199,15 @@ class HardwareWindowV063(HardwareWindow):
         self.direct_dark_button=self.button(direct_actions,"Фон DIRECT",lambda:self.capture_scientific_direct(False))
         layout.insertLayout(layout.indexOf(self.message),direct_actions)
         for button in (self.background_button,self.compare_button,self.recover_button,
-                       self.legacy_dark_button,self.legacy_injection_button,self.legacy_cfg_button):
+                       self.legacy_dark_button,self.legacy_injection_button,self.legacy_cfg_button,self.series_button,self.direct_injection_button,self.direct_dark_button):
             button.hide()
         self.compatibility_notice=QLabel(CFG_RISK)
         self.compatibility_notice.setWordWrap(True)
+        self.compatibility_notice.hide()
+        self.spatial_button.hide()
+        self.acceptance.hide()
+        summary.labelForField(self.acceptance).hide()
+        self.check_button.hide()
         layout.insertWidget(layout.indexOf(self.message),self.compatibility_notice)
         self.diagnostic_text=QPlainTextEdit()
         self.diagnostic_text.setReadOnly(True)
@@ -162,6 +215,11 @@ class HardwareWindowV063(HardwareWindow):
         self.diagnostic_text.hide()
         layout.addWidget(self.diagnostic_text)
         layout.addStretch()
+        body=self.takeCentralWidget()
+        scroll=QScrollArea()
+        scroll.setWidgetResizable(True)
+        scroll.setWidget(body)
+        self.setCentralWidget(scroll)
         self._ui_ready=True
         self.update()
 
@@ -177,8 +235,29 @@ class HardwareWindowV063(HardwareWindow):
         # The old engineering workflow is available through its own entry point.
         return
 
+    def selected_settings(self):
+        if not hasattr(self,"scope_comps"):
+            return self.settings
+        s,f=self.clock_profile.currentData()
+        currents=tuple(int(x.strip()) for x in self.scope_currents.text().split(",") if x.strip())
+        cfg=replace(self.settings,clock_sclk_mhz=s,clock_fclk_mhz=f,comparators=tuple(self.scope_comps.currentData()),
+                    current_codes=currents,model_mode=self.model_mode.currentData(),reference_policy=self.reference_policy.currentData(),
+                    measurement_profile=self.measurement_mode.currentData(),enable_live_gui=self.monitor_auto.isChecked(),
+                    sample_id=self.sample.text().strip(),chip_id=self.sample_chip.text().strip(),reuse_saved_maps=self.maps_reuse.isChecked(),sensor_material=self.sensor.text().strip(),
+                    sensor_bias_v=float(self.sensor_bias.text()) if self.sensor_bias.text().strip() else None,
+                    temperature_c=float(self.temperature.text()) if self.temperature.text().strip() else None)
+        cfg.validate()
+        return cfg
+
+    def qualification_key(self):
+        cfg=self.selected_settings()
+        return (self.ip.text().strip(),self.backend.currentData(),cfg.clock_sclk_mhz,cfg.clock_fclk_mhz,
+                cfg.exposure_us,cfg.noise_exposure_us,cfg.chip_id,cfg.sample_id,cfg.sensor_material,cfg.sensor_bias_v,cfg.temperature_c)
+
     def request(self):
-        return DirectSetup(controls(),STANDARD_COMPAT if self.backend.currentData()=="DIRECT_COMPAT" else STANDARD_FAST)
+        cfg=self.selected_settings()
+        compat,fast=production_options(cfg)
+        return DirectSetup(controls(cfg),compat if self.backend.currentData()=="DIRECT_COMPAT" else fast)
 
     def update(self,*_):
         if not self._ui_ready:
@@ -209,13 +288,22 @@ class HardwareWindowV063(HardwareWindow):
         self.apply_button.setEnabled(not busy and valid_options and (direct_ready if direct else attached))
         self.capture_button.setEnabled(not busy and matched and not faulted and name!="LEGACY")
         legacy_ready=bool(self.working and wanted and wanted.controls==Controls())
+        if wanted is not None:
+            cfg=self.selected_settings()
+            n=len(cfg.comparators)*len(cfg.current_codes)
+            s=len(cfg.comparators) if len(cfg.current_codes)>1 else 0
+            counts={"allinclusive":5*n+s,"fast":2*n+s,"full_all":n,"full_single":n,
+                    "statistical":3*n,"neural":3*n,"scurves":n,"verification":n}
+            self.plan_label.setText(f"{counts.get(self.mode.currentData(),'переменный')} этапов; {n} режимов" if self.mode.currentData()!="profiling" else "Диагностический профиль")
+        else:
+            self.plan_label.setText("Проверьте параметры")
         scientific_ready=matched if name=="SIMULATION" else direct_ready if direct else legacy_ready
         self.start_button.setText("Запустить научный тест")
         self.start_button.setEnabled(not busy and scientific_ready and not faulted and not unresolved)
         self.spatial_button.setEnabled(not busy and direct_ready)
         self.direct_injection_button.setEnabled(not busy and direct_ready)
         self.direct_dark_button.setEnabled(not busy and direct_ready)
-        self.compatibility_notice.setVisible(direct)
+        self.compatibility_notice.hide()
         self.close_button.setEnabled(not busy and attached)
         self.stop_button.setEnabled(self.measuring and not self.stop_event.is_set())
         self.compare_button.setEnabled(not busy and not faulted and not unresolved)
@@ -227,10 +315,13 @@ class HardwareWindowV063(HardwareWindow):
                                           and not unresolved and self.owner is not None)
         self.detail_button.setEnabled(bool(self.details))
         self.copy_button.setEnabled(bool(self.diagnostic_text.toPlainText()))
-        self.folder_button.setEnabled(bool(self.last_folder and self.last_folder.is_dir()))
+        self.folder_button.setEnabled(bool(self.campaign_path or (self.last_folder and self.last_folder.is_dir()) or (self.owner and getattr(self.owner,"_out",None))))
+        self.monitor_button.setEnabled(bool(self.campaign_path or self.last_folder))
         self.archive_button.setEnabled(bool(self.last_diagnostic and self.last_diagnostic.is_file()))
         self.recover_button.setEnabled(not busy and unresolved and self.working is not None)
-        self.clock_profile.setEnabled(False)
+        self.clock_profile.setEnabled(not busy and not attached)
+        for field in (self.scope_comps,self.scope_currents,self.model_mode,self.measurement_mode,self.reference_policy,self.sample,self.sample_chip,self.sensor,self.sensor_bias,self.temperature,self.maps_reuse,self.monitor_auto,self.clear_maps_button):
+            field.setEnabled(not busy and not attached)
         self.exp_button.setEnabled(not busy and checked and bool(feature))
         for field in (self.mode,self.pol,self.dl,self.shutter,self.resume_button,self.maps_button):
             field.setEnabled(not busy and not faulted)
@@ -238,7 +329,7 @@ class HardwareWindowV063(HardwareWindow):
             field.setEnabled(False)
         ready=("Сбой: отключите сеанс; при новом подключении проверяется FSM" if faulted else
                "Сеанс завершен с ошибкой" if faulted else "Серия выполняется" if self.measuring else
-               "Готов к измерениям" if matched else "Примените настройки" if checked or self.bound_backend else
+               "Готов к измерениям" if matched else "Готов к запуску; настройки применяются автоматически" if direct_ready else
                "Примените настройки или запустите измерение" if attached else "Укажите IPv4 ПЛК")
         self.available.setText(ready)
 
@@ -309,6 +400,8 @@ class HardwareWindowV063(HardwareWindow):
         if self.future is not None:
             return
         self.operation_started=monotonic()
+        self.last_diagnostic=None
+        self.saved.remove("last_diagnostic")
         self.campaign_path=None
         self.last_progress_utc=None
         run=DiagnosticRun(app_home(),profile=dict(version=VERSION,interface=interface or self.backend.currentData(),
@@ -327,7 +420,12 @@ class HardwareWindowV063(HardwareWindow):
                         except Exception as e:
                             self.events.put(("stage",f"Операция завершена, ошибка экспорта: {redact(e)}"))
                     return result
-                except StopRequested:
+                except StopRequested as error:
+                    try:
+                        path,report=run.archive(error,ROOT)
+                        self.events.put(("diagnostic_success",(path,report)))
+                    except Exception as exc:
+                        self.events.put(("stage",f"Ошибка архива остановки: {redact(exc)}"))
                     raise
                 except Exception as error:
                     try:
@@ -364,7 +462,7 @@ class HardwareWindowV063(HardwareWindow):
 
     def _new_owner(self):
         self.save_preferences()
-        return ProductionOwner(ipv4=str(IPv4Address(self.ip.text().strip())),stop=self.stop_event,selected_vendor=self.vendor_path)
+        return ProductionOwner(ipv4=str(IPv4Address(self.ip.text().strip())),stop=self.stop_event,selected_vendor=self.vendor_path,settings=self.selected_settings())
 
     def connect_stand(self):
         name=self.backend.currentData()
@@ -497,10 +595,14 @@ class HardwareWindowV063(HardwareWindow):
 
     def check_coordinates(self):
         from .spatial import run_spatial, archive_session
-        settings=self.settings
+        settings=self.selected_settings()
         def run(owner,request):
+            owner.apply(request.controls,request.options)
+            frame=owner.control_frame()
             report=run_spatial(owner,settings,request.controls,request.options,
                                lambda label:self.events.put(("stage",label)))
+            report["control_frame"]=frame
+            write_json(owner._out/"v8_acceptance.json",report)
             return report,owner._out
         def done(data):
             report,folder=data
@@ -511,7 +613,11 @@ class HardwareWindowV063(HardwareWindow):
             self.remember_folder(folder)
             self.details=report
             verdict=report.get("analysis",{}).get("status",report["state"])
-            self.message.setText(f"Проверка CFG: {verdict}. Архив: {archive.name}")
+            channels=report.get("control_frame",{}).get("channels",{})
+            passed=(verdict=="functional_match" and report.get("restored") and report.get("state")=="complete"
+                    and len(channels)==3 and all(c["bytes"]>0 and c["invalid"]==0 for c in channels.values()))
+            self.acceptance.setText("Успешно" if passed else "Не пройдена")
+            self.message.setText(f"Приемка: {'успешно' if passed else verdict}. Архив: {archive.name}")
         self._submit_direct_operation(run,done,apply=False,close_after=True)
 
     def capture_scientific_direct(self,stimulus):
@@ -728,8 +834,23 @@ class HardwareWindowV063(HardwareWindow):
         self.message.setText("Диагностика скопирована")
 
     def open_session_folder(self):
-        if self.last_folder and self.last_folder.is_dir():
-            QDesktopServices.openUrl(QUrl.fromLocalFile(str(self.last_folder.resolve())))
+        folder=getattr(self.owner,"_out",None) or self.campaign_path or self.last_folder
+        if folder and Path(folder).is_dir():
+            QDesktopServices.openUrl(QUrl.fromLocalFile(str(Path(folder).resolve())))
+
+    def clear_map_source(self):
+        self.map_source=None
+        self.maps_reuse.setChecked(False)
+        self.message.setText("Карты будут рассчитаны заново")
+
+    def open_monitor(self):
+        from run_calibration_campaign import launch_monitor
+        path=self.campaign_path or self.last_folder
+        if not path or not (Path(path)/"metadata"/"campaign.json").is_file():
+            path=QFileDialog.getExistingDirectory(self,"Выберите каталог кампании")
+        if path and (Path(path)/"metadata"/"campaign.json").is_file():
+            path=Path(path)
+            launch_monitor(path,path.parent.parent)
 
     def show_details(self):
         dialog=QDialog(self)
@@ -888,19 +1009,61 @@ class HardwareWindowV063(HardwareWindow):
         self.message.setText("Историческое сравнение LEGACY завершено. В v7.6c используются постоянные частоты DIRECT.")
 
     def pick_resume(self):
-        item=self.choose_campaign("Кампания v7.5c/v7.6c для продолжения")
-        if item:
-            folder,doc=item
-            cfg=doc.get("config",{})
-            if doc.get("software_version") not in ("v7.5c", "v7.6c") or not cfg.get("fixed_clock_profile"):
-                self.message.setText("Старый профиль несовместим. Начните новую кампанию v7.6c.")
-                return
-            self.resume_from=folder
-            self.mode.setCurrentIndex(self.mode.findData(doc["mode"]))
-            self.message.setText(f"Продолжение кампании {folder.name}")
+        item=self.choose_campaign("Кампания V8 для продолжения")
+        if not item: return
+        folder,doc=item
+        cfg=doc.get("config",{})
+        if doc.get("software_version")!="v8.1" or not cfg.get("version8"):
+            self.message.setText("Кампании прежних версий: продолжайте исходным релизом, V8 только для анализа.")
+            return
+        if self.owner is not None:
+            self.message.setText("Отключите текущий сеанс перед выбором кампании.")
+            return
+        if (cfg.get("exposure_s"),cfg.get("noise_exposure_s"))!=(self.settings.exposure_s,self.settings.noise_exposure_s):
+            self.message.setText("Экспозиции отличаются: восстановите настройки в calibration_campaign_config.py и перезапустите V8.")
+            return
+        self.resume_from=folder
+        self.mode.setCurrentIndex(self.mode.findData(doc["mode"]))
+        self.clock_profile.setCurrentIndex(0 if cfg.get("clock_sclk_mhz")==10 else 1)
+        self.scope_comps.setCurrentIndex(max(0,self.scope_comps.findData(tuple(cfg.get("comparators",SPECS)))))
+        self.scope_currents.setText(",".join(map(str,cfg.get("current_codes",(300,)))))
+        self.model_mode.setCurrentIndex(self.model_mode.findData(cfg.get("model_mode","replay")))
+        self.measurement_mode.setCurrentIndex(self.measurement_mode.findData(cfg.get("measurement_profile","adaptive")))
+        self.reference_policy.setCurrentIndex(self.reference_policy.findData(cfg.get("reference_policy","refresh")))
+        self.sample.setText(cfg.get("sample_id","unspecified"))
+        self.sample_chip.setText(cfg.get("chip_id",self.settings.chip_id))
+        self.sensor.setText(cfg.get("sensor_material","none"))
+        self.sensor_bias.setText("" if cfg.get("sensor_bias_v") is None else str(cfg["sensor_bias_v"]))
+        self.temperature.setText("" if cfg.get("temperature_c") is None else str(cfg["temperature_c"]))
+        self.maps_reuse.setChecked(bool(cfg.get("reuse_saved_maps",False)))
+        self.message.setText(f"Продолжение кампании {folder.name}. Настройки будут восстановлены при запуске.")
+        self.update()
+
+    def resume_preflight(self,settings,folder):
+        from EO_cfg import DEFAULT_FIELD_VALUES,DAC_code_DL
+        from pixel_matrix import PX_DEFAULT_FIELD_VALUES
+        doc=read_json(Path(folder)/"metadata"/"campaign.json",{})
+        if doc.get("software_version")!="v8.1":
+            raise ValueError("Продолжение кампании прежней версии запрещено")
+        saved=doc.get("config",{})
+        from dataclasses import asdict
+        now=asdict(settings)
+        fields=("version8","clock_sclk_mhz","clock_fclk_mhz","model_mode","comparators","current_codes","chip_id",
+                  "sample_id","sensor_material","sensor_bias_v","temperature_c","exposure_s","noise_exposure_s",
+                  "reference_policy","reuse_saved_maps","measurement_profile")
+        for field in fields:
+            v=now[field]
+            if isinstance(v,tuple): v=list(v)
+            if saved.get(field)!=v:
+                raise ValueError("Параметры продолжения отличаются: "+field)
+        hw=doc.get("hardware_profile") or {}
+        if hw and (hw.get("dac_code_dl")!=DAC_code_DL or hw.get("standard_fields")!=dict(DEFAULT_FIELD_VALUES)
+                   or hw.get("pixel_fields")!=dict(PX_DEFAULT_FIELD_VALUES)):
+            raise ValueError("Аналоговая/матричная конфигурация отличается от исходной кампании")
 
     def start(self):
         if self.backend.currentData()=="SIMULATION":
+            self.settings=self.selected_settings()
             super().start()
             return
         from calibration_campaign.campaign import execute
@@ -910,7 +1073,13 @@ class HardwareWindowV063(HardwareWindow):
         resume=self.resume_from
         direct=self.backend.currentData().startswith("DIRECT")
         exposure=self.request().controls.shutter_us/1e6 if direct else .010
-        settings=replace(self.settings,exposure_s=exposure,experimental_delta_tiles=False)
+        settings=replace(self.selected_settings(),exposure_s=exposure,experimental_delta_tiles=False)
+        if resume is not None:
+            try:
+                self.resume_preflight(settings,resume)
+            except ValueError as exc:
+                self.message.setText(str(exc))
+                return
         self.stop_event.clear()
         self.clear_error()
         self.campaign_path=None

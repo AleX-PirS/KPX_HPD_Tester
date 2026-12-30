@@ -1,0 +1,13 @@
+﻿scan,comparator,bias_code,first_shutters,second_shutters,paired_valid_samples,median_abs_count_delta,p95_normalized_difference,fraction_above_3_sigma,zero_disagreements,max_theoretical_saved_shutters,conclusion
+signal/D300/9aee2baa4913fd60/q0/all/sig,CMP_D,300,70,70,270,0.0,0.0,0.0,0,70,count_pair_audit_only
+signal/D300/9aee2baa4913fd60/q1/all/sig,CMP_D,300,57,57,212,0.0,0.0,0.0,0,57,count_pair_audit_only
+signal/D300/9aee2baa4913fd60/q2/all/sig,CMP_D,300,41,41,164,0.0,0.0,0.0,0,41,count_pair_audit_only
+signal/D300/9f5254775ab94946/q0/all/sig,CMP_D,300,70,70,270,0.0,0.0,0.0,0,70,count_pair_audit_only
+signal/D300/9f5254775ab94946/q1/all/sig,CMP_D,300,57,57,212,0.0,0.0,0.0,0,57,count_pair_audit_only
+signal/D300/9f5254775ab94946/q2/all/sig,CMP_D,300,41,41,164,0.0,0.0,0.0,0,41,count_pair_audit_only
+signal/D300/bc35ae5295279da0/q0/all/sig,CMP_D,300,70,70,265,0.0,0.0,0.0,0,70,count_pair_audit_only
+signal/D300/bc35ae5295279da0/q1/all/sig,CMP_D,300,57,57,204,0.0,0.0,0.0,0,57,count_pair_audit_only
+signal/D300/bc35ae5295279da0/q2/all/sig,CMP_D,300,41,41,164,0.0,0.0,0.0,0,41,count_pair_audit_only
+signal/D300/6df99ea963e7b67b/q0/all/sig,CMP_D,300,70,70,265,0.0,0.0,0.0,0,70,count_pair_audit_only
+signal/D300/6df99ea963e7b67b/q1/all/sig,CMP_D,300,57,57,204,0.0,0.0,0.0,0,57,count_pair_audit_only
+signal/D300/6df99ea963e7b67b/q2/all/sig,CMP_D,300,49,49,172,0.0,0.0,0.0,0,49,count_pair_audit_only

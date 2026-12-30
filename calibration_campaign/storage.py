@@ -24,8 +24,29 @@ def utc():
     return datetime.now(timezone.utc).isoformat(timespec="milliseconds")
 
 
+def _json_numpy(value):
+    if isinstance(value, np.generic):
+        return value.item()
+    if isinstance(value, np.ndarray):
+        return value.tolist()
+    raise TypeError(f"Object of type {type(value).__name__} is not JSON serializable")
+
+
 def canonical(value):
-    return json.dumps(value, ensure_ascii=False, sort_keys=True, separators=(",", ":"), allow_nan=False)
+    return json.dumps(value, ensure_ascii=False, sort_keys=True, separators=(",", ":"), allow_nan=False, default=_json_numpy)
+
+
+def _progress_safe(value):
+    # Advisory telemetry only: NaN/Inf means unavailable, not zero.
+    if isinstance(value, (np.generic,np.ndarray)):
+        return _progress_safe(_json_numpy(value))
+    if isinstance(value, float) and not np.isfinite(value):
+        return None
+    if isinstance(value,dict):
+        return {k:_progress_safe(v) for k,v in value.items()}
+    if isinstance(value,(list,tuple)):
+        return [_progress_safe(v) for v in value]
+    return value
 
 
 def digest(value):
@@ -77,10 +98,15 @@ def write_json(path, value):
                 pass
 
 
-def write_progress_json(path, value):
+def write_progress_json(path, value, *, advisory=False):
     """Progress is advisory; keep the last valid snapshot on a sharing conflict."""
     try:
-        write_json(path, value)
+        write_json(path, _progress_safe(value) if advisory else value)
+    except (TypeError,ValueError) as error:
+        if not advisory:
+            raise
+        print(f"Предупреждение: progress.json не обновлен: {error}",flush=True)
+        return False
     except OSError as error:
         if not _sharing_conflict(error):
             raise
@@ -88,6 +114,69 @@ def write_progress_json(path, value):
               "Измерения продолжаются; SQLite и контрольные точки обязательны.", flush=True)
         return False
     return True
+
+
+
+class ProgressPublisher:
+    """Latest-only asynchronous advisory telemetry. Never owns scientific storage."""
+    def __init__(self, path):
+        from threading import Condition, Thread
+        self.path = Path(path)
+        self._cv = Condition()
+        self._pending = None
+        self._closed = False
+        self._stats = dict(submitted=0, coalesced=0, written=0, failed=0,
+                           wall_s=0., last_error=None)
+        self._thread = Thread(target=self._serve, name="kpx-progress", daemon=True)
+        self._thread.start()
+
+    def publish(self, value):
+        from copy import deepcopy
+        snapshot = deepcopy(value)
+        with self._cv:
+            if self._closed:
+                return
+            self._stats["submitted"] += 1
+            if self._pending is not None:
+                self._stats["coalesced"] += 1
+            self._pending = snapshot
+            self._cv.notify()
+
+    def _serve(self):
+        while True:
+            with self._cv:
+                self._cv.wait_for(lambda: self._pending is not None or self._closed)
+                if self._pending is None:
+                    return
+                value, self._pending = self._pending, None
+            start = time.monotonic()
+            error = None
+            try:
+                written = write_progress_json(self.path, value, advisory=True)
+                if not written:
+                    error = "progress snapshot unavailable"
+            except Exception as exc:
+                # The primary database, stage checkpoints and disk checks are
+                # independent and remain synchronous. Telemetry cannot abort them.
+                written = False
+                error = str(exc)
+                print(f"Предупреждение: фоновая запись progress: {exc}", flush=True)
+            with self._cv:
+                self._stats["written" if written else "failed"] += 1
+                self._stats["wall_s"] += time.monotonic() - start
+                if error is not None:
+                    self._stats["last_error"] = error
+
+    def close(self):
+        # Drain the most recent snapshot; no stale writer is allowed into a later session.
+        with self._cv:
+            self._closed = True
+            self._cv.notify()
+        self._thread.join()
+
+    def metrics(self):
+        with self._cv:
+            return dict(self._stats)
 
 
 def read_json(path, default=None):

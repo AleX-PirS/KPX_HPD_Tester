@@ -10,10 +10,10 @@ import numpy as np
 from matplotlib.backends.backend_qtagg import FigureCanvasQTAgg
 from matplotlib.figure import Figure
 from PyQt6.QtCore import QRectF, Qt, QTimer
-from PyQt6.QtGui import QColor, QImage, QPainter, QPen
+from PyQt6.QtGui import QColor, QImage, QPainter, QPen, QLinearGradient
 from PyQt6.QtWidgets import (QCheckBox, QComboBox, QDoubleSpinBox, QFrame, QGridLayout,
     QHBoxLayout, QLabel, QMainWindow, QProgressBar, QPushButton, QScrollArea, QSizePolicy,
-    QTableWidget, QTableWidgetItem, QToolTip, QVBoxLayout, QWidget)
+    QTableWidget, QTableWidgetItem, QToolTip, QVBoxLayout, QWidget, QTabWidget)
 
 from .monitor_data import (LAYERS, MISSING, PIXEL_INDEX, Reader, campaign_list,
                            interpret, layer_label, since)
@@ -118,8 +118,9 @@ class Matrix(QWidget):
         finite = np.isfinite(values)
         if fixed and not refreeze:
             bound = self.bound
-        elif fixed and defined:
-            bound = defined
+        elif fixed and refreeze and finite.any():
+            lo,hi=float(values[finite].min()),float(values[finite].max())
+            bound=(lo,hi) if lo!=hi else (lo,lo+1.)
         elif finite.any():
             lo,hi = float(values[finite].min()),float(values[finite].max())
             bound = (lo,hi) if lo!=hi else (lo,lo+1.)
@@ -159,7 +160,7 @@ class Matrix(QWidget):
         painter.fillRect(self.rect_of_widget(),QColor(PANEL))
         height = max(32,self.height()-59)
         width = min(max(16,self.width()-90),height/2)
-        left = (self.width()-width)/2+8
+        left = max(28,(self.width()-width)/2-12)
         self.rect = QRectF(left,24,width,height)
         if self.raster is not None:
             painter.drawImage(self.rect,self.raster)
@@ -176,6 +177,26 @@ class Matrix(QWidget):
         units = getattr(self,"scale","N/A")
         painter.drawText(QRectF(5,self.height()-28,self.width()-10,27),
                          Qt.AlignmentFlag.AlignRight|Qt.TextFlag.TextWordWrap,units)
+        if self.layer not in ("state","automaton","origin","fit_status","response","saturation"):
+            from matplotlib import colormaps
+            cmap=colormaps["coolwarm" if self.layer=="error" else "viridis"]
+            bar=QRectF(left+width+9,24,12,height)
+            grad=QLinearGradient(bar.left(),bar.bottom(),bar.left(),bar.top())
+            for frac in np.linspace(0,1,16):
+                r,g,b,_=cmap(float(frac))
+                grad.setColorAt(float(frac),QColor.fromRgbF(r,g,b))
+            painter.fillRect(bar,grad)
+            for frac in (0.,.5,1.):
+                value=self.bound[0]+frac*(self.bound[1]-self.bound[0])
+                painter.setPen(QColor(TEXT))
+                painter.drawText(int(bar.right()+3),int(bar.bottom()-frac*height+4),display(value,1))
+        elif self.layer in ("state","response","saturation"):
+            palette=COLORS if self.layer=="state" else ("#2e4565","#49bfa3" if self.layer=="response" else "#f0ae4f")
+            for i,color in enumerate(palette):
+                yy=24+i*18
+                painter.fillRect(QRectF(left+width+9,yy,12,12),QColor(color))
+                painter.setPen(QColor(TEXT))
+                painter.drawText(int(left+width+24),int(yy+10),str(i))
         column,row = self.pixel
         painter.setPen(QPen(QColor("#ffffff"),1.4))
         painter.drawRect(QRectF(left+(column-16)*dx,24+row*dy,dx,dy))
@@ -258,8 +279,39 @@ class Graphs(FigureCanvasQTAgg):
             b.set_ylabel("Порог, мВ")
         for ax in self.axes:
             ax.legend(loc="best",facecolor=PANEL,edgecolor=BORDER,labelcolor=TEXT,fontsize=6)
+        self.zoom_saved={}
+        self.mpl_connect("scroll_event",self.preview_zoom)
+        self.mpl_connect("key_release_event",self.reset_zoom)
+        self.mpl_connect("figure_leave_event",self.reset_zoom)
+
+    def preview_zoom(self,event):
+        if event.inaxes is None or event.key not in ("control","ctrl","shift","ctrl+shift","control+shift"):
+            return
+        ax=event.inaxes
+        self.zoom_saved.setdefault(ax,(ax.get_xlim(),ax.get_ylim()))
+        scale=0.8 if event.step>0 else 1.25
+        if event.key in ("control","ctrl","ctrl+shift","control+shift") and event.xdata is not None:
+            lo,hi=ax.get_xlim(); x=event.xdata
+            ax.set_xlim(x+(lo-x)*scale,x+(hi-x)*scale)
+        if "shift" in event.key and event.ydata is not None:
+            lo,hi=ax.get_ylim(); y=event.ydata
+            if ax.get_yscale()=="log" and y>0 and lo>0:
+                ax.set_ylim(y*(lo/y)**scale,y*(hi/y)**scale)
+            elif ax.get_yscale()=="linear":
+                ax.set_ylim(y+(lo-y)*scale,y+(hi-y)*scale)
+        self.draw_idle()
+
+    def reset_zoom(self,event=None):
+        for ax,(x,y) in self.zoom_saved.items():
+            ax.set_xlim(x); ax.set_ylim(y)
+        self.zoom_saved.clear()
+        self.draw_idle()
 
     def draw_data(self, data, voltage_axis=False):
+        viewport={ax:(ax.get_xlim(),ax.get_ylim()) for ax in self.zoom_saved}
+        if hasattr(self,"zero_display"):
+            self.zero_display.remove()
+            del self.zero_display
         if self.overview:
             layers = data.get("layers",{})
             table = data.get("reference_table",{}).get("center")
@@ -308,7 +360,7 @@ class Graphs(FigureCanvasQTAgg):
                                 self.crossover.append(self.axes[0].axvline(val,ls="--" if k=="v50" else ":",
                                                                            color=YELLOW,alpha=.75,lw=.8))
             handles,labels=self.axes[0].get_legend_handles_labels()
-            keep=[i for i,h in enumerate(handles) if len(h.get_xdata())]
+            keep=[i for i,h in enumerate(handles) if hasattr(h,"get_xdata") and len(h.get_xdata())]
             self.axes[0].legend([handles[i] for i in keep],[labels[i] for i in keep],
                                 loc="best",facecolor=PANEL,edgecolor=BORDER,labelcolor=TEXT,fontsize=6)
             self.axes[0].set_xlabel("Порог по LUT, мВ" if voltage_axis else "Глобальный код G")
@@ -321,16 +373,29 @@ class Graphs(FigureCanvasQTAgg):
             num=curve.get("recommended",np.nan)
             y=curve.get("measured")
             self.lines[5].set_data([num],[y[int(num)]]) if np.isfinite(num) and y is not None else self.lines[5].set_data([],[])
+        # S-curves always use a logarithmic Y axis. Zero rows remain raw zero.
+        if not self.overview:
+            signal_curve=bool(data.get("scan",{}).get("signal") or data.get("scan",{}).get("role","").startswith(("signal","background")) or data.get("scan",{}).get("scurve_protocol"))
+            ax=self.axes[0]
+            ax.set_yscale("log" if signal_curve else "linear")
+            if signal_curve:
+                zero=np.isfinite(x)&(c==0)
+                self.zero_display=ax.scatter(x[zero],np.full(int(zero.sum()),.5),s=11,marker="v",color="#cad5e0",label="0 отсчетов (уровень 0,5)")
+                ax.set_ylabel("Счет, событий (лог.; ▽ = 0)")
         for ax in self.axes:
             ax.relim()
             ax.set_autoscalex_on(True)
             ax.autoscale_view()
-        if not self.overview and data.get("scan",{}).get("role","").startswith("signal"):
-            positive=np.isfinite(x)&(c>0)&((repeat>=0)|(repeat==-3))
-            if positive.any():
-                lo,hi=x[positive].min(),x[positive].max()
-                margin=max((hi-lo)*.15,1.)
-                self.axes[0].set_xlim(lo-margin,hi+margin)
+        if not self.overview and signal_curve:
+            self.axes[0].set_ylim(bottom=.4)
+            if len(x):
+                finite=x[np.isfinite(x)]
+                if len(finite):
+                    lo,hi=finite.min(),finite.max()
+                    self.axes[0].set_xlim(lo-.5,hi+.5)
+        for ax,(xx,yy) in viewport.items():
+            self.zoom_saved[ax]=(ax.get_xlim(),ax.get_ylim())
+            ax.set_xlim(xx); ax.set_ylim(yy)
         self.draw_idle()
 
 
@@ -369,7 +434,13 @@ class Monitor(QMainWindow):
     def build(self):
         scroller=QScrollArea()
         scroller.setWidgetResizable(True)
-        self.setCentralWidget(scroller)
+        tabs=QTabWidget()
+        tabs.addTab(scroller,"Мониторинг теста")
+        from .monitor_analysis_v8 import AnalysisPane
+        self.analysis_pane=AnalysisPane(lambda:self.selected)
+        tabs.addTab(self.analysis_pane,"Анализ и сравнение")
+        tabs.currentChanged.connect(lambda index:self.analysis_pane.reload() if index==1 else None)
+        self.setCentralWidget(tabs)
         body=QWidget()
         grid=QGridLayout(body)
         grid.setContentsMargins(13,11,13,11)
@@ -751,6 +822,8 @@ class Monitor(QMainWindow):
 
     def closeEvent(self,event):
         self.timer.stop()
+        self.analysis_pane.timer.stop()
+        self.analysis_pane.pool.shutdown(wait=False,cancel_futures=True)
         self.read_pool.shutdown(wait=False,cancel_futures=True)
         if self.calc_pool is not self.read_pool:
             self.calc_pool.shutdown(wait=False,cancel_futures=True)

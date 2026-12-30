@@ -28,7 +28,7 @@ from .settings import (BUDGETS, CURRENTS, FULL, ROOT, SCHEMA, SPECS, Limits, Set
                        full_plan, prepare, result_root, MEASUREMENT_PROTOCOL, RUNTIME_OPTIONS,
                        SOFTWARE_VERSION, SCIENTIFIC_METHOD, THRESHOLD_ESTIMATOR,
                        V04_NOISE_ESTIMATOR, V04_OPTIONS, V05_OPTIONS, HISTORICAL_BIAS_LSB)
-from .storage import References, Store, digest, fresh_id, lock, read_json, sha256, utc, write_json, write_progress_json
+from .storage import References, Store, digest, fresh_id, lock, read_json, sha256, utc, write_json, write_progress_json, ProgressPublisher
 from .strategies import (ABLATIONS, NEURAL, STAT_MODELS, Coordinate, Models, Query,
                          estimate_coordinate, trajectory)
 
@@ -77,6 +77,10 @@ def _physical_reference_spec(mode, settings, limits, prep, backend_kind, hashes=
                 source=backend_kind)
     if settings.fixed_clock_profile:
         result.update(exposure_s=settings.point_exposure_s(None,False), signal_exposure_s=settings.exposure_s, voltage_model=settings.voltage_model)
+    if settings.version8:
+        result.update(release="v8.1", sclk_mhz=settings.clock_sclk_mhz,
+                      sample_id=settings.sample_id,sensor_material=settings.sensor_material,
+                      sensor_bias_v=settings.sensor_bias_v,temperature_c=settings.temperature_c)
     if prep.get("hardware_signature"):
         result["hardware_profile"] = prep["hardware_signature"]
     return result
@@ -118,6 +122,9 @@ class Campaign:
         self.saved_before_session = store.db.execute("SELECT COUNT(*) FROM shots").fetchone()[0]
         self.reference_points = None
         self.reference_progress = None
+        self._last_progress_emit=0.
+        self._last_progress_name=None
+        self._progress_publisher=None
         self.reference_hashes = _lut_hashes(prep)
 
     @property
@@ -135,16 +142,17 @@ class Campaign:
                 return function(*args)
             return
         self.check_storage(self.store.path)
+        stage_start=time.monotonic()
         self.doc["stages"][name] = dict(status="running", utc=utc())
         self.save()
         print(f"[{self.path.name}] {name}",flush=True)
         try:
             result = function(*args)
         except BaseException as error:
-            self.doc["stages"][name] = dict(status="interrupted",utc=utc(),error=str(error))
+            self.doc["stages"][name] = dict(status="interrupted",utc=utc(),error=str(error),elapsed_s=time.monotonic()-stage_start)
             self.save()
             raise
-        self.doc["stages"][name] = dict(status="complete",utc=utc())
+        self.doc["stages"][name] = dict(status="complete",utc=utc(),elapsed_s=time.monotonic()-stage_start)
         self.save()
         return result
 
@@ -162,12 +170,13 @@ class Campaign:
             native_or_emulated_exposures_known=sum(db.exposures_known for db in databases),
             pixel_read_requests_known=sum(db.requested_pixel_reads for db in databases),
             complete_group_wall_s_including_commit=sum(db.wall_s for db in databases),
-            transport_sent=sum(db.commands_sent for db in databases) if self.backend.kind=="hardware" else None,
-            transport_responses=sum(db.responses for db in databases) if self.backend.kind=="hardware" else None,
-            transport_uncertain=sum(db.uncertain for db in databases) if self.backend.kind=="hardware" else None,
+            transport_sent=sum(db.commands_sent for db in databases) if self.backend.kind=="hardware" or self.backend.kind.startswith("baget_") else None,
+            transport_responses=sum(db.responses for db in databases) if self.backend.kind=="hardware" or self.backend.kind.startswith("baget_") else None,
+            transport_uncertain=sum(db.uncertain for db in databases) if self.backend.kind=="hardware" or self.backend.kind.startswith("baget_") else None,
             rejected_frames=sum(db.rejected for db in databases),
             sqlite_save_s=sum(db.save_s for db in databases),
-            pipeline=self.backend.metrics() if hasattr(self.backend,"metrics") else None))
+            pipeline=self.backend.metrics() if hasattr(self.backend,"metrics") else None,
+            progress_writer=self._progress_publisher.metrics() if self._progress_publisher is not None else None))
 
     def checkpoint(self,name):
         """Publish bounded work at major phase boundaries."""
@@ -202,6 +211,12 @@ class Campaign:
 
         self.check_storage(store.path)
         self.progress_stores[store.path] = store
+        if self.settings.version8:
+            now=time.monotonic()
+            if done!=total and self._last_progress_name==name and now-self._last_progress_emit<self.settings.gui_progress_update_s:
+                return
+            self._last_progress_name=name
+            self._last_progress_emit=now
         planned = self.doc.get("progress_stages",{})
         databases = tuple(self.progress_stores.values())
         failures = sum(db.failure_count() for db in databases)
@@ -235,7 +250,10 @@ class Campaign:
         rate = (total-done)/eta if eta>0 else None
         session_shots = sum(x.shots_saved for x in databases)
         campaign_eta = None
-        if (self.backend.kind == "hardware" and session_shots >= 32
+        if self.settings.version8:
+            from .v8_joint import estimate_remaining
+            campaign_eta=estimate_remaining(self.doc)
+        elif (self.backend.kind == "hardware" and session_shots >= 32
                 and (self.settings.mode in ("fast","verification","scurves")
                      or self.settings.reference_repeat_policy=="fixed")):
             expected_frames = PLANS[self.settings.mode][0]
@@ -255,7 +273,7 @@ class Campaign:
         print(f"{mode[0]}/{mode[1]} {name} G={code}, R={repeat}: сохранено "
               f"{done}/{total}, этапов {macro}/{planned.get('n_stages','?')}, "
               f"ошибок в учтенных базах {failures}, ETA скана {eta/60:.1f} мин",flush=True)
-        write_progress_json(self.path/"metadata"/"progress.json", dict(
+        snapshot=dict(
             phase=name, comparator=mode[0], bias_code=mode[1], global_code=code,
             repeat=repeat, committed=done, total=total, remaining=total-done, eta_s=eta,
             group_shots_per_s=rate, saved_stages=macro, planned_stages=planned.get("n_stages"),
@@ -268,13 +286,24 @@ class Campaign:
             pixel_samples_session=sum(x.samples_saved for x in databases),
             native_or_emulated_exposures_known=sum(x.exposures_known for x in databases),
             pixel_read_requests_known=sum(x.requested_pixel_reads for x in databases),
-            transport_sent_session=sum(x.commands_sent for x in databases) if self.backend.kind=="hardware" else None,
-            transport_responses_session=sum(x.responses for x in databases) if self.backend.kind=="hardware" else None,
-            transport_uncertain_session=sum(x.uncertain for x in databases) if self.backend.kind=="hardware" else None,
+            transport_sent_session=sum(x.commands_sent for x in databases) if self.backend.kind=="hardware" or self.backend.kind.startswith("baget_") else None,
+            transport_responses_session=sum(x.responses for x in databases) if self.backend.kind=="hardware" or self.backend.kind.startswith("baget_") else None,
+            transport_uncertain_session=sum(x.uncertain for x in databases) if self.backend.kind=="hardware" or self.backend.kind.startswith("baget_") else None,
             recent_frame_s=frame_s, reference_eta_s=reference_eta, campaign_eta_s=campaign_eta,
             reference=ref_progress, adaptive=scan.get("adaptive_progress"),
-            campaign_eta_condition="audit_scenario_and_session_frame_average_before_reference_reuse",
-            database_bytes=size, wal_bytes=wal, free_disk_bytes=used.free, rss_mib=rss_mib()))
+            campaign_eta_condition="observed_same_stage_types_only" if self.settings.version8 else "audit_scenario_and_session_frame_average_before_reference_reuse",
+            database_bytes=size, wal_bytes=wal, free_disk_bytes=used.free, rss_mib=rss_mib())
+        progress_path=self.path/"metadata"/"progress.json"
+        if self.settings.version8:
+            if self._progress_publisher is None:
+                self._progress_publisher=ProgressPublisher(progress_path)
+            self._progress_publisher.publish(snapshot)
+        else:
+            write_progress_json(progress_path,snapshot)
+
+    def close_progress(self):
+        if self._progress_publisher is not None:
+            self._progress_publisher.close()
 
     def mode_ref(self, mode):
         return _reference_spec(mode,self.settings,self.limits,self.prep,self.backend.kind,self.reference_hashes)
@@ -500,6 +529,8 @@ class Campaign:
         if saved:
             return saved[0]["nominal"]
         bias = self.settings.nominal_bias
+        if self.settings.version8 and bias not in self.settings.current_codes:
+            bias=self.settings.current_codes[0]
         meta,_ = self.pilot((comp,bias))
         typical = meta["typical_center"]
         nominal = None
@@ -710,7 +741,7 @@ class Campaign:
                                n_edge=edge, n_saturated=sat, population=n))
         ranked.sort(key=lambda r:(-r["hits_2"],r["missing"],r["rmse_mv"],r["n_edge"],
                                   r["n_saturated"],r["width_mv"],r["bias_code"]))
-        selection = ranked[0]["bias_code"] if ranked else self.settings.nominal_bias
+        selection = ranked[0]["bias_code"] if ranked else (self.settings.current_codes[0] if self.settings.version8 else self.settings.nominal_bias)
         self.store.put(f"selected_current/{comp}",dict(bias_code=selection, rows=ranked,
                        status="paid_fixed_target_pilot" if ranked else "no_eligible_pilot_nominal_only"))
         return selection
@@ -728,7 +759,8 @@ class Campaign:
         self.store_map(mode,"initial",self.base,nominal,nominal)
         anchor=f"shared_anchor/{slug}/live_NUM16"
         shared=None
-        if _adaptive_noise(self.settings) and any(not self.store.has_item(f"trace/{slug}/live/{m}") for m in methods):
+        statuses = {"replay":("offline",),"live":("live",),"both":("live","offline")}[self.settings.model_mode] if self.settings.version8 else ("live","offline")
+        if "live" in statuses and _adaptive_noise(self.settings) and any(not self.store.has_item(f"trace/{slug}/live/{m}") for m in methods):
             saved=self.store.get(anchor)
             if saved:
                 shared=saved[1]
@@ -739,19 +771,22 @@ class Campaign:
                                            shared_by=methods),**shared)
         with Store(self.refs.path_for(reference),read_only=True) as raw:
             replay = Replay(raw,self.prep,self.settings,self.limits)
-            for status in ("live","offline"):
+            for status in (tuple(x for x in statuses if x!="offline") if self.settings.version8 else statuses):
                 controls = (tuple(dict.fromkeys((*methods,*ABLATIONS)))
                             if status == "offline" and "stat_distance" in methods else methods)
                 for method in controls:
                     name = f"trace/{slug}/{status}/{method}"
+                    map_name = ("replay_"+method if self.settings.model_mode=="both" and status=="offline" else method)
+                    install = status=="live" or (self.settings.version8 and method in methods)
                     existing = self.store.get(name)
                     if existing:
-                        if status == "live" and not self.store.get(f"map/{slug}/{method}"):
-                            self.model_map(mode,method,nominal,existing[1])
+                        if install and not self.store.get(f"map/{slug}/{map_name}"):
+                            self.model_map(mode,map_name,nominal,existing[1],status)
                         continue
                     fields=("requested_samples","unavailable_samples","inferred_samples","skipped_samples",
                             "outside_samples","invalid_samples")
                     samples_before={name:getattr(replay,name) for name in fields}
+                    query_started=time.monotonic()
                     with Store(":memory:",volatile_frames=True) as temporary:
                         sc = (self.scanner if status == "live" else
                               Scanner(replay,temporary,self.prep,self.settings,self.limits))
@@ -759,6 +794,7 @@ class Campaign:
                                   shared_anchor=shared if status=="live" else None)
                         meta,data = trajectory(self.models,method,q,mode,nominal,coord,
                                                self.limits.tolerance_mv,stop=method not in ABLATIONS)
+                        meta["trajectory_wall_s"]=time.monotonic()-query_started
                         if status == "offline":
                             meta["simulated_exposures"] = temporary.db.execute(
                                 "SELECT COUNT(*) FROM shots").fetchone()[0]
@@ -772,13 +808,86 @@ class Campaign:
                             meta["shared_physical_NUM16"] = anchor
                     self.store.put(name,dict(meta,mode=mode,method=method,target=nominal,
                                              tolerance=self.limits.tolerance_mv,status=status),**data)
-                    if status == "live":
-                        self.model_map(mode,method,nominal,data)
+                    if install:
+                        self.model_map(mode,map_name,nominal,data,status)
 
-    def model_map(self,mode,method,nominal,data):
+        if self.settings.version8 and "offline" in statuses:
+            self.compare_replay_v8(mode,methods,reference,nominal,coord)
+
+    def compare_replay_v8(self,mode,methods,reference,nominal,coord):
+        """Independent oracle readers and temporary ledgers. Only this owning
+        thread publishes results to the campaign DB; no physical work in pool."""
+        from concurrent.futures import ThreadPoolExecutor,as_completed
+        from threading import local
+        slug=key(mode)
+        controls=tuple(dict.fromkeys((*methods,*ABLATIONS))) if "stat_distance" in methods else methods
+        ref_path=self.refs.path_for(reference)
+        worker_state=local()
+        stop=None
+        obj=self.backend
+        for _ in range(5):
+            if getattr(obj,"stop",None) is not None:
+                stop=obj.stop; break
+            if getattr(obj,"owner",None) is not None:
+                stop=getattr(obj.owner,"stop",None); break
+            nxt=getattr(obj,"backend",None)
+            if nxt is None or nxt is obj: break
+            obj=nxt
+        def calculate(method):
+            if not hasattr(worker_state,"models"):
+                worker_state.models=Models()
+            start=time.monotonic()
+            with Store(ref_path,read_only=True) as raw, Store(":memory:",volatile_frames=True) as temporary:
+                replay=Replay(raw,self.prep,self.settings,self.limits,stop=stop)
+                sc=Scanner(replay,temporary,self.prep,self.settings,self.limits)
+                q=Query(sc,mode,nominal,f"models/{slug}/offline/{method}",coord)
+                meta,data=trajectory(worker_state.models,method,q,mode,nominal,coord,
+                    self.limits.tolerance_mv,stop=method not in ABLATIONS)
+                fields=("requested_samples","unavailable_samples","inferred_samples","skipped_samples",
+                        "outside_samples","invalid_samples")
+                meta.update(simulated_exposures=temporary.db.execute("SELECT COUNT(*) FROM shots").fetchone()[0],
+                            virtual_requests=replay.request_frames,requested_pixel_samples=replay.requested_samples,
+                            unavailable_pixel_samples=replay.unavailable_samples,
+                            replay_observation_scope={k:getattr(replay,k) for k in fields},
+                            trajectory_wall_s=time.monotonic()-start,physical_shutter=False)
+                return meta,data
+        def publish(method,meta,data):
+            name=f"trace/{slug}/offline/{method}"
+            self.store.put(name,dict(meta,mode=mode,method=method,target=nominal,
+                 tolerance=self.limits.tolerance_mv,status="offline"),**data)
+            if method in methods:
+                map_name="replay_"+method if self.settings.model_mode=="both" else method
+                self.model_map(mode,map_name,nominal,data,"offline")
+        pending=[]
+        for method in controls:
+            name=f"trace/{slug}/offline/{method}"
+            existing=self.store.get(name)
+            if existing:
+                if method in methods:
+                    map_name="replay_"+method if self.settings.model_mode=="both" else method
+                    if not self.store.has_item(f"map/{slug}/{map_name}"):
+                        self.model_map(mode,map_name,nominal,existing[1],"offline")
+            else: pending.append(method)
+        if not pending: return
+        started=time.monotonic()
+        workers=min(self.settings.compute_workers,len(pending))
+        with ThreadPoolExecutor(max_workers=workers,thread_name_prefix="kpx-replay") as pool:
+            jobs={pool.submit(calculate,m):m for m in pending}
+            try:
+                for future in as_completed(jobs):
+                    md,data=future.result()
+                    publish(jobs[future],md,data)
+            except BaseException:
+                for future in jobs: future.cancel()
+                raise
+        self.store.put(f"replay_runtime/{slug}",dict(workers=workers,methods=len(pending),
+            wall_s=time.monotonic()-started,scope="this_execution_only"))
+
+    def model_map(self,mode,method,nominal,data,status="live"):
         if len(data["choices"]):
             self.store_map(mode,method,data["choices"][-1],nominal,nominal,
-                           effective_queries=int((data["paid"]>=0).sum()))
+                           effective_queries=int((data["paid"]>=0).sum()),
+                           calibration_origin="REPLAY" if status=="offline" else "LIVE")
 
     def maps(self, mode):
         return [self.store.get(x) for x in self.store.names(f"map/{key(mode)}/")]
@@ -954,20 +1063,40 @@ class Campaign:
 
     def execute(self, mode, currents, source=None):
         comp = self.settings.single_comparator
-        n_single = len(currents)
+        v8 = self.settings.version8
+        comps = self.settings.comparators if v8 else tuple(SPECS)
+        all_modes = tuple((c,i) for c in comps for i in currents) if v8 else FULL
+        one_modes = all_modes if v8 else full_plan(comp,currents)
+        n_single = len(one_modes)
+        selections = len(comps) if not v8 or len(currents)>1 else 0
         totals = {"fast":39,"full_single":n_single,"full_all":18,
                   "verification":n_single,"scurves":n_single,"semifull":None,
                   "allinclusive":93,"statistical":3*n_single,"neural":3*n_single}
+        if v8:
+            totals.update(fast=2*len(all_modes)+selections,full_all=len(all_modes),
+                          allinclusive=5*len(all_modes)+selections)
         self.doc["progress_stages"] = dict(n_stages=totals[mode])
+        if v8:
+            n=len(all_modes)
+            by_kind={
+                "fast":{"fast":n,"current_selection":selections,"verification":n},
+                "full_single":{"reference":n},"full_all":{"reference":n},
+                "statistical":{"reference":n,"models":n,"verification":n},
+                "neural":{"reference":n,"models":n,"verification":n},
+                "allinclusive":{"fast":n,"current_selection":selections,"reference":n,"models":n,"verification":n,"scurves":n},
+                "verification":{"verification":n},"scurves":{"scurves":n},
+                "semifull":{}}
+            self.doc["progress_stages"]["by_kind"]=by_kind[mode]
+            self.save()
         if mode in ("full_single","full_all"):
-            modes = full_plan(comp if mode == "full_single" else None,currents)
+            modes = all_modes if v8 else full_plan(comp if mode == "full_single" else None,currents)
             self.require(modes)
             for m in modes:
                 self.stage(f"reference/{key(m)}",self.full,m)
             self.checkpoint("reference")
             return
         if mode in ("verification","scurves"):
-            for m in full_plan(comp,currents):
+            for m in one_modes:
                 if self.doc["stages"].get(f"{mode}/{key(m)}",{}).get("status") == "complete":
                     continue
                 imported = self.import_maps(m,source)
@@ -979,32 +1108,36 @@ class Campaign:
                 raise FileNotFoundError("Нет карт выбранного компаратора. Сначала выполните fast или укажите кампанию с картами.")
             return
         if mode in ("fast","semifull","allinclusive"):
-            for m in FULL:
+            for m in all_modes:
                 self.stage(f"fast/{key(m)}",self.fast,m)
-            for c in SPECS:
-                self.stage(f"current_selection/{c}",self.optimal_current,c)
+            if selections:
+                for c in comps:
+                    self.stage(f"current_selection/{c}",self.optimal_current,c)
             self.doc["verification_mode"] = ("independent_step_one_v04" if not self.settings.legacy_protocol
                                               else "common_nominal_center_bounded_independent_repeats")
             self.checkpoint("fast_and_current_pilot")
             if mode == "fast":
-                for m in FULL:
+                for m in all_modes:
                     self.stage(f"verification/{key(m)}",self.verify,m)
                 return
         if mode == "semifull":
-            optimum = self.optimal_current(comp)
-            nominal_bias = self.settings.nominal_bias
+            comp = comps[0] if v8 else comp
+            optimum = currents[0] if v8 and len(currents)==1 else self.optimal_current(comp)
+            nominal_bias = self.settings.nominal_bias if self.settings.nominal_bias in currents else currents[0]
             modes = tuple(dict.fromkeys([(comp,nominal_bias),(comp,optimum)]))
             self.doc["semifull_reference_plan"] = dict(modes=modes, optimum=optimum,
                                                        deduplicated=optimum==nominal_bias)
             signal_keep = ("initial","maj_original","maj_auto","count2_reserve16",*STAT_MODELS,*NEURAL)
-            signal_modes = tuple(dict.fromkeys([*((c,self.optimal_current(c)) for c in SPECS),*modes]))
-            self.doc["progress_stages"] = dict(n_stages=39+2*len(modes)+len(signal_modes))
+            signal_modes = tuple(dict.fromkeys([*((c,currents[0] if v8 and len(currents)==1 else self.optimal_current(c)) for c in comps),*modes]))
+            self.doc["progress_stages"] = dict(n_stages=len(all_modes)*2+selections+2*len(modes)+len(signal_modes),by_kind={"fast":len(all_modes),"current_selection":selections,"reference":len(modes),"models":len(modes),"verification":len(all_modes),"scurves":len(signal_modes)})
         elif mode == "allinclusive":
-            modes, signal_modes = FULL,FULL
+            modes, signal_modes = all_modes,all_modes
             signal_keep = ("initial","maj_original","maj_auto","count2_reserve16",*STAT_MODELS,*NEURAL)
         else:
-            modes = full_plan(comp,currents)
+            modes = one_modes
             signal_modes,signal_keep = (),()
+        if v8 and self.settings.model_mode=="both":
+            signal_keep=(*signal_keep, *("replay_"+m for m in (*STAT_MODELS,*NEURAL))) if signal_keep else signal_keep
         self.doc["measurement_plan"] = dict(reference_modes=modes, signal_modes=signal_modes,
                                             signal_algorithms=signal_keep)
         self.save()
@@ -1017,7 +1150,7 @@ class Campaign:
             entry = self.store.get(f"reference/{key(m)}")[0]
             self.stage(f"models/{key(m)}",self.compare_models,m,methods,entry)
         self.checkpoint("models")
-        for m in FULL if mode in ("allinclusive","semifull") else modes:
+        for m in all_modes if mode in ("allinclusive","semifull") else modes:
             self.stage(f"verification/{key(m)}",self.verify,m)
         if signal_modes:
             self.checkpoint("verification")
@@ -1060,13 +1193,16 @@ def _config_signature(settings,limits,prep,kind,currents,*,historical=None):
     code = {p.relative_to(ROOT).as_posix():sha256(p)
             for p in (ROOT/"calibration_campaign").rglob("*.py")
             if not p.name.startswith("monitor")}
-    if settings.fixed_clock_profile:
+    if settings.fixed_clock_profile and not settings.version8:
         # The v7.6c persistence-only patch is compatible with v7.5c data.
         # Verify current bytes before using the explicitly sealed old hashes.
         from .release import verify_release
         verify_release(science_only=True, allow_user_profiles=True)
         compat = read_json(ROOT/"calibration_campaign"/"release_v06.json")["v75c_compatibility"]
         code.update(compat["campaign_code"])
+    if settings.version8:
+        from .release import verify_release
+        verify_release(science_only=True,allow_user_profiles=True)
     model_hash = v01["model_manifest_sha256"]
     manifest = (ROOT/"MODEL_MANIFEST.csv").read_bytes()
     normalized = manifest.replace(b"\r\n",b"\n").replace(b"\n",b"\r\n")
@@ -1098,7 +1234,7 @@ def _new_campaign(root,settings,limits,prep,kind,physical,signature):
     name = fresh_id()
     path = root/"campaigns"/name
     (path/"metadata").mkdir(parents=True)
-    doc = dict(id=name, schema=SCHEMA, software_version="v7.6c" if settings.fixed_clock_profile else SOFTWARE_VERSION,
+    doc = dict(id=name, schema=SCHEMA, release_schema="kpx-v8-campaign-1" if settings.version8 else "legacy", software_version="v8.1" if settings.version8 else "v7.6c" if settings.fixed_clock_profile else SOFTWARE_VERSION,
                measurement_protocol=MEASUREMENT_PROTOCOL if settings.legacy_protocol else
                    "kpx-v04" if settings.resume_v04 else "kpx-v05",
                threshold_estimator=V04_NOISE_ESTIMATOR if _adaptive_noise(settings) else THRESHOLD_ESTIMATOR,
@@ -1148,7 +1284,7 @@ def execute(mode, *, config=None, backend=None, limits=None, currents=CURRENTS,
     limits.validate()
     root = result_root(settings)
     if settings.fixed_clock_profile and backend is None and mode!="analysis":
-        raise ValueError("Use start_kpx_v76c.bat for fixed production measurements")
+        raise ValueError("Use start_kpx_v8.bat for fixed production measurements")
     if mode == "analysis":
         from .offline import analyze_saved
         campaigns = read_campaigns(root) if not source_path else []
@@ -1162,7 +1298,9 @@ def execute(mode, *, config=None, backend=None, limits=None, currents=CURRENTS,
         if selected.parent.name != "campaigns":
             raise ValueError("Для продолжения укажите каталог <RESULTS_DIR>/campaigns/<id>")
         root = selected.parent.parent
-    if mode in ("fast","full_all","semifull","allinclusive"):
+    if settings.version8:
+        currents=tuple(settings.current_codes)
+    elif mode in ("fast","full_all","semifull","allinclusive"):
         currents = CURRENTS
     if (limits != Limits() or tuple(currents)!=CURRENTS) and backend is None:
         raise ValueError("Сокращенные сетки доступны только программному backend")
@@ -1177,6 +1315,8 @@ def execute(mode, *, config=None, backend=None, limits=None, currents=CURRENTS,
             if original.get("source") != kind or original.get("mode") != mode:
                 raise ValueError("Для продолжения нужны исходный аппаратный источник и режим кампании")
             version = original.get("software_version") or "v01"
+            if settings.version8 and version!="v8.1":
+                raise ValueError("Кампании прежних версий доступны только для анализа. Продолжайте в исходном релизе.")
             if version in ("v01","v02","v03","v04","v05"):
                 historical = version
             if original.get("software_version") in (None,"v01","v02"):
@@ -1229,7 +1369,7 @@ def execute(mode, *, config=None, backend=None, limits=None, currents=CURRENTS,
                 raise FileNotFoundError("У прерванной кампании отсутствует исходная SQLite")
             if doc.get("software_version") is None:
                 doc["software_version"] = "v01"
-            doc["last_runner_version"] = "v7.6c" if settings.fixed_clock_profile else SOFTWARE_VERSION
+            doc["last_runner_version"] = "v8.1" if settings.version8 else "v7.6c" if settings.fixed_clock_profile else SOFTWARE_VERSION
             print(f"Продолжение {path.name}. Совместимых незавершенных кампаний: {len(resumed)}",flush=True)
         else:
             path,doc = _new_campaign(root,settings,limits,prepared,kind,physical,signature)
@@ -1237,11 +1377,11 @@ def execute(mode, *, config=None, backend=None, limits=None, currents=CURRENTS,
         if mode in ("verification","scurves"):
             previous = [p for p,d in found if d["physical_signature"]==physical and p!=path
                         and (settings.campaign_id is None or p.name==settings.campaign_id)]
-            for p in previous:
+            for p in previous if not settings.version8 or settings.reuse_saved_maps else []:
                 if not (p/"raw"/"campaign.sqlite").is_file():
                     continue
                 with Store(p/"raw"/"campaign.sqlite",read_only=True) as db:
-                    has_maps = any(db.names(f"map/{key(m)}/") for m in full_plan(settings.single_comparator,currents))
+                    has_maps = any(db.names(f"map/{key(m)}/") for m in (tuple((c,i) for c in settings.comparators for i in currents) if settings.version8 else full_plan(settings.single_comparator,currents)))
                 if has_maps:
                     source = p
                     break
@@ -1286,7 +1426,7 @@ def execute(mode, *, config=None, backend=None, limits=None, currents=CURRENTS,
                     target_comp = None if mode in ("full_all","allinclusive") else settings.single_comparator
                     if settings.reference_policy in ("reuse","require"):
                         hashes = _lut_hashes(prepared)
-                        missing = [key(m) for m in full_plan(target_comp,currents)
+                        missing = [key(m) for m in (tuple((c,i) for c in settings.comparators for i in currents) if settings.version8 else full_plan(target_comp,currents))
                                    if not refs.lookup(_reference_spec(m,settings,limits,prepared,kind,hashes))]
                         if missing and settings.reference_policy == "require":
                             raise FileNotFoundError("Нет завершенных совместимых эталонов: "
@@ -1306,6 +1446,7 @@ def execute(mode, *, config=None, backend=None, limits=None, currents=CURRENTS,
                         try:
                             c.execute(mode,currents,source)
                         finally:
+                            c.close_progress()
                             with suppress(OSError):
                                 c.save_session_resources()
             except BaseException as error:

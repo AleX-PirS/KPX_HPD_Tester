@@ -30,8 +30,19 @@ NOISE_US = 2000
 SIGNAL_US = 10000
 
 
-def controls():
-    return Controls(0, EO_cfg.DAC_code_DL, SIGNAL_US)
+def production_options(settings=None):
+    if settings is None or not settings.version8:
+        return STANDARD_COMPAT, STANDARD_FAST
+    settings.validate()
+    s,f=settings.clock_sclk_mhz,settings.clock_fclk_mhz
+    clocks=ClockPlan(configure=f,exposure=f,readout=f,standby=f,
+                     sclk=SpiClocks(s,s,s),registers=f)
+    from dataclasses import replace
+    return replace(STANDARD_COMPAT,clocks=clocks),replace(STANDARD_FAST,clocks=clocks)
+
+
+def controls(settings=None):
+    return Controls(0, EO_cfg.DAC_code_DL, settings.exposure_us if settings is not None else SIGNAL_US)
 
 
 def working_matrix():
@@ -54,15 +65,18 @@ def standard_kipix(live):
 
 
 class ProductionLink(QuickLink):
-    probe_sclk=FIXED_CLOCKS.sclk
+    @property
+    def probe_sclk(self):
+        return self.plan.clocks.sclk
     standard_image=None
 
     def _permits(self,packet):
         # Read-only identification at the same SCLK as the production session.
         if not self.write_permitted and packet.startswith(b'SPI READ '):
-            if not packet.endswith(b'FRQ 5 MHz\r\n'):
+            suffix=f'FRQ {self.probe_sclk.registers} MHz\r\n'.encode()
+            if not packet.endswith(suffix):
                 return False
-            return super()._permits(packet[:-7]+b'1 MHz\r\n')
+            return super()._permits(packet[:-len(suffix)]+b'FRQ 1 MHz\r\n')
         # Only the exact bytes of the freshly prepared, documented EO image
         # are admitted for initialisation. Normal scientific writes still use
         # the previous restricted DAC/NUM rules.
@@ -70,7 +84,7 @@ class ProductionLink(QuickLink):
             address,value=self.kipix_transaction
             offset=address-KIPIX.address
             if 0<=offset<KIPIX.size:
-                expected=f'SPI WRITE CMD 18 ADDR {address} SIZE 1 FRQ 5 MHz\r\n'.encode()+bytes((value,))
+                expected=f'SPI WRITE CMD 18 ADDR {address} SIZE 1 FRQ {self.plan.clocks.sclk.registers} MHz\r\n'.encode()+bytes((value,))
                 if packet==expected:
                     return self.last_icr in (0x01550000,0x01550200) and value==self.standard_image[offset]
         return super()._permits(packet)
@@ -80,19 +94,19 @@ class ProductionEngine(QuickEngine):
     production_profile=True
 
     def switch_options(self,plan):
-        if plan.clocks!=FIXED_CLOCKS or plan.group_i2c:
-            raise SafetyError('v7.5c: SCLK/FCLK fixed at 5/25 MHz')
+        if plan.clocks!=self.link.plan.clocks or plan.group_i2c:
+            raise SafetyError('SCLK/FCLK cannot change within a physical session')
         return super().switch_options(plan)
 
     def _set_frequency(self,mhz,*,require_write=False):
-        if mhz!=25:
+        if mhz!=self.link.plan.clocks.configure:
             raise SafetyError('v7.5c: frequency switching is disabled')
         # Set the bank once even in COMPAT, do not reprogram an unchanged bank.
         return super()._set_frequency(mhz,require_write=False)
 
     def authorize_exposure(self,duration_us):
-        if duration_us not in (NOISE_US,SIGNAL_US):
-            raise SafetyError('v7.5c supports 2 ms noise and 10 ms signal/background')
+        if duration_us not in getattr(self.link,"production_exposures",(NOISE_US,SIGNAL_US)):
+            raise SafetyError('Exposure not in the authorized session profile')
         return super().authorize_exposure(duration_us)
 
     def initialize_eo(self):
@@ -130,11 +144,16 @@ class ProductionOwner(QuickOwner):
     user_profiles_editable=True
     initial_plan=STANDARD_COMPAT
 
-    def __init__(self,*,ipv4,stop=None,logs=None,leases=None,selected_vendor=None,clock=None):
+    def __init__(self,*,ipv4,stop=None,logs=None,leases=None,selected_vendor=None,clock=None,settings=None):
         import time
+        self.settings=settings
+        self.initial_plan,self.fast_plan=production_options(settings)
+        self.signal_us=settings.exposure_us if settings is not None else SIGNAL_US
+        self.noise_us=settings.noise_exposure_us if settings is not None else NOISE_US
+        self.version="v8.1" if settings is not None and settings.version8 else "v7.6c"
         super().__init__(ipv4=ipv4,working=working_matrix(),stop=stop,logs=logs,leases=leases,
                          selected_vendor=selected_vendor,clock=clock or time,enable_stock_cfg=True)
-        self._options=STANDARD_FAST
+        self._options=self.fast_plan
 
     def _start_writes(self,link,profiler,journal):
         if self._engine is not None:
@@ -156,6 +175,7 @@ class ProductionOwner(QuickOwner):
         write_json(self._marker,dict(schema=UNCERTAIN,profile=self._stock,pins=pins,
             state='standard_initialization_in_progress',started=utc(),evidence_dir=str(self._out)))
         self._tracked=True
+        link.production_exposures=(self.noise_us,self.signal_us)
         link.dcr=self._stock_dcr
         link.matrix_policy=pixel_policy(self._grants)
         link.write_permitted=True
@@ -167,20 +187,20 @@ class ProductionOwner(QuickOwner):
         engine.connect()
         engine.expected_kipix=kipix
         self._engine=engine
-        engine._set_frequency(25)
+        engine._set_frequency(self.initial_plan.clocks.configure)
         self._standardize(engine)
         return engine
 
     def _standardize(self,engine):
-        engine.switch_options(STANDARD_COMPAT)
-        engine._set_frequency(25)
+        engine.switch_options(self.initial_plan)
+        engine._set_frequency(self.initial_plan.clocks.configure)
         engine.set_manual_polarity(0)
         engine.staged=engine.snapshot
         engine.set_manual_dl(EO_cfg.DAC_code_DL)
         engine.initialize_eo()
         # Reinitialise standard image if necessary, not the former GUI CFG.
         engine.commit()
-        engine.authorize_exposure(SIGNAL_US)
+        engine.authorize_exposure(self.signal_us)
         engine._manual_idle()
         live,kipix=live_read(engine.link,engine.profiler)
         status=require_working_idle(live)
@@ -190,11 +210,11 @@ class ProductionOwner(QuickOwner):
             raise SafetyError('Standard initialization not verified')
         self._standard_kipix=kipix
         self._standard_dcr=engine.dcr
-        write_json(self._out/'standard_profile.json',dict(version='v7.5c',
+        write_json(self._out/'standard_profile.json',dict(version=self.version,
             user_profile_sha256={name:sha256((Path(__file__).resolve().parents[1]/name).read_bytes()).hexdigest() for name in ("EO_cfg.py","pixel_matrix.py")},
             eo_fields=dict(EO_cfg.DEFAULT_FIELD_VALUES),pixel_fields=dict(PX_DEFAULT_FIELD_VALUES),
-            dac_code_dl=EO_cfg.DAC_code_DL,noise_us=NOISE_US,signal_us=SIGNAL_US,
-            clocks=asdict(FIXED_CLOCKS),matrix=engine.snapshot.document(),live=live,
+            dac_code_dl=EO_cfg.DAC_code_DL,noise_us=self.noise_us,signal_us=self.signal_us,
+            clocks=asdict(self.initial_plan.clocks),matrix=engine.snapshot.document(),live=live,
             kipix_hex=kipix.hex(),matrix_readback=False,server_memory_fix_verified=False))
 
     def _restore_measurement(self,engine):
@@ -211,7 +231,7 @@ class ProductionOwner(QuickOwner):
 
     def apply(self,requested,options=None):
         options=options or self._options
-        if requested!=controls() or options not in (STANDARD_COMPAT,STANDARD_FAST):
+        if requested!=controls(self.settings) or options not in (self.initial_plan,self.fast_plan):
             raise SafetyError('Use the fixed v7.5c standard; edit EO_cfg for standard DL')
         with self._manual():
             def apply_on_thread(engine):
@@ -220,10 +240,10 @@ class ProductionOwner(QuickOwner):
                 else:
                     self._standardize(engine)
                 engine.switch_options(options)
-                return dict(backend=options.mode,kpx='v7.5c',driver='MGPD_DIRECT_v7.5c',
-                    chip_id='C0FFEE02',server=engine.server.build,shutter_us=SIGNAL_US,
-                    noise_shutter_us=NOISE_US,pol=0,dac_code_dl=EO_cfg.DAC_code_DL,
-                    clocks=asdict(FIXED_CLOCKS),fclk_measured_mhz=None,
+                return dict(backend=options.mode,kpx=self.version,driver='MGPD_DIRECT_'+self.version,
+                    chip_id='C0FFEE02',server=engine.server.build,shutter_us=self.signal_us,
+                    noise_shutter_us=self.noise_us,pol=0,dac_code_dl=EO_cfg.DAC_code_DL,
+                    clocks=asdict(self.initial_plan.clocks),fclk_measured_mhz=None,
                     config_sha256=dict(matrix=engine.snapshot.digest,
                         kipix=sha256(engine.expected_kipix).hexdigest(),dcr=sha256(engine.dcr).hexdigest(),contract=self._contract),
                     exposure_source='baget_v200_timed_shutter_command_split_noise_signal',
@@ -239,7 +259,9 @@ class ProductionOwner(QuickOwner):
     def failure_details(self,error,phase):
         report=super().failure_details(error,phase)
         report["next_action"]="Закройте сеанс. При новом подключении будет проверен физический FSM. Стандартная инициализация разрешена только при штатном idle; при нештатном состоянии выясните причину, не принуждайте запись."
-        if isinstance(error, sqlite3.Error) or (isinstance(error, OSError) and error.filename):
+        import traceback
+        storage_trace=any("calibration_campaign/storage.py" in f.filename.replace("\\","/") for f in traceback.extract_tb(error.__traceback__))
+        if isinstance(error, sqlite3.Error) or (isinstance(error, OSError) and error.filename) or (storage_trace and isinstance(error,(TypeError,ValueError))):
             report.update(operation="campaign_storage", error_category="storage",
                 expected="Успешное сохранение данных на диске (последний обмен ПЛК приведен только для контекста)",
                 next_action="Проверьте доступ к файлам, свободное место и закройте сеанс. "
@@ -255,7 +277,7 @@ class ProductionOwner(QuickOwner):
                 raise SafetyError('Apply standard first')
             def capture(engine):
                 engine.point='manual_background'
-                frame=engine.acquire(duration_us=SIGNAL_US,stimulus=False)
+                frame=engine.acquire(duration_us=self.signal_us,stimulus=False)
                 self._completed_frames+=1
                 return dict(attempt_id=frame.metadata['attempt_id'],channels=brief(frame,PIXELS),waiting_after_frame=True)
             return self._call(capture)

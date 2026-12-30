@@ -294,8 +294,14 @@ def build_figures(path,doc,tables):
         z=sig[sig.comparator.eq(j.comparator)&sig.bias_code.eq(j.bias_code)&sig.map_key.eq(j.map_key)]
         for amp,g in z.groupby("amplitude_mv"):
             g=g.sort_values("voltage_mv")
-            draw=a.plot(g.voltage_mv,g.signal_count,".-",label=f"{amp:.1f} мВ")[0]
-            a.plot(g.voltage_mv,g.background_count,":",color=draw.get_color())
+            draw=a.plot(g.voltage_mv,g.signal_count.where(g.signal_count>0),".-",label=f"{amp:.1f} мВ")[0]
+            a.plot(g.voltage_mv,g.background_count.where(g.background_count>0),":",color=draw.get_color())
+            for col in ("signal_count","background_count"):
+                zero=g[col].eq(0)
+                a.scatter(g.voltage_mv[zero],np.full(int(zero.sum()),.5),marker="v",s=9,color=draw.get_color())
+        a.set_yscale("log",nonpositive="mask")
+        a.set_ylim(bottom=.4)
+        a.text(.02,.02,"▽ = 0 отсчетов",transform=a.transAxes,fontsize=8)
         a.set(xlabel="Глобальный порог, мВ",ylabel="Счет",title="Тестовый сигнал и фон")
         a.legend(fontsize=8)
         if not sc.empty and sc.v50_mv.notna().any():

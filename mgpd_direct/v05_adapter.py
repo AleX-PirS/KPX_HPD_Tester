@@ -63,7 +63,7 @@ class _DirectNative(MGPDMeasurementBackend):
 
     def initialize_standard_configuration(self, pixels, *, fclk_mhz, measurement_fclk_mhz,
                                           eo_overrides):
-        if (fclk_mhz, measurement_fclk_mhz) != ((25,25) if getattr(self.client.engine,"production_profile",False) else (100,5)):
+        if (fclk_mhz, measurement_fclk_mhz) != ((self.client.engine.plan.clocks.configure,)*2 if getattr(self.client.engine,"production_profile",False) else (100,5)):
             raise SafetyError('v05 FCLK profile mismatch')
         self.validate_pixels(pixels)
         if set(eo_overrides) != {'DAC_CMP_VB5', 'DAC_CMP_BIAS_LSB', 'DAC_CMP_BIAS_LSB_TR'}:
@@ -107,7 +107,7 @@ class DirectAdapter(Stand):
         if (settings.exposure_us, pwm.frequency_khz, pwm.high_time_ns) != (
                 getattr(engine.transport, 'authorized_exposure_us', 10000), 100, 5000):
             raise SafetyError('v05 exposure or PWM differs from the r01 profile')
-        if (limits.vb5, limits.bias_tr, limits.gain, config.main_fclk_mhz, config.measurement_fclk_mhz) != ((700,3,4,25,25) if getattr(engine,"production_profile",False) else (700,3,4,100,5)):
+        if (limits.vb5, limits.bias_tr, limits.gain, config.main_fclk_mhz, config.measurement_fclk_mhz) != ((700,3,4,engine.plan.clocks.configure,engine.plan.clocks.configure) if getattr(engine,"production_profile",False) else (700,3,4,100,5)):
             raise SafetyError('v05 physical profile differs from r01')
         if engine.state is SessionState.DISCONNECTED:
             engine.connect()

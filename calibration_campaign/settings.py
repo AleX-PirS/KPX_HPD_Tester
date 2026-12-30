@@ -47,6 +47,17 @@ V05_OPTIONS = ("scurve_protocol","scurve_detail_strategy","scurve_fine_margin_co
 
 @dataclass(frozen=True)
 class Settings:
+    version8: bool = False
+    clock_sclk_mhz: int = 5
+    clock_fclk_mhz: int = 25
+    model_mode: str = "both"
+    comparators: tuple = ()
+    current_codes: tuple = ()
+    reuse_saved_maps: bool = False
+    sample_id: str = "unspecified"
+    sensor_material: str = "none"
+    sensor_bias_v: float | None = None
+    temperature_c: float | None = None
     mode: str = "semifull"
     single_comparator: str = "CMP_D"
     reference_policy: str = "reuse"
@@ -150,10 +161,30 @@ class Settings:
     def from_user(cls):
         import calibration_campaign_config as user
         values = {f.name: getattr(user, f.name.upper(), f.default) for f in fields(cls)}
-        values["scurve_amplitudes_mv"] = tuple(values["scurve_amplitudes_mv"])
+        for name in ("scurve_amplitudes_mv","comparators","current_codes"):
+            values[name] = tuple(values[name])
         return cls(**values)
 
     def validate(self):
+        if self.version8:
+            if (self.clock_sclk_mhz,self.clock_fclk_mhz) not in ((5,25),(10,50)):
+                raise ValueError("Разрешены только 10/50 и 5/25 МГц")
+            if self.model_mode not in ("replay","live","both"):
+                raise ValueError("MODEL_MODE: replay, live или both")
+            if (not self.comparators or not set(self.comparators)<=set(SPECS) or
+                len(set(self.comparators))!=len(self.comparators)):
+                raise ValueError("Выберите неповторяющиеся CMP_B/C/D")
+            if (not self.current_codes or not set(self.current_codes)<=set(CURRENTS) or
+                len(set(self.current_codes))!=len(self.current_codes)):
+                raise ValueError("Выберите коды тока из 100,200,300,400,500,600")
+            if any(not isinstance(x,str) or not x.strip() for x in (self.sample_id,self.sensor_material)):
+                raise ValueError("Требуются идентификатор образца и описание сенсора")
+            if any(x is not None and not math.isfinite(x) for x in (self.sensor_bias_v,self.temperature_c)):
+                raise ValueError("Некорректные данные образца")
+            if self.fixed_clock_profile and any(n%10 or not 10<=n<=655340 for n in (self.exposure_us,self.noise_exposure_us)):
+                raise ValueError("Длительности SHUTTER: 10..655340 мкс с шагом 10")
+            if self.legacy_protocol or self.resume_v04:
+                raise ValueError("V8 не продолжает кампании прежних версий")
         if any(type(n) is not int or n < 0 for n in (self.preview_every, self.min_free_mib)):
             raise ValueError("PREVIEW_EVERY и MIN_FREE_MIB должны быть целыми и неотрицательными")
         if (any(type(n) is not int for n in (self.reference_global_code_min,self.reference_global_code_max,
@@ -188,7 +219,7 @@ class Settings:
             raise ValueError("Invalid noise exposure")
         if self.voltage_model not in ("raw_lut", "local_linear_21"):
             raise ValueError("Unknown voltage model")
-        if self.fixed_clock_profile and (self.exposure_us,self.noise_exposure_us)!=(10000,2000):
+        if self.fixed_clock_profile and not self.version8 and (self.exposure_us,self.noise_exposure_us)!=(10000,2000):
             raise ValueError("Production requires 10 ms signal and 2 ms noise")
         if type(self.nominal_bias_lsb) is not int or self.nominal_bias_lsb not in CURRENTS:
             raise ValueError("Номинальный DAC_CMP_BIAS_LSB должен входить в набор исследуемых кодов")
@@ -292,7 +323,7 @@ def prepare(settings, limits):
     prior_config = replace(ComparisonConfig(), shutter_s=settings.exposure_s,
                            ref_steps_v=tuple(q / 1000 for q in settings.scurve_amplitudes_mv))
     if settings.fixed_clock_profile:
-        prior_config=replace(prior_config,main_fclk_mhz=25,measurement_fclk_mhz=25)
+        prior_config=replace(prior_config,main_fclk_mhz=settings.clock_fclk_mhz,measurement_fclk_mhz=settings.clock_fclk_mhz)
     native = preflight(prior_config, ROOT)
     voltage = {}
     voltage_source = {}

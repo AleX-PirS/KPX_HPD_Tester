@@ -22,7 +22,7 @@ SINGLE_COMPARATOR = "CMP_D"
 #   Предыдущий эталон остается актуальным до проверки и публикации нового.
 # require: брать только совместимые завершенные эталоны. Недостающие
 #   режимы перечисляются в сообщении, полный скан для них не запускается.
-REFERENCE_POLICY = "reuse"
+REFERENCE_POLICY = "refresh"
 
 # Продолжать последний незавершенный запуск с той же конфигурацией.
 # При False запуск получает новый каталог. Эталоны учитываются по своей политике.
@@ -139,3 +139,16 @@ SCURVE_INDIVIDUAL_PIXEL_COMPLETION = True
 # Вычисления над уже подтвержденными данными и отдельный владелец УПО.
 ENABLE_PIPELINE = True
 COMPUTE_WORKERS = 4
+
+# V8: стандартный состав, экспериментальные условия и режим методов.
+VERSION8 = True
+CLOCK_SCLK_MHZ = 10
+CLOCK_FCLK_MHZ = 50
+MODEL_MODE = "replay"
+COMPARATORS = ("CMP_B", "CMP_C", "CMP_D")
+CURRENT_CODES = (300,)
+REUSE_SAVED_MAPS = False
+SAMPLE_ID = "unspecified"
+SENSOR_MATERIAL = "none"
+SENSOR_BIAS_V = None
+TEMPERATURE_C = None
