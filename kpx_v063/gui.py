@@ -121,7 +121,7 @@ class HardwareWindowV063(HardwareWindow):
             self.scope_comps.addItem(", ".join(subset),subset)
         self.scope_comps.setCurrentIndex(max(0,self.scope_comps.findData(self.settings.comparators)))
         self.scope_currents=QLineEdit(",".join(map(str,self.settings.current_codes)))
-        self.scope_currents.setToolTip("Коды тока через запятую: 100,200,300,400,500,600. Один код для фиксированного тока.")
+        self.scope_currents.setToolTip("Целые коды тока 100..600 через запятую, например 150,250,350. Один код для фиксированного тока. Для промежуточных кодов параметры моделей интерполируются.")
         self.model_mode=QComboBox()
         for name,value in (("REPLAY: эмуляция по первичным данным","replay"),("LIVE: прямые измерения","live"),("BOTH: оба режима","both")):
             self.model_mode.addItem(name,value)
@@ -1013,7 +1013,7 @@ class HardwareWindowV063(HardwareWindow):
         if not item: return
         folder,doc=item
         cfg=doc.get("config",{})
-        if doc.get("software_version")!="v8.1" or not cfg.get("version8"):
+        if doc.get("software_version")!="v8.2" or not cfg.get("version8"):
             self.message.setText("Кампании прежних версий: продолжайте исходным релизом, V8 только для анализа.")
             return
         if self.owner is not None:
@@ -1043,7 +1043,7 @@ class HardwareWindowV063(HardwareWindow):
         from EO_cfg import DEFAULT_FIELD_VALUES,DAC_code_DL
         from pixel_matrix import PX_DEFAULT_FIELD_VALUES
         doc=read_json(Path(folder)/"metadata"/"campaign.json",{})
-        if doc.get("software_version")!="v8.1":
+        if doc.get("software_version")!="v8.2":
             raise ValueError("Продолжение кампании прежней версии запрещено")
         saved=doc.get("config",{})
         from dataclasses import asdict

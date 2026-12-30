@@ -14,7 +14,7 @@ from mgpd_direct.kpx import Controls
 from mgpd_direct.matrix import MatrixSnapshot
 from mgpd_direct.protocol import SafetyError, Opcode, SpiClocks
 from mgpd_direct.registers import KIPIX, KIPIX_ENABLE, dac_fields
-from mgpd_direct.sequence_plan import ClockPlan, RunOptions
+from mgpd_direct.sequence_plan import BIAS, ClockPlan, RunOptions
 from mgpd_direct.adaptive import pixel_policy
 from mgpd_direct.acceptance import _pins_idle, _check_stable_pins
 from .session import (QuickOwner, QuickEngine, QuickLink, WorkingMatrix, live_read,
@@ -150,9 +150,13 @@ class ProductionOwner(QuickOwner):
         self.initial_plan,self.fast_plan=production_options(settings)
         self.signal_us=settings.exposure_us if settings is not None else SIGNAL_US
         self.noise_us=settings.noise_exposure_us if settings is not None else NOISE_US
-        self.version="v8.1" if settings is not None and settings.version8 else "v7.6c"
+        self.version="v8.2" if settings is not None and settings.version8 else "v7.6c"
         super().__init__(ipv4=ipv4,working=working_matrix(),stop=stop,logs=logs,leases=leases,
                          selected_vendor=selected_vendor,clock=clock or time,enable_stock_cfg=True)
+        if settings is not None and settings.version8:
+            settings.validate()
+            # Capability is restricted to the explicitly selected current codes.
+            self._grants[f"dac:{BIAS}"]=tuple(settings.current_codes)
         self._options=self.fast_plan
 
     def _start_writes(self,link,profiler,journal):

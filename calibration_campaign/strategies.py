@@ -1,13 +1,14 @@
 """Pay-per-query calibration, exact v09 inference and physical ablations."""
 
-from dataclasses import dataclass
+from copy import copy
+from dataclasses import dataclass, fields, replace
 from pathlib import Path
 import csv
 import time
 
 import numpy as np
 
-from .frozen.core import CAP, DESIGN, Posterior, distance, empty, incumbent, nn_forecast
+from .frozen.core import CAP, DESIGN, DIM, Posterior, distance, empty, incumbent, nn_forecast
 from .frozen.heads import Forecast
 from .frozen.models import Priors
 from .frozen.networks import Network
@@ -15,7 +16,7 @@ from .frozen.policy import gaussian_metrics
 from .frozen.ranking import MLP, WIDTH, no_context, proposals
 from .frozen.weight_model import Validity
 from .scans import FEATURES, noise_features
-from .settings import BUDGETS, CURRENTS, ROOT
+from .settings import BUDGETS, CURRENTS, ROOT, V8_CURRENT_CODES
 from .storage import sha256
 
 STAT_MODELS = ("stat_distance", "binary", "full", "full_fixed")
@@ -88,6 +89,51 @@ def physical_fit(s,mode,source):
     return np.linalg.solve(cov,(z@DESIGN)[...,None])[...,0]@DESIGN.T
 
 
+def current_model_context(current):
+    """Provenance of interpolation; the physical DAC always uses current itself."""
+    if type(current) is not int or current not in V8_CURRENT_CODES:
+        raise ValueError("Current code outside the model's training envelope")
+    lo = max(c for c in CURRENTS if c <= current)
+    hi = min(c for c in CURRENTS if c >= current)
+    w = (current-lo)/(hi-lo) if lo!=hi else 0.
+    return dict(code=current, policy="trained_anchor" if lo==hi else "interpolated_frozen_anchors",
+                lower=lo, upper=hi, upper_weight=w)
+
+
+def _blend_rows(obj, lo, hi, w):
+    """Copy the six-row frozen tables, replacing only the local lookup row."""
+    changes={}
+    for f in fields(obj):
+        a=getattr(obj,f.name)
+        if isinstance(a,np.ndarray) and a.ndim and a.shape[0]==len(CURRENTS):
+            b=a.copy()
+            b[lo]=(1-w)*a[lo]+w*a[hi]
+            changes[f.name]=b
+    return replace(obj,**changes)
+
+
+class InterpolatedNetwork:
+    """Mix two frozen predictions for identical paid observations.
+
+    Carry the disagreement of the two predicted means into the variance.
+    No extra observed samples and no retraining on the investigated chip.
+    """
+    def __init__(self, net, lo, hi, w):
+        self.net,self.lo,self.hi,self.w=net,lo,hi,w
+
+    def predict(self,y,seen,ci,t,tol):
+        a=self.net.predict(y,seen,np.full(len(ci),self.lo,int),t,tol)
+        b=self.net.predict(y,seen,np.full(len(ci),self.hi,int),t,tol)
+        w=self.w
+        blend=lambda x,z: (1-w)*x+w*z
+        mu=blend(a.mu,b.mu)
+        sd=np.sqrt(blend(a.sd**2,b.sd**2)+w*(1-w)*(a.mu-b.mu)**2)
+        return Forecast(mu,sd,blend(a.valid_probability,b.valid_probability),
+                        blend(a.hit,b.hit) if a.hit is not None and b.hit is not None else None,
+                        blend(a.absolute,b.absolute) if a.absolute is not None and b.absolute is not None else None,
+                        blend(a.improvement,b.improvement) if a.improvement is not None and b.improvement is not None else None)
+
+
 class Models:
     def __init__(self):
         check_model_files()
@@ -97,6 +143,27 @@ class Models:
                      for n in ("mlp64_32","physics_res")}
         self.rank = {n: MLP.load(d/f"rank_{n}.npz") for n in ("direct","pair")}
         self.margin = {"direct": .030, "pair": .006}
+        self.interpolated_ci = None
+
+    def for_current(self, current):
+        context=current_model_context(current)
+        lo=CURRENTS.index(context["lower"])
+        hi=CURRENTS.index(context["upper"])
+        if lo==hi:
+            return self,lo,context
+        w=context["upper_weight"]
+        local=copy(self)
+        source=self.source
+        prior=_blend_rows(source.prior,lo,hi,w)
+        # Moment-match the Gaussian prior mixture, accounting for the difference
+        # between the neighboring prior means as well as both covariances.
+        for cov,mean in (("covariance","mean"),("bit_cov","coefficient")):
+            delta=getattr(source.prior,mean)[hi]-getattr(source.prior,mean)[lo]
+            getattr(prior,cov)[lo]+=w*(1-w)*np.outer(delta,delta)
+        local.source=Source(prior,_blend_rows(source.validity,lo,hi,w),source.health)
+        local.nets={k:InterpolatedNetwork(v,lo,hi,w) for k,v in self.nets.items()}
+        local.interpolated_ci=lo+w
+        return local,lo,context
 
     def posterior(self, state, method):
         kind = "direct" if method in ("diag", "full", "full_fixed") else "local_v05"
@@ -133,6 +200,10 @@ class Models:
         ref = score(f,state,tolerance)
         neural = nn_forecast(self.nets["mlp64_32","standard"],state,tolerance)
         P = proposals(state,posterior,self,a,neural=neural if tolerance == 2. else None,prior=f)
+        if self.interpolated_ci is not None:
+            # The ranking model uses the normalized current coordinate as a
+            # scalar input (first column after the frozen candidate features).
+            P.features[:,:,DIM]=(self.interpolated_ci+1)/len(CURRENTS)
         u = self.rank[method].forward(no_context(P.features))[1] @ WIDTH
         u = u+.25*(.5*(ref+score(neural,state,tolerance)))[a[:,None],P.code]
         j = np.where(P.mask,u,-np.inf).argmax(1)
@@ -185,7 +256,7 @@ def trajectory(models, method, query, mode, nominal, coordinate, tolerance=2.,
                stop=True, selected_pixels=None):
     """For every budget, emit only the prefix actually purchased."""
     n = len(query.all_pixels)
-    ci = CURRENTS.index(mode[1])
+    models,ci,context = models.for_current(mode[1])
     s = empty(n,np.full(n,ci),np.full(n,coordinate.canon(nominal)))
     p = models.posterior(s, method)
     active = np.ones(n,bool) if selected_pixels is None else np.isin(np.arange(n), selected_pixels)
@@ -255,14 +326,15 @@ def trajectory(models, method, query, mode, nominal, coordinate, tolerance=2.,
     if selected_pixels is not None:
         stop_reason = np.where(np.isin(np.arange(n),selected_pixels),stop_reason,"not_selected")
     return {"compute_s": seconds, "reason_by_round": reasons, "early_stop": stop,
-            "budgets": [b for b in BUDGETS if b <= cap]}, dict(
+            "current_model_context": context, "budgets": [b for b in BUDGETS if b <= cap]}, dict(
                 paid=paid, forecasts=forecasts, forecast_sd=stds, probability=probabilities,
                 beta=betas, covariance=covariances, choices=choices, stop_reason=stop_reason, **trace)
 
 
 def estimate_coordinate(scanner, mode, nominal, models, name):
     """Infer orientation from paired paid anchors, including interior fallbacks."""
-    prior = models.source.prior.mean[CURRENTS.index(mode[1])]
+    models,ci,context=models.for_current(mode[1])
+    prior = models.source.prior.mean[ci]
     required = min(len(scanner.pixels),max(3,int(np.ceil(.10*len(scanner.pixels)))))
     evidence = []
     reused = {}
@@ -292,6 +364,7 @@ def estimate_coordinate(scanner, mode, nominal, models, name):
             continue
         sign = float(np.sign(median*difference))
         return Coordinate(float(nominal),sign),dict(stats, origin_mv=float(nominal),
-                                                     status="compatible",sign=sign,evidence=evidence)
+                                                     status="compatible",sign=sign,evidence=evidence,
+                                                     current_model_context=context)
     return None,dict(status="no_reliable_compatible_orientation",origin_mv=float(nominal),
-                     evidence=evidence)
+                     evidence=evidence,current_model_context=context)

@@ -10,6 +10,7 @@ from .registers import KIPIX_DACS, dac_bytes
 
 BIAS = 'DAC_CMP_BIAS_LSB'
 BIAS_CODES = frozenset(range(100, 601, 100))
+PRODUCTION_BIAS_CODES = range(min(BIAS_CODES), max(BIAS_CODES)+1)
 DACS = frozenset((BIAS, *(f'DAC_CMP_{letter}' for letter in 'ABCD'), 'DAC_TST_REF1', 'DAC_TST_REF2'))
 NUM_FIELDS = frozenset(f'CMP{letter}_TR' for letter in 'ABCD')
 OPTIMIZATIONS = ('skip_reload', 'omit_500ms', 'omit_50ms', 'hold_fclk', 'group_i2c')
@@ -51,12 +52,12 @@ REFERENCE_CLOCKS = ClockPlan()
 CANDIDATE_25_5 = ClockPlan(25, 25, 25, 100, SpiClocks(5, 5, 5))
 
 
-def _dac_code(name, code):
+def _dac_code(name, code, *, allow_intermediate=False):
     if name not in DACS:
         raise ValueError(f'field outside the approved DAC interface: {name}')
     code = uint(code, 10, name)
-    if name == BIAS and code not in BIAS_CODES:
-        raise ValueError('CMP_BIAS_LSB code must be one of 100, 200, 300, 400, 500, 600')
+    if name == BIAS and code not in (PRODUCTION_BIAS_CODES if allow_intermediate else BIAS_CODES):
+        raise ValueError('CMP_BIAS_LSB code outside the authorized current domain')
     return code
 
 
@@ -176,12 +177,12 @@ class SequencePlan:
         return next(iter(caps))
 
 
-def kipix_target(baseline, changes):
+def kipix_target(baseline, changes, *, allow_intermediate=False):
     if len(baseline) != 60:
         raise ValueError('expected complete 60-byte KIPIX baseline')
     data = bytearray(baseline)
     for name, value in changes.items():
-        value = _dac_code(name, value)
+        value = _dac_code(name, value, allow_intermediate=allow_intermediate)
         offset = KIPIX_DACS[name] - 0x8000
         high = baseline[offset + 1]
         if name == BIAS and high & 0x0F != 3:

@@ -13,6 +13,7 @@ from calibration_comparison.run import _base_pixels
 from .engine import Mode, SessionState
 from .matrix import COUNTERS, OWNED_COLUMN, index, uint
 from .protocol import CAMPAIGN_VERSION, SafetyError
+from .sequence_plan import BIAS_CODES, PRODUCTION_BIAS_CODES
 
 
 class _DirectConfigClient:
@@ -71,9 +72,10 @@ class _DirectNative(MGPDMeasurementBackend):
         vb5 = eo_overrides['DAC_CMP_VB5']
         trim = eo_overrides['DAC_CMP_BIAS_LSB_TR']
         bias = eo_overrides['DAC_CMP_BIAS_LSB']
-        if (vb5, trim) != (700, 3) or bias not in range(100, 601, 100):
-            raise SafetyError('v05 bias profile mismatch')
         engine = self.client.engine
+        bias_domain = PRODUCTION_BIAS_CODES if getattr(engine,"production_profile",False) else BIAS_CODES
+        if (vb5, trim) != (700, 3) or type(bias) is not int or bias not in bias_domain:
+            raise SafetyError('v05 bias profile mismatch')
         engine.program_dac('DAC_CMP_VB5', vb5)
         engine.program_dac('DAC_CMP_BIAS_LSB', bias, trim=trim)
         self._global_field_state.update(eo_overrides)

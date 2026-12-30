@@ -12,7 +12,8 @@ from comparator_characterization.injection import INJECTION_PATTERN_TILE_SIZE, n
 
 ROOT = Path(__file__).resolve().parents[1]
 SPECS = {s.comparator: s for s in WINDOW_SPECS.values()}
-CURRENTS = (100, 200, 300, 400, 500, 600)
+CURRENTS = (100, 200, 300, 400, 500, 600)  # frozen model training anchors
+V8_CURRENT_CODES = range(CURRENTS[0], CURRENTS[-1]+1)
 NOMINAL_BIAS_LSB = 300
 HISTORICAL_BIAS_LSB = 600
 PIXELS = tuple((c, r) for r in range(32) for c in range(16, 32))
@@ -134,6 +135,12 @@ class Settings:
         return self.nominal_bias_lsb
 
     @property
+    def target_bias(self):
+        if self.version8 and self.current_codes and self.nominal_bias not in self.current_codes:
+            return self.current_codes[0]
+        return self.nominal_bias
+
+    @property
     def exposure_us(self):
         return round(self.exposure_s * 1_000_000)
 
@@ -174,9 +181,9 @@ class Settings:
             if (not self.comparators or not set(self.comparators)<=set(SPECS) or
                 len(set(self.comparators))!=len(self.comparators)):
                 raise ValueError("Выберите неповторяющиеся CMP_B/C/D")
-            if (not self.current_codes or not set(self.current_codes)<=set(CURRENTS) or
+            if (not self.current_codes or any(type(c) is not int or c not in V8_CURRENT_CODES for c in self.current_codes) or
                 len(set(self.current_codes))!=len(self.current_codes)):
-                raise ValueError("Выберите коды тока из 100,200,300,400,500,600")
+                raise ValueError("Введите неповторяющиеся целые коды тока от 100 до 600")
             if any(not isinstance(x,str) or not x.strip() for x in (self.sample_id,self.sensor_material)):
                 raise ValueError("Требуются идентификатор образца и описание сенсора")
             if any(x is not None and not math.isfinite(x) for x in (self.sensor_bias_v,self.temperature_c)):
@@ -221,8 +228,8 @@ class Settings:
             raise ValueError("Unknown voltage model")
         if self.fixed_clock_profile and not self.version8 and (self.exposure_us,self.noise_exposure_us)!=(10000,2000):
             raise ValueError("Production requires 10 ms signal and 2 ms noise")
-        if type(self.nominal_bias_lsb) is not int or self.nominal_bias_lsb not in CURRENTS:
-            raise ValueError("Номинальный DAC_CMP_BIAS_LSB должен входить в набор исследуемых кодов")
+        if type(self.nominal_bias_lsb) is not int or self.nominal_bias_lsb not in (V8_CURRENT_CODES if self.version8 else CURRENTS):
+            raise ValueError("Номинальный DAC_CMP_BIAS_LSB должен быть допустимым кодом тока")
         if not math.isfinite(self.threshold_settling_s) or self.threshold_settling_s < .001:
             raise ValueError("Пауза установления должна быть не менее 0,001 с")
         for n in (self.fast_repeats, self.full_repeats, self.verification_repeats):

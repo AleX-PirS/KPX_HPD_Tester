@@ -18,7 +18,7 @@ from .adaptive_noise import STATE_NAMES as NOISE_STATES
 from .adaptive_scurve import SIGNAL_STATES
 from .observations import Origin, read_slots
 from .scans import FIT_OK, STATUS_LABELS
-from .settings import CURRENTS, PIXELS, SPECS
+from .settings import CURRENTS, PIXELS, SPECS, V8_CURRENT_CODES
 from .storage import Store, read_json
 
 
@@ -125,6 +125,36 @@ def status(meta, progress):
     return "выполнение"
 
 
+def campaign_scope(meta):
+    """Use the saved campaign scope, not the current local configuration.
+    Historical campaigns without a configurable scope retain their known plan.
+    """
+    if not meta:
+        return (), ()
+    cfg = meta.get("config") or {}
+    if cfg.get("version8") or cfg.get("comparators") or cfg.get("current_codes"):
+        comps = tuple(dict.fromkeys(c for c in cfg.get("comparators",()) if c in SPECS))
+        codes = tuple(dict.fromkeys(c for c in cfg.get("current_codes",())
+                                   if type(c) is int and c in V8_CURRENT_CODES))
+        return comps, codes
+    # In earlier releases, multi-comparator and single-comparator plans
+    # used the same six fixed current codes.
+    mode = meta.get("mode") or cfg.get("mode")
+    if mode in ("full_single", "statistical", "neural", "verification", "scurves"):
+        comp = cfg.get("single_comparator")
+        if comp in SPECS:
+            return (comp,), CURRENTS
+    return tuple(SPECS), CURRENTS
+
+
+def monitor_mode(meta, progress, wanted=None):
+    comps,codes = campaign_scope(meta)
+    for candidate in (wanted, (progress.get("comparator"), progress.get("bias_code"))):
+        if candidate and candidate[0] in comps and candidate[1] in codes:
+            return tuple(candidate)
+    return (comps[0],codes[0]) if comps and codes else None
+
+
 def campaign_list(root):
     choices = []
     for doc in sorted((root/"campaigns").glob("*/metadata/campaign.json"),reverse=True):
@@ -218,9 +248,9 @@ class Reader:
         meta = read_json(source/"metadata"/"campaign.json",{})
         progress = read_json(source/"metadata"/"progress.json",{})
         state = status(meta,progress)
-        mode = wanted_mode or (progress.get("comparator") or "CMP_B",progress.get("bias_code") or 100)
+        mode = monitor_mode(meta,progress,wanted_mode)
         fresh = dict(meta=meta,progress=progress,status=state,mode=mode)
-        if status_only:
+        if status_only or mode is None:
             return fresh
         slug = f"{mode[0][-1]}{mode[1]}"
         raw = source/"raw"/"campaign.sqlite"

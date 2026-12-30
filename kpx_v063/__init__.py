@@ -1,2 +1,2 @@
 """KPX v7.6c operator workflow."""
-VERSION = "v8.1"
+VERSION = "v8.2"

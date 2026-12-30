@@ -15,9 +15,8 @@ from PyQt6.QtWidgets import (QCheckBox, QComboBox, QDoubleSpinBox, QFrame, QGrid
     QHBoxLayout, QLabel, QMainWindow, QProgressBar, QPushButton, QScrollArea, QSizePolicy,
     QTableWidget, QTableWidgetItem, QToolTip, QVBoxLayout, QWidget, QTabWidget)
 
-from .monitor_data import (LAYERS, MISSING, PIXEL_INDEX, Reader, campaign_list,
+from .monitor_data import (LAYERS, MISSING, PIXEL_INDEX, Reader, campaign_list, campaign_scope,
                            interpret, layer_label, since)
-from .settings import CURRENTS
 
 
 BACKGROUND = "#101722"
@@ -539,13 +538,16 @@ class Monitor(QMainWindow):
         grid.addWidget(quality,2,2)
 
         regime,rl=card("Аппаратные режимы и события")
-        self.modes=QTableWidget(3,6)
-        self.modes.setHorizontalHeaderLabels([str(c) for c in CURRENTS])
-        self.modes.setVerticalHeaderLabels(["CMP_B","CMP_C","CMP_D"])
+        self.modes=QTableWidget(0,0)
+        self.mode_scope=((),())
         from PyQt6.QtWidgets import QHeaderView, QAbstractItemView
+        self.modes.horizontalHeader().setMinimumSectionSize(124)
         self.modes.horizontalHeader().setSectionResizeMode(QHeaderView.ResizeMode.Stretch)
+        self.modes.verticalHeader().setSectionResizeMode(QHeaderView.ResizeMode.Fixed)
+        self.modes.verticalHeader().setDefaultSectionSize(30)
         self.modes.setEditTriggers(QAbstractItemView.EditTrigger.NoEditTriggers)
-        self.modes.setFixedHeight(132)
+        self.modes.horizontalScrollBar().rangeChanged.connect(self.resize_mode_table)
+        self.modes.hide()
         self.modes.cellClicked.connect(self.choose_mode)
         rl.addWidget(self.modes)
         row=QHBoxLayout()
@@ -576,6 +578,7 @@ class Monitor(QMainWindow):
         idx = self.campaigns.findData(str(self.selected)) if self.selected else 0
         self.campaigns.setCurrentIndex(max(0,idx))
         self.campaigns.blockSignals(False)
+        self.update_modes(dict(meta=options.get(self.selected,{}) or {}))
         self.recompute()
 
     def choose_campaign(self):
@@ -585,6 +588,12 @@ class Monitor(QMainWindow):
         self.method=None
         self.mode=None
         self.follow=True
+        from .storage import read_json
+        try:
+            meta=read_json(self.selected/"metadata"/"campaign.json",{}) if self.selected else {}
+        except (OSError,ValueError):
+            meta={}
+        self.update_modes(dict(meta=meta or {}))
         self.recompute()
 
     def choose_method(self):
@@ -597,7 +606,10 @@ class Monitor(QMainWindow):
         self.recompute()
 
     def choose_mode(self,row,col):
-        self.mode=("CMP_"+("B","C","D")[row],CURRENTS[col])
+        comps,codes=self.mode_scope
+        if not (0<=row<len(comps) and 0<=col<len(codes)):
+            return
+        self.mode=(comps[row],codes[col])
         self.follow=False
         self.recompute()
 
@@ -725,18 +737,48 @@ class Monitor(QMainWindow):
                             f"{state} · {stage} · обновление {p.get('utc','N/A')}")
         self.update_modes(data)
 
+    def resize_mode_table(self,*_):
+        if not self.modes.rowCount():
+            return
+        horizontal=self.modes.horizontalScrollBar()
+        bar=horizontal.sizeHint().height() if horizontal.maximum()>0 else 0
+        height=(self.modes.horizontalHeader().sizeHint().height()
+                + sum(self.modes.rowHeight(i) for i in range(self.modes.rowCount()))
+                + 2*self.modes.frameWidth()+bar+2)
+        self.modes.setFixedHeight(height)
+
     def update_modes(self,data):
-        stages=data.get("meta",{}).get("stages",{})
+        meta=data.get("meta",{})
+        scope=campaign_scope(meta)
+        comps,codes=scope
+        if scope!=self.mode_scope:
+            self.mode_scope=scope
+            self.modes.clear()
+            self.modes.setRowCount(len(comps))
+            self.modes.setColumnCount(len(codes))
+            self.modes.setVerticalHeaderLabels(comps)
+            self.modes.setHorizontalHeaderLabels([str(c) for c in codes])
+            for i,current in enumerate(codes):
+                context=(meta.get("current_model_context") or {}).get(str(current),{})
+                tip=f"Код DAC_CMP_BIAS_LSB: {current}"
+                if context.get("policy")=="interpolated_frozen_anchors":
+                    tip+=f" · интерполяция моделей между {context['lower']} и {context['upper']}"
+                self.modes.horizontalHeaderItem(i).setToolTip(tip)
+            self.modes.setVisible(bool(comps and codes))
+            self.resize_mode_table()
+        stages=meta.get("stages",{})
         refs=data.get("references") or self.snapshot.get("references",{})
         pilots=data.get("pilots") or self.snapshot.get("pilots",set())
-        for row,comp in enumerate(("B","C","D")):
-            for col,current in enumerate(CURRENTS):
-                key=f"{comp}{current}"
+        for row,comp in enumerate(comps):
+            for col,current in enumerate(codes):
+                key=f"{comp[-1]}{current}"
                 subset={name:d for name,d in stages.items() if name.endswith("/"+key)}
                 if any(d.get("status")=="interrupted" for d in subset.values()):
                     state,color="Ошибка","#633940"
                 elif any(d.get("status")=="running" for d in subset.values()):
                     state,color="Выполняется","#36557d"
+                elif subset.get(f"scurves/{key}",{}).get("status")=="complete":
+                    state,color="S-кривые готовы","#284b4b"
                 elif refs.get(key)=="True":
                     state,color="Эталон · предупреждение","#5e4d32"
                 elif subset.get(f"verification/{key}",{}).get("status")=="complete":

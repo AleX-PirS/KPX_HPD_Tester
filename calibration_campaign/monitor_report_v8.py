@@ -57,7 +57,7 @@ def stage_times(meta):
 
 
 def report_html(paths):
-    parts = ['<!doctype html><meta charset="utf-8"><title>KPX V8.1: научный анализ</title>',
+    parts = ['<!doctype html><meta charset="utf-8"><title>KPX V8.2: научный анализ</title>',
              '<style>body{font:15px system-ui,sans-serif;color:#142235;max-width:1450px;margin:2em auto;padding:0 16px} h2{border-top:2px solid #d5e0e9;padding-top:1em} table{border-collapse:collapse;font-size:12px;width:100%}td,th{border:1px solid #d5e0e9;padding:5px;text-align:right}th{background:#edf3f7}.scroll{overflow-x:auto} .note{background:#edf3f7;padding:12px}</style>',
              '<h1>Научный анализ измерительных кампаний</h1>',
              '<p class="note">Отчет построен по опубликованным данным. Отсутствующие измерения не считаются нулями. '
@@ -72,6 +72,9 @@ def report_html(paths):
         key_values = {k:meta.get(k) for k in ("mode","source","software_version","acquisition_status","analysis_status")}
         key_values.update({k:cfg.get(k) for k in ("chip_id","sample_id","sensor_material","sensor_bias_v","temperature_c",
                             "clock_sclk_mhz","clock_fclk_mhz","current_codes","comparators","model_mode","noise_exposure_s","exposure_s")})
+        if meta.get("current_model_context"):
+            key_values["current_model_context"]=meta["current_model_context"]
+            key_values["effective_target_bias_code"]=meta.get("effective_target_bias_code")
         parts += ["<h2>"+escape(path.name)+"</h2>",
                   table(pd.DataFrame([{"Параметр":k,"Значение":str(v)} for k,v in key_values.items()])),
                   "<h3>Длительность и ресурсная стоимость</h3>",

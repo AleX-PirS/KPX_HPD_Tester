@@ -30,6 +30,6 @@ if errorlevel 1 goto failed
 if not errorlevel 1 exit /b 0
 :failed
 echo.
-echo KPX v8.1 could not start. See FIRST_RUN_WINDOWS_v8.md.
+echo KPX v8.2 could not start. See FIRST_RUN_WINDOWS_v8.md.
 pause
 exit /b 1

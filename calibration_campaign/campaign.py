@@ -30,7 +30,7 @@ from .settings import (BUDGETS, CURRENTS, FULL, ROOT, SCHEMA, SPECS, Limits, Set
                        V04_NOISE_ESTIMATOR, V04_OPTIONS, V05_OPTIONS, HISTORICAL_BIAS_LSB)
 from .storage import References, Store, digest, fresh_id, lock, read_json, sha256, utc, write_json, write_progress_json, ProgressPublisher
 from .strategies import (ABLATIONS, NEURAL, STAT_MODELS, Coordinate, Models, Query,
-                         estimate_coordinate, trajectory)
+                         estimate_coordinate, trajectory, current_model_context)
 
 DEPENDENCIES = {
     "pilot": [], "fast": ["pilot"], "current_selection": ["fast"],
@@ -78,7 +78,7 @@ def _physical_reference_spec(mode, settings, limits, prep, backend_kind, hashes=
     if settings.fixed_clock_profile:
         result.update(exposure_s=settings.point_exposure_s(None,False), signal_exposure_s=settings.exposure_s, voltage_model=settings.voltage_model)
     if settings.version8:
-        result.update(release="v8.1", sclk_mhz=settings.clock_sclk_mhz,
+        result.update(release="v8.2", sclk_mhz=settings.clock_sclk_mhz,
                       sample_id=settings.sample_id,sensor_material=settings.sensor_material,
                       sensor_bias_v=settings.sensor_bias_v,temperature_c=settings.temperature_c)
     if prep.get("hardware_signature"):
@@ -528,9 +528,7 @@ class Campaign:
         saved = self.store.get(f"target/{comp}")
         if saved:
             return saved[0]["nominal"]
-        bias = self.settings.nominal_bias
-        if self.settings.version8 and bias not in self.settings.current_codes:
-            bias=self.settings.current_codes[0]
+        bias = self.settings.target_bias
         meta,_ = self.pilot((comp,bias))
         typical = meta["typical_center"]
         nominal = None
@@ -719,7 +717,7 @@ class Campaign:
         if saved:
             return saved[0]["bias_code"]
         ranked = []
-        for current in CURRENTS:
+        for current in (self.settings.current_codes if self.settings.version8 else CURRENTS):
             entry = self.store.get(f"current_pilot/{key((comp,current))}")
             if not entry:
                 continue
@@ -1234,7 +1232,7 @@ def _new_campaign(root,settings,limits,prep,kind,physical,signature):
     name = fresh_id()
     path = root/"campaigns"/name
     (path/"metadata").mkdir(parents=True)
-    doc = dict(id=name, schema=SCHEMA, release_schema="kpx-v8-campaign-1" if settings.version8 else "legacy", software_version="v8.1" if settings.version8 else "v7.6c" if settings.fixed_clock_profile else SOFTWARE_VERSION,
+    doc = dict(id=name, schema=SCHEMA, release_schema="kpx-v8-campaign-1" if settings.version8 else "legacy", software_version="v8.2" if settings.version8 else "v7.6c" if settings.fixed_clock_profile else SOFTWARE_VERSION,
                measurement_protocol=MEASUREMENT_PROTOCOL if settings.legacy_protocol else
                    "kpx-v04" if settings.resume_v04 else "kpx-v05",
                threshold_estimator=V04_NOISE_ESTIMATOR if _adaptive_noise(settings) else THRESHOLD_ESTIMATOR,
@@ -1249,6 +1247,9 @@ def _new_campaign(root,settings,limits,prep,kind,physical,signature):
                hardware_profile=prep.get("hardware_profile"),
                nominal_bias_lsb=settings.nominal_bias,
                approximate_current_unit="bias_code_plus_nominal_nA_no_traceable_calibration")
+    if settings.version8:
+        doc["current_model_context"] = {str(c): current_model_context(c) for c in settings.current_codes}
+        doc["effective_target_bias_code"] = settings.target_bias
     doc["voltage_model"]=settings.voltage_model
     doc["voltage_scale_note"]="Effective local linear scale; LUT residual is not fit covariance or traceable voltage uncertainty" if settings.voltage_model!="raw_lut" else "Original LUT"
     write_json(path/"metadata"/"campaign.json",doc)
@@ -1267,8 +1268,8 @@ def _new_campaign(root,settings,limits,prep,kind,physical,signature):
         "settings":prep["document"], "pulses":prep["pulses"],
         "nominal_pulses":prep["nominal_n"], "threshold_settling_s":settings.threshold_settling_s,
         "lut_sha256":_lut_hashes(prep),
-        "target_policy":f"{settings.nominal_bias} NUM16 pilot, frozen across currents",
-        "reference_bias":settings.nominal_bias,
+        "target_policy":f"{settings.target_bias} NUM16 pilot, frozen across currents",
+        "reference_bias":settings.target_bias,
         "auto_policy":"maximum positive coverage; fewer saturated; larger code reserve; closest nominal; code",
         "current_policy":"hits at 2 mV, coverage, RMSE, edge codes, saturation, median width, bias code",
         "features":doc["threshold_estimator"], "schema":SCHEMA})
@@ -1315,7 +1316,7 @@ def execute(mode, *, config=None, backend=None, limits=None, currents=CURRENTS,
             if original.get("source") != kind or original.get("mode") != mode:
                 raise ValueError("Для продолжения нужны исходный аппаратный источник и режим кампании")
             version = original.get("software_version") or "v01"
-            if settings.version8 and version!="v8.1":
+            if settings.version8 and version!="v8.2":
                 raise ValueError("Кампании прежних версий доступны только для анализа. Продолжайте в исходном релизе.")
             if version in ("v01","v02","v03","v04","v05"):
                 historical = version
@@ -1369,7 +1370,7 @@ def execute(mode, *, config=None, backend=None, limits=None, currents=CURRENTS,
                 raise FileNotFoundError("У прерванной кампании отсутствует исходная SQLite")
             if doc.get("software_version") is None:
                 doc["software_version"] = "v01"
-            doc["last_runner_version"] = "v8.1" if settings.version8 else "v7.6c" if settings.fixed_clock_profile else SOFTWARE_VERSION
+            doc["last_runner_version"] = "v8.2" if settings.version8 else "v7.6c" if settings.fixed_clock_profile else SOFTWARE_VERSION
             print(f"Продолжение {path.name}. Совместимых незавершенных кампаний: {len(resumed)}",flush=True)
         else:
             path,doc = _new_campaign(root,settings,limits,prepared,kind,physical,signature)

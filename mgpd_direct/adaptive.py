@@ -197,7 +197,8 @@ def make_adapter(engine, out, prepared, settings, limits, source, grants, *, sto
             if name not in DACS or trim is not None and (name != BIAS or trim != 3):
                 raise SafetyError('unapproved v05 DAC field or TR operation')
             require_code(grants, f'dac:{name}', code)
-            engine.apply_kipix(expected=current, target=kipix_target(current, {name: code}))
+            engine.apply_kipix(expected=current, target=kipix_target(current, {name: code},
+                allow_intermediate=bool(settings.version8 and getattr(engine,"production_profile",False))))
 
         engine.program_dac = program_dac
         return PhysicalAdapter(engine, Journal(out/'points.jsonl', profiler=engine.profiler))
