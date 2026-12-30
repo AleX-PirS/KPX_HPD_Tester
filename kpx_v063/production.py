@@ -45,13 +45,16 @@ def controls(settings=None):
     return Controls(0, EO_cfg.DAC_code_DL, settings.exposure_us if settings is not None else SIGNAL_US)
 
 
-def working_matrix():
+def working_matrix(masked=()):
     # PX_MASK=1 enables digital counting, as verified in spatial tests.
+    from comparator_characterization.pixel_masks import enforce_disabled_pixel, normalize_bad_pixel_map
+    masked=set(normalize_bad_pixel_map(masked))
     raw=PixelConfigCodec().pack()
-    snapshot=MatrixSnapshot(tuple(0 if col<16 else raw for row in range(32) for col in range(32)),
+    disabled=enforce_disabled_pixel(raw)
+    snapshot=MatrixSnapshot(tuple(0 if col<16 else disabled if (col,row) in masked else raw for row in range(32) for col in range(32)),
                             'EO_cfg + pixel_matrix; NIISI zero; v7.5c',False)
     return WorkingMatrix(snapshot,dict(origin='programmatic_defaults', niisi_policy='zero_512_words',
-        pixel_fields=dict(PX_DEFAULT_FIELD_VALUES),applied_state_verified=False))
+        pixel_fields=dict(PX_DEFAULT_FIELD_VALUES),masked_pixels=sorted(masked),applied_state_verified=False))
 
 
 def standard_kipix(live):
@@ -150,8 +153,10 @@ class ProductionOwner(QuickOwner):
         self.initial_plan,self.fast_plan=production_options(settings)
         self.signal_us=settings.exposure_us if settings is not None else SIGNAL_US
         self.noise_us=settings.noise_exposure_us if settings is not None else NOISE_US
-        self.version="v8.2" if settings is not None and settings.version8 else "v7.6c"
-        super().__init__(ipv4=ipv4,working=working_matrix(),stop=stop,logs=logs,leases=leases,
+        self.version="v8.3" if settings is not None and settings.version8 else "v7.6c"
+        from calibration_campaign.settings import effective_bad_pixels
+        self.masked_pixels=effective_bad_pixels(settings) if settings is not None and settings.version8 else ()
+        super().__init__(ipv4=ipv4,working=working_matrix(self.masked_pixels),stop=stop,logs=logs,leases=leases,
                          selected_vendor=selected_vendor,clock=clock or time,enable_stock_cfg=True)
         if settings is not None and settings.version8:
             settings.validate()
@@ -181,7 +186,13 @@ class ProductionOwner(QuickOwner):
         self._tracked=True
         link.production_exposures=(self.noise_us,self.signal_us)
         link.dcr=self._stock_dcr
-        link.matrix_policy=pixel_policy(self._grants)
+        base_policy=pixel_policy(self._grants)
+        def masked_policy(baseline,target):
+            # Reject any request enabling counting or injection for masked cells.
+            if any(target.words[r*32+c] & ((1<<8)|(1<<10)) for c,r in self.masked_pixels):
+                raise SafetyError("Masked pixel cannot enable MASK or TST_EN")
+            return base_policy(baseline,target)
+        link.matrix_policy=masked_policy
         link.write_permitted=True
         engine=ProductionEngine(link,self.clock,journal,self._out,plan=self.initial_plan,
             profiler=profiler,snapshot=self.working.matrix,dcr=self._stock_dcr,
@@ -217,6 +228,7 @@ class ProductionOwner(QuickOwner):
         write_json(self._out/'standard_profile.json',dict(version=self.version,
             user_profile_sha256={name:sha256((Path(__file__).resolve().parents[1]/name).read_bytes()).hexdigest() for name in ("EO_cfg.py","pixel_matrix.py")},
             eo_fields=dict(EO_cfg.DEFAULT_FIELD_VALUES),pixel_fields=dict(PX_DEFAULT_FIELD_VALUES),
+            masked_pixels=self.masked_pixels,
             dac_code_dl=EO_cfg.DAC_code_DL,noise_us=self.noise_us,signal_us=self.signal_us,
             clocks=asdict(self.initial_plan.clocks),matrix=engine.snapshot.document(),live=live,
             kipix_hex=kipix.hex(),matrix_readback=False,server_memory_fix_verified=False))
@@ -254,6 +266,7 @@ class ProductionOwner(QuickOwner):
                     optimizations=options.optimizations,niisi_policy='zero_512_words',
                     standard_fields=dict(EO_cfg.DEFAULT_FIELD_VALUES),pixel_fields=dict(PX_DEFAULT_FIELD_VALUES),
                     snapshot_sha256=engine.snapshot.digest,working_matrix_origin='programmatic_defaults',
+                    masked_pixels=self.masked_pixels,
                     active_matrix_readback=False,cfg_transport='stock_v200_4100',server_memory_fix_verified=False)
             self._config=self._call(apply_on_thread)
             self._options=options

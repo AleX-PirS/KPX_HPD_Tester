@@ -152,3 +152,8 @@ SAMPLE_ID = "unspecified"
 SENSOR_MATERIAL = "none"
 SENSOR_BIAS_V = None
 TEMPERATURE_C = None
+
+# None: use BAD_PIXEL_MASK in .env (if present). Explicit physical (column,row)
+# tuples override the file, e.g. ((17, 3), (29, 22)). GUI selection is saved in
+# the campaign and is immutable during acquisition.
+MASKED_PIXELS = None

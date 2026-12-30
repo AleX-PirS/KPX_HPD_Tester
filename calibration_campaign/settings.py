@@ -49,6 +49,8 @@ V05_OPTIONS = ("scurve_protocol","scurve_detail_strategy","scurve_fine_margin_co
 @dataclass(frozen=True)
 class Settings:
     version8: bool = False
+    # None uses the existing .env BAD_PIXEL_MASK; explicit tuple overrides it.
+    masked_pixels: tuple | None = None
     clock_sclk_mhz: int = 5
     clock_fclk_mhz: int = 25
     model_mode: str = "both"
@@ -170,10 +172,14 @@ class Settings:
         values = {f.name: getattr(user, f.name.upper(), f.default) for f in fields(cls)}
         for name in ("scurve_amplitudes_mv","comparators","current_codes"):
             values[name] = tuple(values[name])
+        if values["masked_pixels"] is not None:
+            values["masked_pixels"] = normalize_bad_pixel_map(values["masked_pixels"])
         return cls(**values)
 
     def validate(self):
         if self.version8:
+            if len(effective_bad_pixels(self)) == len(PIXELS):
+                raise ValueError("Нельзя исключить всю рабочую матрицу")
             if (self.clock_sclk_mhz,self.clock_fclk_mhz) not in ((5,25),(10,50)):
                 raise ValueError("Разрешены только 10/50 и 5/25 МГц")
             if self.model_mode not in ("replay","live","both"):
@@ -324,6 +330,16 @@ def result_root(settings):
     return ROOT / "results" / "calibration_campaign"
 
 
+def effective_bad_pixels(settings):
+    """Resolve one whole-pixel selection before opening the physical session."""
+    if settings.masked_pixels is not None:
+        return normalize_bad_pixel_map(settings.masked_pixels)
+    if (ROOT / ".env").is_file():
+        from comparator_characterization.high_level.env_paths import load_paths
+        return normalize_bad_pixel_map(load_paths(ROOT/".env", project_root=ROOT).bad_pixel_mask)
+    return ()
+
+
 def prepare(settings, limits):
     """Reuse DUT LUTs and the native calibrated feasible REF-pair planner."""
     from calibration_comparison.config import ComparisonConfig, preflight
@@ -354,7 +370,12 @@ def prepare(settings, limits):
     native.update(voltage_raw=raw_voltage, voltage_residual=residual, voltage_local_rms=local_rms,
                   voltage_model=settings.voltage_model)
     native["document"].update(voltage_model=settings.voltage_model,noise_exposure_s=settings.point_exposure_s(None,False),signal_exposure_s=settings.exposure_s)
-    masks = set(normalize_bad_pixel_map(native["bad_pixel_mask"]))
+    masks = set(effective_bad_pixels(settings) if settings.version8
+                else normalize_bad_pixel_map(native["bad_pixel_mask"]))
+    native["hardware_bad_pixels"] = tuple(sorted(masks))
+    native["document"]["masked_pixels"] = [list(p) for p in sorted(masks)]
+    if not any(p not in masks for p in limits.pixels):
+        raise ValueError("После маскирования не осталось исследуемых пикселей")
     native.update(voltage=voltage, voltage_source=voltage_source, upper=upper,
                   masked=tuple(p for p in limits.pixels if p in masks))
     return native

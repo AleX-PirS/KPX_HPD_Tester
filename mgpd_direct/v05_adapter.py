@@ -123,7 +123,7 @@ class DirectAdapter(Stand):
                 noise_repeats=settings.fast_repeats, shutter_duration_s=settings.exposure_s,
                 settling_time_s=settings.threshold_settling_s, counter_mode_bits=16,
                 decode_lfsr=True, lfsr_direction='left', configure_get_shot_omr=False,
-                upo_reconnect_attempts=0), bad_pixel_map=prepared['bad_pixel_mask'])
+                upo_reconnect_attempts=0), bad_pixel_map=prepared.get('hardware_bad_pixels',prepared['bad_pixel_mask']))
         native.differential_tiles = settings.experimental_delta_tiles
         super().__init__(native, prepared, settings, limits, sleep=engine.clock.sleep,
                          compact=True, profiler=profiler)

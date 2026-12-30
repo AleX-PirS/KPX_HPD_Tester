@@ -286,9 +286,8 @@ def analyze(path, root, settings, update=False, *, destination=None, profiler=No
         raise FileNotFoundError("В выбранной кампании еще нет измерительных блоков")
     volts = {k:np.asarray(v["mv"],dtype=float) for k,v in voltage_doc.items()}
     active = np.array(meta["active_pixels"])
-    pixel_pos = {tuple(p): j for j,p in enumerate(meta["pixels"])}
-    phys = np.array([pixel_pos[tuple(p)] for p in active])
-    all_px = np.array(meta["pixels"])
+    all_px = active
+    phys = np.arange(len(active))
     n = len(all_px)
     src = meta["source"]
     metrics, individual, maps, comparisons, reconstruction, characteristics = [],[],[],[],[],[]
@@ -380,10 +379,7 @@ def analyze(path, root, settings, update=False, *, destination=None, profiler=No
                              control_acquired=path_alias is not None,
                          control_complete=control_complete)
                         for j,p in enumerate(active))
-            maps.extend(dict(source,column=int(p[0]),row=int(p[1]),selected_num=-1,
-                             installed_num=None,in_evaluation=bool(eval_phys[pixel_pos[tuple(p)]]),
-                             control_acquired=False,masked=True)
-                        for p in meta["masked"])
+
             y = np.where(chosen>=0,fit["center"],np.nan)
             for j,p in enumerate(active):
                 individual.append(dict(source,column=int(p[0]),row=int(p[1]),
@@ -396,6 +392,8 @@ def analyze(path, root, settings, update=False, *, destination=None, profiler=No
             rows_by_mode.setdefault(mode,{})[method]=(md,chosen,y)
             for name_goal,target in (("nominal",md["nominal"]),("own",md["target"])):
                 selected_scope = chosen[allow]
+                if population == 0:
+                    continue
                 d = dict(source,goal=name_goal,target_mv=target,evaluation="independent_control",
                          control_acquired=path_alias is not None,
                          control_complete=control_complete)
@@ -573,7 +571,7 @@ def analyze(path, root, settings, update=False, *, destination=None, profiler=No
             "timing/standalone_costs.csv":phase_costs,"timing/trajectory_actions.csv":traces,
             "diagnostics/maj_targets.csv":profiles,"diagnostics/decisions.csv":diagnostics}
         collect_v04(db,refs,active,volts,Path(spool),tables,settings)
-        if meta.get("software_version") in ("v8.0","v8.1","v8.2") and oracle:
+        if meta.get("software_version") in ("v8.0","v8.1","v8.2","v8.3") and oracle:
             from .v8_joint import analyze_joint
             tables.update(analyze_joint(oracle,active,tolerance=2.))
         figure_tables = {}
@@ -617,12 +615,16 @@ def collect_signal(path,db,active,scan_docs,volts,src):
         md,data = db.get(name)
         mode = tuple(md["mode"])
         prefix = dict(comparator=mode[0],bias_code=mode[1],map_key=name.split("/")[-1],source=src)
+        verification = db.get(f"verification/{key(mode)}/{prefix['map_key']}")
+        baseline = verification[1]["center"] if verification and "center" in verification[1] else np.full(len(active),np.nan)
+        def ref_for(i):
+            return dict(noise_center_mv=baseline[i],column=int(active[i,0]),row=int(active[i,1]))
         d = pd.DataFrame(data["results"],columns=["pixel","amplitude_index","side","v50_mv",
                           "width_10_90_mv","plateau_count","plateau_to_nominal","points","status_code"])
         for x in d.itertuples(index=False):
             i = int(x.pixel)
             v = md["pulses"][int(x.amplitude_index)]
-            rows.append(dict(prefix,**x._asdict(),column=active[i,0],row=active[i,1],
+            rows.append(dict(prefix,**x._asdict(),**ref_for(i),
                 nominal_mv=v["requested_voltage_step_v"]*1000,
                 applied_mv=v["voltage_step_v"]*1000, ref1=v["DAC_TST_REF1"],ref2=v["DAC_TST_REF2"],
                 nominal_n=md["nominal_n"],actual_count_status="per_shot_in_raw_database",
@@ -658,7 +660,7 @@ def collect_signal(path,db,active,scan_docs,volts,src):
                     for j,r in np.argwhere(np.isfinite(q.counts[:,:,0])):
                         b=meaning=="direct_background"
                         examples.append(dict(prefix,amplitude_mv=md["pulses"][amp]["voltage_step_v"]*1000,
-                            pixel=int(info["pixel_indices"][0]),global_code=int(q.codes[j]),voltage_mv=q.voltage[j],
+                            pixel=int(info["pixel_indices"][0]),**ref_for(int(info["pixel_indices"][0])),global_code=int(q.codes[j]),voltage_mv=q.voltage[j],
                             signal_count=np.nan if b else q.counts[j,r,0],
                             background_count=q.counts[j,r,0] if b else np.nan,
                             sample_role=meaning,repeat=int(r)))
@@ -684,7 +686,7 @@ def collect_signal(path,db,active,scan_docs,volts,src):
                 for g,v,y,z in zip(sig.codes,sig.voltage,m[:,0],b[:,0]):
                     if np.isfinite(y) or np.isfinite(z):
                         examples.append(dict(prefix,amplitude_mv=md["pulses"][amp]["voltage_step_v"]*1000,
-                            pixel=int(info["pixel_indices"][0]),global_code=g,voltage_mv=v,signal_count=y,
+                            pixel=int(info["pixel_indices"][0]),**ref_for(int(info["pixel_indices"][0])),global_code=g,voltage_mv=v,signal_count=y,
                             background_count=z,background_scope="direct_control"))
                 continue
             bg_name = k.removesuffix("/sig")+"/bg"
@@ -700,7 +702,7 @@ def collect_signal(path,db,active,scan_docs,volts,src):
             b,_,_ = bg.aggregate()
             for g,v,y,z in zip(sig.codes,sig.voltage,m[:,0],b[:,0]):
                 examples.append(dict(prefix,amplitude_mv=md["pulses"][amp]["voltage_step_v"]*1000,
-                                     pixel=int(info["pixel_indices"][0]),global_code=g,voltage_mv=v,
+                                     pixel=int(info["pixel_indices"][0]),**ref_for(int(info["pixel_indices"][0])),global_code=g,voltage_mv=v,
                                      signal_count=y,background_count=z))
     return rows,gains,examples
 
@@ -729,7 +731,7 @@ def collect_example_profiles(db,scan_docs,volts,active,meta):
                                 repeat1=Origin(profile.origin[k,1,j]).name.lower())
                 rows.append(dict(source=meta["source"],comparator=mode[0],bias_code=mode[1],
                        column=active[j,0], row=active[j,1],global_code=int(g),
-                       voltage_mv=profile.voltage[k],mean_count=average[k,j],sem_count=sem[k,j],**origin))
+                       voltage_mv=profile.voltage[k],noise_center_mv=f["center"][j],mean_count=average[k,j],sem_count=sem[k,j],**origin))
     return rows
 
 

@@ -184,7 +184,13 @@ def make_adapter(engine, out, prepared, settings, limits, source, grants, *, sto
             raise SafetyError('physical adapter requires the guarded Baget transport')
         if source.startswith('local_baget_simulation_'):
             engine.origin = 'SIMULATED_BAGET'
-        engine.link.matrix_policy = pixel_policy(grants)
+        base_policy = pixel_policy(grants)
+        masked = tuple(prepared.get("hardware_bad_pixels", prepared["masked"]))
+        def masked_policy(baseline, target):
+            if any(target.words[r*32+c] & ((1<<8)|(1<<10)) for c,r in masked):
+                raise SafetyError("Masked pixel cannot enable MASK or TST_EN")
+            return base_policy(baseline,target)
+        engine.link.matrix_policy = masked_policy
 
         def program_dac(name, code, *, trim=None):
             current = engine.expected_kipix

@@ -15,6 +15,7 @@ from PyQt6.QtWidgets import (QCheckBox, QComboBox, QDoubleSpinBox, QFrame, QGrid
     QHBoxLayout, QLabel, QMainWindow, QProgressBar, QPushButton, QScrollArea, QSizePolicy,
     QTableWidget, QTableWidgetItem, QToolTip, QVBoxLayout, QWidget, QTabWidget)
 
+from .charge import charge_view, context_from_meta, factor, INJECTION_E_PER_MV
 from .monitor_data import (LAYERS, MISSING, PIXEL_INDEX, Reader, campaign_list, campaign_scope,
                            interpret, layer_label, since)
 
@@ -114,6 +115,9 @@ class Matrix(QWidget):
         values = data.get("layers",{}).get(layer,MISSING)
         unit = LAYERS[layer][1]
         defined = LAYERS[layer][2]
+        if data.get("display_charge") and unit=="мВ":
+            unit="e⁻ (оц.)"
+            if defined: defined=tuple(x*data["charge_factor"] for x in defined) if np.isfinite(data["charge_factor"]) else None
         finite = np.isfinite(values)
         if fixed and not refreeze:
             bound = self.bound
@@ -142,6 +146,9 @@ class Matrix(QWidget):
             axis = np.clip((values[finite]-bound[0])/(bound[1]-bound[0]),0,1)
             palette = colormaps["coolwarm" if layer=="error" else "viridis"]
             image[finite] = palette(axis,bytes=True)[:,:3]
+        for coord in data.get("meta",{}).get("masked",[]):
+            j=PIXEL_INDEX.get(tuple(coord))
+            if j is not None: image[j]=QColor(COLORS[7]).getRgb()[:3] if layer=="state" else (110,51,59)
         raster = image.reshape((32,16,3))
         self.raster = QImage(raster.data,16,32,48,QImage.Format.Format_RGB888).copy()
         if layer == "state":
@@ -151,7 +158,7 @@ class Matrix(QWidget):
         elif layer in ("response","saturation"):
             self.scale = "0 - нет   1 - да   N/A - нет данных"
         else:
-            self.scale = f"{display(bound[0])} ... {display(bound[1])} {unit}   |   серый N/A"
+            self.scale = f"{display(bound[0])} ... {display(bound[1])} {unit} | серый N/A | красный: маска"
         self.update()
 
     def paintEvent(self,event):
@@ -224,12 +231,16 @@ class Matrix(QWidget):
         i = PIXEL_INDEX[coordinates]
         layers = self.data.get("layers",{})
         mode = self.data.get("mode",("N/A","N/A"))
+        if list(coordinates) in self.data.get("meta",{}).get("masked",[]) or coordinates in self.data.get("meta",{}).get("masked",[]):
+            QToolTip.showText(event.globalPosition().toPoint(),f"Столбец {coordinates[0]}, строка {coordinates[1]}: исключен (MASK=0, TST_EN=0)",self)
+            return
+        charge=self.data.get("display_charge")
         out = [f"<b>Столбец {coordinates[0]} · строка {coordinates[1]}</b>",
-               f"{mode[0]} / {mode[1]} | цель {display(self.data.get('target'))} мВ"]
+               f"{mode[0]} / {mode[1]} | цель {display(self.data.get('target'))} "+("e⁻ (отн. цели)" if charge else "мВ")]
         for name,(title,units,_) in LAYERS.items():
             value = layers.get(name,MISSING)[i]
             if np.isfinite(value):
-                out.append(f"{title} · {display(layer_label(self.data,name,value))} {units}")
+                out.append(f"{title} · {display(layer_label(self.data,name,value))} {'e⁻ (оц.)' if charge and units=='мВ' else units}")
         stamp = self.data.get("progress",{}).get("utc","N/A")
         out.append(f"Обновление · {escape(stamp)}")
         QToolTip.showText(event.globalPosition().toPoint(),"<br>".join(out),self)
@@ -307,6 +318,12 @@ class Graphs(FigureCanvasQTAgg):
         self.draw_idle()
 
     def draw_data(self, data, voltage_axis=False):
+        charge=data.get("display_charge",False)
+        if self.overview:
+            self.axes[0].set_xlabel("Порог относительно цели, e⁻ (оц.)" if charge else "Порог, мВ")
+            self.axes[2].set_xlabel("Ошибка к цели, e⁻ (оц.)" if charge else "Ошибка к цели, мВ")
+        else:
+            self.axes[1].set_ylabel("Порог относительно цели, e⁻ (оц.)" if charge else "Порог, мВ")
         viewport={ax:(ax.get_xlim(),ax.get_ylim()) for ax in self.zoom_saved}
         if hasattr(self,"zero_display"):
             self.zero_display.remove()
@@ -348,7 +365,7 @@ class Graphs(FigureCanvasQTAgg):
                 def coord(g):
                     return voltage[g] if voltage_axis and 0<=g<len(voltage) else g
                 for lo,hi in detail["intervals"]:
-                    if lo>=0 and all(p is not None for p in (coord(lo),coord(hi))):
+                    if lo>=0 and all(p is not None and np.isfinite(p) for p in (coord(lo),coord(hi))):
                         self.band.append(self.axes[0].axvspan(coord(lo),coord(hi),color=CYAN,alpha=.12))
                 anchor=np.isin(g,detail["anchor_codes"])&(repeat==-3)
                 self.scurve_lines[4].set_data(x[anchor],c[anchor])
@@ -362,7 +379,7 @@ class Graphs(FigureCanvasQTAgg):
             keep=[i for i,h in enumerate(handles) if hasattr(h,"get_xdata") and len(h.get_xdata())]
             self.axes[0].legend([handles[i] for i in keep],[labels[i] for i in keep],
                                 loc="best",facecolor=PANEL,edgecolor=BORDER,labelcolor=TEXT,fontsize=6)
-            self.axes[0].set_xlabel("Порог по LUT, мВ" if voltage_axis else "Глобальный код G")
+            self.axes[0].set_xlabel(("Порог, e⁻ (оц.; опора: "+data.get("charge_reference","нет")+")") if charge else "Порог по LUT, мВ" if voltage_axis else "Глобальный код G")
             self.axes[0].set_ylabel("Сигнальный счет" if data.get("scan",{}).get("signal") else "Шумовой счет")
             for line,k in zip(self.lines[2:4],("measured","forecast")):
                 y=curve.get(k)
@@ -498,9 +515,11 @@ class Monitor(QMainWindow):
         pc=QHBoxLayout()
         self.pixel_title=label("Столбец 16 · строка 0","muted")
         pc.addWidget(self.pixel_title,1)
-        self.mv=QCheckBox("Ось G в мВ")
-        self.mv.toggled.connect(self.update_graphs)
-        pc.addWidget(self.mv)
+        self.units=QComboBox()
+        for title,unit in (("мВ","mv"),("Код G","code"),("e⁻ (оценка)","e")): self.units.addItem(title,unit)
+        self.units.setToolTip("мВ: основной масштаб. e⁻: входной эквивалент по типичному модельному усилению ЗЧУ; пороги отсчитываются от опоры, не от 0 В.")
+        self.units.currentIndexChanged.connect(self.change_units)
+        pc.addWidget(self.units)
         self.signal=QCheckBox("S-кривая")
         self.signal.toggled.connect(self.recompute)
         pc.addWidget(self.signal)
@@ -510,6 +529,9 @@ class Monitor(QMainWindow):
         self.amplitude.currentIndexChanged.connect(self.recompute)
         pc.addWidget(self.amplitude)
         gl.addLayout(pc)
+        self.charge_note=label("","muted")
+        self.charge_note.setWordWrap(True)
+        gl.addWidget(self.charge_note)
         self.details=label("N/A","muted")
         self.details.setWordWrap(True)
         gl.addWidget(self.details)
@@ -801,7 +823,7 @@ class Monitor(QMainWindow):
                 old.setToolTip("\n".join(f"{n} · {d.get('status')}" for n,d in subset.items()) or state)
 
     def update_content(self):
-        data=self.snapshot
+        data=self.display_snapshot()
         self.methods.blockSignals(True)
         methods=data.get("methods",[])
         if methods!=[self.methods.itemData(i) for i in range(self.methods.count())]:
@@ -815,11 +837,12 @@ class Monitor(QMainWindow):
         s=data.get("stats")
         if s and time.monotonic()-self.last_stats>=self.settings.gui_analysis_update_s:
             self.last_stats=time.monotonic()
+            unit="e⁻ (оц.; отн. цели)" if data.get("display_charge") else "мВ"
             self.statistics.setText(
                 f"Отклик {s['response']}/{s['n']} · порог {s['threshold_n']}/{s['n']} · аппроксимация {s['fit_good']}\n"
                 f"Насыщение {s['saturated']} · ошибки чтения {s['read_errors']}\n"
-                f"Порог, мВ · среднее {display(s['mean'])} · медиана {display(s['median'])} · RMS {display(s['rms'])} · σ {display(s['std'])}\n"
-                f"Медиана ширины {display(s['width'])} мВ · n={s['width_n']}\n"
+                f"Порог, {unit} · среднее {display(s['mean'])} · медиана {display(s['median'])} · RMS {display(s['rms'])} · σ {display(s['std'])}\n"
+                f"Медиана ширины {display(s['width'])} {('e⁻ (ENC оц.)' if data.get('display_charge') else 'мВ')} · n={s['width_n']}\n"
                 f"Попадания 0,5 / 1 / 2 / 5 мВ · "
                 + (" / ".join(str(x) for x in s["tolerances"]) if s["error_n"] else "N/A")
                 + f" · n={s['error_n']}")
@@ -828,9 +851,22 @@ class Monitor(QMainWindow):
         if self.capture and self.jobs==1:
             QTimer.singleShot(500,self.take_screenshot)
 
+    def display_snapshot(self):
+        if self.units.currentData()=="e":
+            return charge_view(self.snapshot,PIXEL_INDEX.get(self.pixel,-1))
+        return self.snapshot
+
+    def change_units(self,*_):
+        if not hasattr(self,"overview") or not hasattr(self,"modes"): return
+        self.last_stats=-1e30
+        for g in (self.pixel_graphs,self.overview): g.reset_zoom()
+        self.update_content()
+        self.update_matrix(True)
+
     def update_graphs(self):
-        self.pixel_graphs.draw_data(self.snapshot,self.mv.isChecked())
-        layer=self.snapshot.get("layers",{})
+        data=self.display_snapshot()
+        self.pixel_graphs.draw_data(data,self.units.currentData()!="code")
+        layer=data.get("layers",{})
         i=PIXEL_INDEX[self.pixel]
         quality=" · ".join(f"{title} {display(layer.get(key,MISSING)[i])}" for key,title in
                             (("coverage","Q_data"),("fit","Q_fit"),("calibration","Q_cal"),
@@ -843,18 +879,34 @@ class Monitor(QMainWindow):
             quality+=f"\n{layer_label(self.snapshot,'automaton',value)} · "
             quality+=f"G окончания {display(layer.get('g_end',MISSING)[i],0)} · "
             quality+=f"отсчеты {display(layer.get('real_reads',MISSING)[i],0)}"
-        detail=self.snapshot.get("curve",{}).get("signal_detail")
+        detail=data.get("curve",{}).get("signal_detail")
         if detail:
             quality+=f"\n{detail['detail_mode']} · {detail['plan_reason']} · {detail['profile_status']}"
-            quality+="\nV- / V+   "+" · ".join("/".join(display(k,2) for k in detail[x])+" мВ"
+            quality+="\nV- / V+   "+" · ".join("/".join(display(k,2) for k in detail[x])+(" e⁻ (оц.)" if data.get("display_charge") else " мВ")
                                                 for x in ("v10","v50","v90"))
             quality+="\n"+" / ".join(detail["side_reason"])
         self.pixel_title.setText(f"Столбец {self.pixel[0]} · строка {self.pixel[1]} · {self.snapshot.get('method') or 'N/A'}")
-        self.details.setText(quality+" · "+self.snapshot.get("fit_source","N/A"))
+        ctx=context_from_meta(data.get("meta",{}))
+        f=factor(data.get("meta",{}))
+        if self.units.currentData()=="e":
+            self.charge_note.setText(
+                f"GAIN={ctx.get('gain_code')}, G≈{display(ctx.get('gain_mv_per_ke'))} мВ/кэл (САПР, не измерено); "
+                f"1 мВ ≈ {display(f,1)} e⁻. Опора: {data.get('charge_reference','N/A')} ({display(data.get('charge_reference_mv'))} мВ)."
+                if np.isfinite(f) else "Пересчет недоступен: нет усиления для записанного кода GAIN.")
+        else:
+            self.charge_note.setText("")
+        if self.pixel in {tuple(p) for p in data.get("meta",{}).get("masked",[])}:
+            self.details.setText("Пиксель исключен из кампании; измерений и калибровки нет.")
+        else:
+            self.details.setText(quality+" · "+self.snapshot.get("fit_source","N/A"))
+        # Amplitudes are injection voltage, not output-referred threshold.
+        for j in range(self.amplitude.count()):
+            value=self.amplitude.itemData(j)
+            self.amplitude.setItemText(j,f"{value} мВ / ≈{value*INJECTION_E_PER_MV:.0f} e⁻" if self.units.currentData()=="e" else f"{value} мВ")
 
     def update_matrix(self, freeze=False):
         field=self.layers.currentData() or "count"
-        self.matrix.update_map(self.snapshot,field,self.fixed.isChecked(),self.pixel,refreeze=freeze)
+        self.matrix.update_map(self.display_snapshot(),field,self.fixed.isChecked(),self.pixel,refreeze=freeze)
 
     def take_screenshot(self):
         if self.capture:

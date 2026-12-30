@@ -20,4 +20,4 @@ with Store(p/"raw"/"campaign.sqlite",read_only=True) as db:
  assert any("/replay_" in n for n in db.names("map/"))
  assert any(db.get(n)[0].get("calibration_origin")=="REPLAY" for n in db.names("map/"))
  assert any(db.names("verify_map/"))
-assert d["software_version"]=="v8.2" and d["acquisition_status"]=="complete"
+assert d["software_version"]=="v8.3" and d["acquisition_status"]=="complete"

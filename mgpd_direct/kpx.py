@@ -268,6 +268,8 @@ class DirectBackend:
                 raise SafetyError("Профиль или экспозиция изменились до начала кампании")
             if settings.fixed_clock_profile and settings.noise_exposure_us != self.profile.get("noise_shutter_us"):
                 raise SafetyError("Noise exposure profile mismatch")
+            if hasattr(self.owner,"masked_pixels") and set(self.owner.masked_pixels)!=set(prepared.get("hardware_bad_pixels",prepared["masked"])):
+                raise SafetyError("Маска сеанса расходится с маской научной кампании")
             def attach(engine):
                 return make_adapter(engine, self.owner._out, prepared, settings, limits,
                                     self.kind, self.owner._grants)

@@ -34,7 +34,7 @@ def verify_release(*, science_only=False, allow_user_profiles=False):
     manifest_path = ROOT / "calibration_campaign" / "release_v08.json"
     raw = manifest_path.read_bytes()
     manifest = json.loads(raw)
-    if manifest["contract"] != "kpx-v08-direct-r03" or manifest["historical"] != ["v01","v02","v03","v04","v05"]:
+    if manifest["contract"] != "kpx-v08-direct-r04" or manifest["historical"] != ["v01","v02","v03","v04","v05"]:
         raise ValueError("Неизвестный контракт совместимости KPX")
     exclusions = {"calibration_campaign_config.py"}
     for section in ("science",) if science_only else ("science", "driver"):

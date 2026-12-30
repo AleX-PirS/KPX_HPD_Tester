@@ -10,6 +10,7 @@ from PyQt6.QtCore import QTimer
 from PyQt6.QtWidgets import (QWidget,QVBoxLayout,QHBoxLayout,QComboBox,QLabel,
     QPushButton,QFileDialog,QTableWidget,QTableWidgetItem,QAbstractItemView)
 from .storage import read_json
+from .charge import charge_columns
 
 DATASETS={
     "Точность калибровки":("metrics/accuracy.csv","Точность и охват. Сравнивайте одинаковые режим, бюджет, цель и тип оценки."),
@@ -17,6 +18,7 @@ DATASETS={
     "Цена методов":("timing/standalone_costs.csv","Отдельная стоимость методов; общие кадры и виртуальные запросы не следует суммировать с физическими."),
     "Операции":("timing/operation_totals.csv","Измеренные операции. Состав метрик зависит от источника."),
     "Траектории методов":("timing/trajectory_actions.csv","Запрашиваемые коды и бюджеты алгоритмов."),
+    "Шумовые профили":("features/noise_profile_examples.csv","Шумовые кривые. Пересчет заряда возможен при наличии сохраненной опоры."),
     "Шумовые характеристики":("features/noise_results.csv","Оценки центров и ширины после независимого контрольного скана."),
     "Карты NUM":("maps/trim_maps.csv","Выбранные и фактически устанавливаемые коды; -1 означает отсутствие решения."),
     "S-кривые":("scurves/profile_examples.csv","Первичные примеры сигнального счета и фона; нули показаны на условном уровне 0,5."),
@@ -38,6 +40,11 @@ def read_tables(paths,filename):
             frame=pd.read_csv(f,low_memory=False)
         except pd.errors.EmptyDataError:
             continue
+        meta=read_json(Path(p)/"metadata"/"campaign.json",{})
+        if {"column","row"} <= set(frame.columns) and meta.get("masked"):
+            from comparator_characterization.pixel_masks import exclude_bad_pixel_rows
+            frame=exclude_bad_pixel_rows(frame,[tuple(x) for x in meta["masked"]])
+        frame=charge_columns(frame,meta,filename)
         frame.insert(0,"campaign_id",Path(p).name)
         items.append(frame)
     return pd.concat(items,ignore_index=True) if items else pd.DataFrame()
@@ -98,7 +105,7 @@ class AnalysisPane(QWidget):
         self.extra=[]; self.reload()
     def reload(self,*_):
         self.generation+=1
-        self.desc.setText(DATASETS[self.dataset.currentText()][1])
+        self.desc.setText(DATASETS[self.dataset.currentText()][1]+" Поля *_est_e: расчет по номинальному GAIN (САПР); *_injected_e: 10 фФ и амплитуда инжекции. Отсутствующая опора или усиление дают N/A.")
         self.status.setText("Загрузка опубликованных таблиц. Первичная база не изменяется.")
         if self.job is None:
             self._submit()
@@ -127,6 +134,8 @@ class AnalysisPane(QWidget):
         for b in (self.x,self.y,self.group):
             b.blockSignals(True); b.clear()
         self.x.addItems(numeric); self.y.addItems(numeric)
+        self.x.setToolTip("Выбирайте *_est_e для эквивалента в электронах, *_injected_e для заряда инжекции. Исходные мВ сохранены.")
+        self.y.setToolTip(self.x.toolTip())
         self.group.addItem("Без группировки",None)
         for k in ("method","comparator","bias_code","campaign_id","status","calibration_origin","amplitude_mv","penalty"):
             if k in self.data: self.group.addItem(k,k)
@@ -185,7 +194,7 @@ class AnalysisPane(QWidget):
                 text="N/A" if pd.isna(v) else f"{v:.5g}" if isinstance(v,float) else str(v)
                 self.table.setItem(r,c,QTableWidgetItem(text))
         self.status.setText(f"Строк в выборке: {len(d)}; в таблице: {len(t)}. Экспорт сохраняет всю выборку. "
-                            "Для выполняющейся кампании таблицы могут стать доступны после контрольной точки или завершения анализа.")
+                            "Для выполняющейся кампании таблицы могут стать доступны после контрольной точки или завершения анализа. Агрегаты старых кампаний с маской требуют повторного расчета по SQLite.")
 
     def export_graph(self):
         f,_=QFileDialog.getSaveFileName(self,"Сохранить график","analysis.png","PNG (*.png);;PDF (*.pdf);;SVG (*.svg)")

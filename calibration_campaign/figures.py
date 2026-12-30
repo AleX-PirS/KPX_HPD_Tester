@@ -99,12 +99,12 @@ def build_figures(path,doc,tables):
         pcol = a.imshow(arr,extent=(15.5,31.5,-.5,31.5),origin="lower",cmap="coolwarm")
         fig.colorbar(pcol,ax=a,label="Ошибка от номинальной цели, мВ")
         a.set(xlabel="Столбец",ylabel="Строка",title=method)
-        den = len(doc["pixels"])
+        den = len(doc["active_pixels"])
         for method in wanted:
             z = mm[mm.method.eq(method)]
             err = np.sort(abs(z.accepted_mv-z.nominal_mv))
             b.step(np.r_[0,err],np.arange(len(err)+1)/den,where="post",label=method)
-        b.set(xlabel="Абсолютная ошибка, мВ",ylabel="Доля всех пикселей",ylim=(0,1.02))
+        b.set(xlabel="Абсолютная ошибка, мВ",ylabel="Доля активных пикселей",ylim=(0,1.02))
         b.legend(fontsize=8)
         save(fig,"02_spatial")
 

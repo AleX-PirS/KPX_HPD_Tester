@@ -20,7 +20,7 @@ from PyQt6.QtWidgets import (
 from calibration_campaign.direct_setup import DirectSetup
 from calibration_campaign.hardware_gui import HardwareWindow
 from calibration_campaign.interfaces import StopRequested, select_backend
-from calibration_campaign.settings import Limits, ROOT, prepare
+from calibration_campaign.settings import Limits, ROOT, prepare, effective_bad_pixels, PIXELS
 from calibration_campaign.storage import fresh_id, read_json, write_json
 from mgpd_direct.kpx import Controls
 from mgpd_direct.protocol import SafetyError
@@ -71,7 +71,8 @@ class HardwareWindowV063(HardwareWindow):
         self.preconfigured_available=False
         self.preconfigured_series_available=False
         self.comparison_estimate=None
-        self.working=working_matrix()
+        self.masked_pixels=effective_bad_pixels(cfg)
+        self.working=working_matrix(self.masked_pixels)
         self.working_path=app_home()/"standard_matrix_v75c.json"
         self.cfg_path=None
         for button in (self.choose_work,self.wizard,self.confirm,self.save_button):
@@ -150,6 +151,11 @@ class HardwareWindowV063(HardwareWindow):
                             ("Смещение сенсора, В (если известно)",self.sensor_bias),("Температура, °C (если известна)",self.temperature)):
             form.addRow(title,field)
         self.maps_reuse.toggled.connect(self.update)
+        self.mask_button=QPushButton()
+        self.mask_button.setToolTip("Выбор целых пикселей до подключения или запуска. Для изменения отключите текущий сеанс.")
+        self.mask_button.clicked.connect(self.edit_mask)
+        form.addRow("Маска матрицы",self.mask_button)
+        self.refresh_mask()
         self.plan_label=QLabel()
         form.addRow("План кампании",self.plan_label)
         for field in (self.pol,self.dl,self.shutter):
@@ -235,12 +241,33 @@ class HardwareWindowV063(HardwareWindow):
         # The old engineering workflow is available through its own entry point.
         return
 
+    def refresh_mask(self):
+        self.mask_button.setText(f"Маскирование: {len(self.masked_pixels)} исключено, {len(PIXELS)-len(self.masked_pixels)} активно")
+
+    def edit_mask(self):
+        from .mask_gui import MaskDialog
+        if self.future is not None or self.owner is not None or self.bound_backend is not None:
+            self.message.setText("Отключите текущий сеанс перед изменением маски.")
+            return
+        dialog=MaskDialog(self,self.masked_pixels)
+        if dialog.exec()==QDialog.DialogCode.Accepted:
+            new=dialog.result_mask()
+            if new!=self.masked_pixels:
+                self.masked_pixels=new
+                self.working=working_matrix(new)
+                self.resume_from=None
+                self.map_source=None
+                self.applied=None
+                self.refresh_mask()
+                self.message.setText("Маска обновлена. Изменение выборки требует совместимого эталона и новых карт.")
+                self.update()
+
     def selected_settings(self):
         if not hasattr(self,"scope_comps"):
             return self.settings
         s,f=self.clock_profile.currentData()
         currents=tuple(int(x.strip()) for x in self.scope_currents.text().split(",") if x.strip())
-        cfg=replace(self.settings,clock_sclk_mhz=s,clock_fclk_mhz=f,comparators=tuple(self.scope_comps.currentData()),
+        cfg=replace(self.settings,masked_pixels=self.masked_pixels,clock_sclk_mhz=s,clock_fclk_mhz=f,comparators=tuple(self.scope_comps.currentData()),
                     current_codes=currents,model_mode=self.model_mode.currentData(),reference_policy=self.reference_policy.currentData(),
                     measurement_profile=self.measurement_mode.currentData(),enable_live_gui=self.monitor_auto.isChecked(),
                     sample_id=self.sample.text().strip(),chip_id=self.sample_chip.text().strip(),reuse_saved_maps=self.maps_reuse.isChecked(),sensor_material=self.sensor.text().strip(),
@@ -319,6 +346,7 @@ class HardwareWindowV063(HardwareWindow):
         self.monitor_button.setEnabled(bool(self.campaign_path or self.last_folder))
         self.archive_button.setEnabled(bool(self.last_diagnostic and self.last_diagnostic.is_file()))
         self.recover_button.setEnabled(not busy and unresolved and self.working is not None)
+        self.mask_button.setEnabled(not busy and not attached)
         self.clock_profile.setEnabled(not busy and not attached)
         for field in (self.scope_comps,self.scope_currents,self.model_mode,self.measurement_mode,self.reference_policy,self.sample,self.sample_chip,self.sensor,self.sensor_bias,self.temperature,self.maps_reuse,self.monitor_auto,self.clear_maps_button):
             field.setEnabled(not busy and not attached)
@@ -1013,7 +1041,7 @@ class HardwareWindowV063(HardwareWindow):
         if not item: return
         folder,doc=item
         cfg=doc.get("config",{})
-        if doc.get("software_version")!="v8.2" or not cfg.get("version8"):
+        if doc.get("software_version")!="v8.3" or not cfg.get("version8"):
             self.message.setText("Кампании прежних версий: продолжайте исходным релизом, V8 только для анализа.")
             return
         if self.owner is not None:
@@ -1022,6 +1050,10 @@ class HardwareWindowV063(HardwareWindow):
         if (cfg.get("exposure_s"),cfg.get("noise_exposure_s"))!=(self.settings.exposure_s,self.settings.noise_exposure_s):
             self.message.setText("Экспозиции отличаются: восстановите настройки в calibration_campaign_config.py и перезапустите V8.")
             return
+        from comparator_characterization.pixel_masks import normalize_bad_pixel_map
+        self.masked_pixels=normalize_bad_pixel_map(doc.get("masked",[]))
+        self.working=working_matrix(self.masked_pixels)
+        self.refresh_mask()
         self.resume_from=folder
         self.mode.setCurrentIndex(self.mode.findData(doc["mode"]))
         self.clock_profile.setCurrentIndex(0 if cfg.get("clock_sclk_mhz")==10 else 1)
@@ -1043,9 +1075,11 @@ class HardwareWindowV063(HardwareWindow):
         from EO_cfg import DEFAULT_FIELD_VALUES,DAC_code_DL
         from pixel_matrix import PX_DEFAULT_FIELD_VALUES
         doc=read_json(Path(folder)/"metadata"/"campaign.json",{})
-        if doc.get("software_version")!="v8.2":
+        if doc.get("software_version")!="v8.3":
             raise ValueError("Продолжение кампании прежней версии запрещено")
         saved=doc.get("config",{})
+        if {tuple(p) for p in doc.get("masked",[])} != set(effective_bad_pixels(settings)):
+            raise ValueError("Маска отличается от исходной кампании")
         from dataclasses import asdict
         now=asdict(settings)
         fields=("version8","clock_sclk_mhz","clock_fclk_mhz","model_mode","comparators","current_codes","chip_id",

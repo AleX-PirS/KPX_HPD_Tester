@@ -142,6 +142,8 @@ class Stand:
     def _acquire(self,mode,upper,trim,code,pixels,*,amplitude,signal,tile,settle):
         from comparator_characterization.hardware import ShotRequest
 
+        if not set(pixels) <= set(self.pixels) or not set(tile) <= set(self.pixels):
+            raise ValueError("Запрос содержит исключенный или неактивный пиксель")
         config_started = time.perf_counter()
         self.configure(*mode, upper)
         spec = SPECS[mode[0]]
@@ -312,7 +314,7 @@ def open_stand(prepared, settings, limits, *, profiler=None, tcp_nodelay=False, 
         native = SettledBackend(
             client, base_pixel_configs=_base_pixels(base), counter_key="low",
             noise_settings=noise, shot_executor=UpoPwmShotExecutor(prepared["pwm"]),
-            bad_pixel_map=prepared["bad_pixel_mask"])
+            bad_pixel_map=prepared.get("hardware_bad_pixels",prepared["bad_pixel_mask"]))
         failure = False
         try:
             native.differential_tiles = settings.experimental_delta_tiles

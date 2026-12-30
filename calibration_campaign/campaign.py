@@ -73,12 +73,12 @@ def _physical_reference_spec(mode, settings, limits, prep, backend_kind, hashes=
                 decoder="native/LFSR16/left/stops_at_maximum",
                 decoder_hash=sha256(ROOT/"lfsr_decoder.py"),
                 lut={k: v for k,v in hashes.items() if k.startswith("DAC_CMP_")},
-                bad_pixel_file=sha256(prep["bad_pixel_mask"]) if prep["bad_pixel_mask"] else None,
+                bad_pixel_file=sha256(prep["bad_pixel_mask"]) if prep["bad_pixel_mask"] and not settings.version8 else None,
                 source=backend_kind)
     if settings.fixed_clock_profile:
         result.update(exposure_s=settings.point_exposure_s(None,False), signal_exposure_s=settings.exposure_s, voltage_model=settings.voltage_model)
     if settings.version8:
-        result.update(release="v8.2", sclk_mhz=settings.clock_sclk_mhz,
+        result.update(release="v8.3", sclk_mhz=settings.clock_sclk_mhz,
                       sample_id=settings.sample_id,sensor_material=settings.sensor_material,
                       sensor_bias_v=settings.sensor_bias_v,temperature_c=settings.temperature_c)
     if prep.get("hardware_signature"):
@@ -1181,6 +1181,8 @@ def _config_signature(settings,limits,prep,kind,currents,*,historical=None):
                            signal_protocol=sorted(settings.scurve_amplitudes_mv),
                            signal_nominal=prep["nominal_n"]))
     options = asdict(settings)
+    # Physical signature includes the effective coordinates, not GUI/file origin.
+    options.pop("masked_pixels",None)
     for k in ("results_dir","resume","generate_plots","export_analysis_archive","legacy_protocol","resume_v04",
               *RUNTIME_OPTIONS,*REFERENCE_OPTIONS,*V04_OPTIONS,*V05_OPTIONS):
         options.pop(k)
@@ -1232,7 +1234,7 @@ def _new_campaign(root,settings,limits,prep,kind,physical,signature):
     name = fresh_id()
     path = root/"campaigns"/name
     (path/"metadata").mkdir(parents=True)
-    doc = dict(id=name, schema=SCHEMA, release_schema="kpx-v8-campaign-1" if settings.version8 else "legacy", software_version="v8.2" if settings.version8 else "v7.6c" if settings.fixed_clock_profile else SOFTWARE_VERSION,
+    doc = dict(id=name, schema=SCHEMA, release_schema="kpx-v8-campaign-1" if settings.version8 else "legacy", software_version="v8.3" if settings.version8 else "v7.6c" if settings.fixed_clock_profile else SOFTWARE_VERSION,
                measurement_protocol=MEASUREMENT_PROTOCOL if settings.legacy_protocol else
                    "kpx-v04" if settings.resume_v04 else "kpx-v05",
                threshold_estimator=V04_NOISE_ESTIMATOR if _adaptive_noise(settings) else THRESHOLD_ESTIMATOR,
@@ -1248,6 +1250,8 @@ def _new_campaign(root,settings,limits,prep,kind,physical,signature):
                nominal_bias_lsb=settings.nominal_bias,
                approximate_current_unit="bias_code_plus_nominal_nA_no_traceable_calibration")
     if settings.version8:
+        from .charge import charge_context
+        doc["charge_context"] = charge_context(prep["config"].gain_code)
         doc["current_model_context"] = {str(c): current_model_context(c) for c in settings.current_codes}
         doc["effective_target_bias_code"] = settings.target_bias
     doc["voltage_model"]=settings.voltage_model
@@ -1316,7 +1320,7 @@ def execute(mode, *, config=None, backend=None, limits=None, currents=CURRENTS,
             if original.get("source") != kind or original.get("mode") != mode:
                 raise ValueError("Для продолжения нужны исходный аппаратный источник и режим кампании")
             version = original.get("software_version") or "v01"
-            if settings.version8 and version!="v8.2":
+            if settings.version8 and version!="v8.3":
                 raise ValueError("Кампании прежних версий доступны только для анализа. Продолжайте в исходном релизе.")
             if version in ("v01","v02","v03","v04","v05"):
                 historical = version
@@ -1370,7 +1374,7 @@ def execute(mode, *, config=None, backend=None, limits=None, currents=CURRENTS,
                 raise FileNotFoundError("У прерванной кампании отсутствует исходная SQLite")
             if doc.get("software_version") is None:
                 doc["software_version"] = "v01"
-            doc["last_runner_version"] = "v8.2" if settings.version8 else "v7.6c" if settings.fixed_clock_profile else SOFTWARE_VERSION
+            doc["last_runner_version"] = "v8.3" if settings.version8 else "v7.6c" if settings.fixed_clock_profile else SOFTWARE_VERSION
             print(f"Продолжение {path.name}. Совместимых незавершенных кампаний: {len(resumed)}",flush=True)
         else:
             path,doc = _new_campaign(root,settings,limits,prepared,kind,physical,signature)
