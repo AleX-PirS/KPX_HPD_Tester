@@ -571,9 +571,11 @@ def analyze(path, root, settings, update=False, *, destination=None, profiler=No
             "timing/standalone_costs.csv":phase_costs,"timing/trajectory_actions.csv":traces,
             "diagnostics/maj_targets.csv":profiles,"diagnostics/decisions.csv":diagnostics}
         collect_v04(db,refs,active,volts,Path(spool),tables,settings)
-        if meta.get("software_version") in ("v8.0","v8.1","v8.2","v8.3") and oracle:
+        if meta.get("software_version") in ("v8.0","v8.1","v8.2","v8.3","v9.0") and oracle:
             from .v8_joint import analyze_joint
             tables.update(analyze_joint(oracle,active,tolerance=2.))
+        from .analysis_v9 import analyze_v9
+        tables.update(analyze_v9(db,meta,oracle,active,individual,signal_rows))
         figure_tables = {}
         for filename, rows in tables.items():
             if isinstance(rows, CsvBatches):
@@ -599,6 +601,8 @@ def analyze(path, root, settings, update=False, *, destination=None, profiler=No
             from .figures import build_figures
             started = time.perf_counter()
             build_figures(path,meta,figure_tables)
+            from .analysis_v9 import plot_v9
+            plot_v9(path,figure_tables)
             if profiler:
                 profiler.interval("figures",time.perf_counter()-started)
         if settings.export_analysis_archive:
@@ -615,7 +619,7 @@ def collect_signal(path,db,active,scan_docs,volts,src):
         md,data = db.get(name)
         mode = tuple(md["mode"])
         prefix = dict(comparator=mode[0],bias_code=mode[1],map_key=name.split("/")[-1],source=src)
-        verification = db.get(f"verification/{key(mode)}/{prefix['map_key']}")
+        verification = db.get(f"joint_verification/{key(mode)}/{prefix['map_key'][6:]}") if prefix["map_key"].startswith("joint-") else db.get(f"verification/{key(mode)}/{prefix['map_key']}")
         baseline = verification[1]["center"] if verification and "center" in verification[1] else np.full(len(active),np.nan)
         def ref_for(i):
             return dict(noise_center_mv=baseline[i],column=int(active[i,0]),row=int(active[i,1]))
@@ -651,7 +655,7 @@ def collect_signal(path,db,active,scan_docs,volts,src):
             if md.get("scurve_protocol")=="v05":
                 base=k.removesuffix("/sig")
                 for tail,meaning in (("/search","coarse"),("/noise_probe","noise_probe"),
-                                     ("/sig","detailed"),("/sig_extension","extension"),
+                                     ("/sig","detailed"),("/sig_extension","extension"),("/sig_quality_rescue","quality_rescue"),
                                      ("/bg_sparse","direct_background")):
                     sid=base+tail
                     if sid not in scan_docs:
@@ -826,7 +830,7 @@ def collect_v04(db,refs,active,volts,spool,tables,settings):
 def build_exports(path,db,refs,pending,*,frozen=False,raw_compression=zipfile.ZIP_DEFLATED):
     full, light = path/"analysis_for_chat.zip",path/"analysis_overview.zip"
     all_files = {}
-    keep = ("metadata","features","maps","metrics","scurves","timing","diagnostics","figures")
+    keep = ("metadata","features","maps","metrics","scurves","timing","diagnostics","figures","joint","csa")
     for group in keep:
         for local in sorted((path/group).rglob("*")):
             if local.is_file() and local.suffix != ".tmp" and not local.name.endswith(".tmp.npz"):

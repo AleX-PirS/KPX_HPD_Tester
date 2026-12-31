@@ -39,6 +39,7 @@ class Stand:
         self.pixels = tuple(p for p in limits.pixels if p not in prep["masked"])
         self.mode = self.trim = self.tile = self.threshold = self.pulse = None
         self.window_upper = None
+        self.joint_trims = None
         self.ops = {}
         self.compact, self.profiler = compact, profiler
         self.generation = native.client.connection_generation if compact else None
@@ -53,6 +54,7 @@ class Stand:
         if changed:
             self.mode = self.trim = self.tile = self.pulse = self.threshold = None
             self.window_upper = None
+            self.joint_trims = None
             base = self.prep["config"]
             self.native.initialize_standard_configuration(
                 self.limits.pixels, fclk_mhz=base.main_fclk_mhz,
@@ -71,11 +73,11 @@ class Stand:
         self.mode, self.window_upper = mode, upper
 
     def acquire(self, mode, upper, trim, code, pixels, *, amplitude=None, signal=False,
-                tile=(), settle=None):
+                tile=(), settle=None, joint_trims=None):
         self.ops = {}
         self.exposure_dispatched = False
         self.lost_frame = None
-        options = dict(amplitude=amplitude,signal=signal,tile=tile,settle=settle)
+        options = dict(amplitude=amplitude,signal=signal,tile=tile,settle=settle,joint_trims=joint_trims)
         if not self.compact:
             return self._acquire_with_recovery(mode, upper, trim, code, pixels, options)
         client = self.native.client
@@ -139,7 +141,7 @@ class Stand:
                     + lost.get("upo_acquisition_attempt_count",1))
             return frame
 
-    def _acquire(self,mode,upper,trim,code,pixels,*,amplitude,signal,tile,settle):
+    def _acquire(self,mode,upper,trim,code,pixels,*,amplitude,signal,tile,settle,joint_trims=None):
         from comparator_characterization.hardware import ShotRequest
 
         if not set(pixels) <= set(self.pixels) or not set(tile) <= set(self.pixels):
@@ -148,6 +150,28 @@ class Stand:
         self.configure(*mode, upper)
         spec = SPECS[mode[0]]
         values = tuple(trim)
+        # Only documented comparator trim fields are modified. Stage all
+        # selected maps before the single acknowledged matrix commit.
+        if joint_trims is not None:
+            wanted={c:tuple(int(k) for k in a) for c,a in joint_trims.items()}
+            if (mode[0] not in wanted or wanted[mode[0]]!=values or
+                not set(wanted)<=set(SPECS) or any(len(a)!=len(self.pixels) or
+                any(k<0 or k>31 for k in a) for a in wanted.values())):
+                raise ValueError("Invalid joint trim configuration")
+        else:
+            wanted=None
+        if wanted != self.joint_trims:
+            fields={c:(16,)*len(self.pixels) for c in (self.joint_trims or {})}
+            fields.update(wanted or {})
+            fields[mode[0]]=values
+            edits=list(fields.items())
+            for index,(c,a) in enumerate(edits):
+                self.native.program_trim_map(SPECS[c],self.pixels,dict(zip(self.pixels,a)),
+                                             commit=index==len(edits)-1)
+            self.joint_trims=wanted
+            self.trim=values
+            self.record("joint_trim_map_commit")
+            self.sleep(self.limits.map_settle_s)
         if values != self.trim:
             different = [p for p, k, old in zip(self.pixels, values,
                          self.trim if self.trim is not None else (None,) * len(values)) if k != old]
@@ -346,7 +370,7 @@ class Emulator:
         self.index = {p: j for j, p in enumerate(p for p in limits.pixels if p not in prepared["masked"])}
 
     def acquire(self, mode, upper, trim, code, pixels, *, amplitude=None, signal=False,
-                tile=(), settle=None):
+                tile=(), settle=None, joint_trims=None):
         j = len(self.calls)
         state = (mode, upper, trim, code, amplitude, signal, tile, settle)
         self.calls.append(state)

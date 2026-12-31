@@ -1,0 +1,6 @@
+CMP_B/300 signal/B300/joint-4e9a091a4c47ccc70804/q0/all/sig G=541, R=1: сохранено 70/70, этапов 7/7, ошибок в учтенных базах 39, ETA скана 0.0 мин
+CMP_B/300 signal/B300/joint-4e9a091a4c47ccc70804/q0/all/window/upper G=559, R=1: сохранено 1/4, этапов 7/7, ошибок в учтенных базах 39, ETA скана 0.0 мин
+CMP_B/300 signal/B300/joint-4e9a091a4c47ccc70804/q1/all/sig G=541, R=1: сохранено 70/70, этапов 7/7, ошибок в учтенных базах 39, ETA скана 0.0 мин
+CMP_B/300 signal/B300/joint-4e9a091a4c47ccc70804/q2/all/sig G=541, R=1: сохранено 70/70, этапов 7/7, ошибок в учтенных базах 39, ETA скана 0.0 мин
+joint signal items ['signal/B300/joint-4e9a091a4c47ccc70804'] scans 52 frames 509
+SQL ('ok',)

@@ -33,7 +33,9 @@ class ScurveScanner:
         steps=np.array([position[g] for g in coarse])
         main=opts.scurve_fine_repeats
         max_repeats=opts.scurve_fine_repeats_max
-        common=dict(amplitude=amplitude,tile=pixels,extra=dict(scurve_protocol="v05"))
+        quality=bool(opts.scurve_quality_repeats and opts.signal_policy=="adaptive")
+        common=dict(amplitude=amplitude,tile=pixels,extra=dict(scurve_protocol="v05",
+                    **({"detail_policy":"guarded_flat_regions_v9"} if quality else {})))
         pool=sc.backend if hasattr(sc.backend,"work") else None
         state=np.full(n,SEARCH,np.uint8)
         chosen=None
@@ -147,25 +149,93 @@ class ScurveScanner:
         detailed=profile_buffer(fine.doc,lut)
         state[:]=QUALITY_CHECK
 
-        def execute_detail(ledger, mask, phase):
-            for i in np.flatnonzero(mask.any(1)):
-                base=np.flatnonzero(mask[i]) if opts.scurve_individual_pixel_completion else slots
-                for r in range(main):
-                    live=base[detailed.origin[i,r,base]==Origin.NOT_MEASURED]
-                    if len(live):
-                        on_frame(ledger,detailed,i,codes[i],r,live,phase)
-                publish(ledger,codes[i],i+1,len(codes),len(base),phase)
+        omitted=np.zeros_like(required)
 
-        execute_detail(fine,required,"detail")
-
-        def estimates(stage):
+        def estimates(stage, preliminary=False):
             y,nread,unstable=observations(detailed.counts,detailed.saturated)
             sat=detailed.saturated.any(1)
             def estimate(j):
                 pt=chosen[j]
                 v=lut[pt.center_code] if pt.reason.endswith("_probe_peak") or not np.isfinite(center[j]) else center[j]
-                return characterize_pixel(codes,volts,y[:,j],nread[:,j],unstable[:,j],sat[:,j],pt,center=v,width=cw[j])
+                return characterize_pixel(codes,volts,y[:,j],nread[:,j],unstable[:,j],sat[:,j],pt,
+                    center=v,width=cw[j],minimum=1 if quality else 2,
+                    critical_minimum=1 if preliminary else 2)
             return parallel(stage,estimate)
+
+        def execute_detail(ledger, mask, phase):
+            if not quality:
+                for i in np.flatnonzero(mask.any(1)):
+                    base=np.flatnonzero(mask[i]) if opts.scurve_individual_pixel_completion else slots
+                    for r in range(main):
+                        live=base[detailed.origin[i,r,base]==Origin.NOT_MEASURED]
+                        if len(live):
+                            on_frame(ledger,detailed,i,codes[i],r,live,phase)
+                    publish(ledger,codes[i],i+1,len(codes),len(base),phase)
+                return
+            # Reconstruct the fixed first-pass mask on restart. Only directly
+            # observed stable flat regions outside BOTH measured transition spans
+            # can lose a second exposure. Never infer a repeat or skip a peak.
+            for i in np.flatnonzero(mask.any(1)):
+                base=np.flatnonzero(mask[i]) if opts.scurve_individual_pixel_completion else slots
+                live=base[detailed.origin[i,0,base]==Origin.NOT_MEASURED]
+                if len(live):
+                    on_frame(ledger,detailed,i,codes[i],0,live,phase+"_first")
+                publish(ledger,codes[i],i+1,len(codes),len(live),phase+"_first")
+            # Deliberately use only R0, even when resuming an existing R1.
+            first=detailed.counts[:,0,:]
+            provisional=[]
+            for j in slots:
+                pt=chosen[j]
+                v=lut[pt.center_code] if pt.reason.endswith("_probe_peak") or not np.isfinite(center[j]) else center[j]
+                y=first[:,j]
+                valid=np.isfinite(y)&~detailed.saturated[:,0,j]
+                provisional.append(characterize_pixel(codes,volts,y,valid.astype(int),
+                    np.zeros(len(codes),bool),detailed.saturated[:,0,j],pt,center=v,width=cw[j],
+                    minimum=1,critical_minimum=1))
+            for j,(sides,shape) in enumerate(provisional):
+                if not shape["physical_complete"] or not all(q["levels_reliable"] for q in sides):
+                    continue
+                lo=min(q["g_transition_lo"] for q in sides)
+                hi=max(q["g_transition_hi"] for q in sides)
+                zeros=(first[:,j]==0)&~detailed.saturated[:,0,j]&mask[:,j]
+                run=zeros&np.r_[False,zeros[:-1]]&np.r_[zeros[1:],False]
+                # Guard code neighbours and LUT reversals: protect the
+                # transition voltage interval as well as the raw code range.
+                vlow=min(q["v50_mv"] for q in sides)
+                vhigh=max(q["v50_mv"] for q in sides)
+                exterior=run&((codes<lo-2)|(codes>hi+2))&((volts<vlow)|(volts>vhigh))
+                # Stable internal plateaus: five directly measured adjacent
+                # points, near a strict provisional plateau; keep every
+                # fourth point as a repeated guard, plus all transition spans
+                # and the near-noise-center region.
+                y=first[:,j]
+                flat=np.zeros(len(codes),bool)
+                if len(codes)>=5:
+                    from numpy.lib.stride_tricks import sliding_window_view
+                    local=sliding_window_view(y,5)
+                    usable=(sliding_window_view(mask[:,j],5).all(1)&np.isfinite(local).all(1)&
+                        ~sliding_window_view(detailed.saturated[:,0,j],5).any(1))
+                    for side in sides:
+                        level=side["plateau"]
+                        eps=max(4.,.025*level)
+                        flat[2:-2]|=usable&(np.max(abs(local-level),axis=1)<=eps)&(np.ptp(local,axis=1)<=eps)
+                guard=np.zeros(len(codes),bool)
+                for side in sides:
+                    guard|=(codes>=side["g_transition_lo"]-2)&(codes<=side["g_transition_hi"]+2)
+                center_v=shape["noise_center"]
+                noise_guard=max(3.,4*cw[j]) if np.isfinite(cw[j]) else 5.
+                plateau=flat&~guard&(abs(volts-center_v)>noise_guard)&(np.arange(len(codes))%4!=0)
+                omitted[:,j]|=exterior|plateau
+            for i in np.flatnonzero(mask.any(1)):
+                base=np.flatnonzero(mask[i]) if opts.scurve_individual_pixel_completion else slots
+                live=base[(detailed.origin[i,1,base]==Origin.NOT_MEASURED)&~omitted[i,base]]
+                if not opts.scurve_individual_pixel_completion and len(live):
+                    live=base[detailed.origin[i,1,base]==Origin.NOT_MEASURED]
+                if len(live):
+                    on_frame(ledger,detailed,i,codes[i],1,live,phase+"_confirm")
+                publish(ledger,codes[i],i+1,len(codes),len(live),phase+"_confirm")
+
+        execute_detail(fine,required,"detail")
 
         current=estimates("first_fit")
         extension=np.zeros_like(required)
@@ -187,6 +257,19 @@ class ScurveScanner:
             state[extension.any(0)]=NEEDS_EXTENSION
             execute_detail(ext,extension,"extension")
             required|=extension
+        if quality and omitted.any():
+            check=estimates("quality_check")
+            failed=np.array([not shape["physical_complete"] or not all(q["levels_reliable"] for q in sides)
+                             for sides,shape in check])
+            _,_,disagreement=observations(detailed.counts,detailed.saturated)
+            failed|=(disagreement&required).any(0)
+            rescue_mask=omitted&failed[None,:]&(detailed.origin[:,1,:]==Origin.NOT_MEASURED)
+            if rescue_mask.any():
+                rescue=make("sig_quality_rescue",codes,"signal_quality_rescue",max_repeats)
+                for i in np.flatnonzero(rescue_mask.any(1)):
+                    live=np.flatnonzero(rescue_mask[i])
+                    on_frame(rescue,detailed,i,codes[i],1,live,"restore_exterior_confirmation")
+                    publish(rescue,codes[i],i+1,len(codes),len(live),"quality_rescue")
         # Extra repeats only test locally inconsistent observations. The
         # same immutable pixel mask is reconstructed after restart.
         for r in range(main,max_repeats):
@@ -280,9 +363,14 @@ class ScurveScanner:
             plan_reason=np.array([p.reason for p in chosen]),initial_plan_reason=np.array([p.reason for p in original]),
             intervals=offsets,anchor_codes=anchor_flags,coarse_codes=coarse,
             coarse_class=np.column_stack([p.classes for p in chosen]),center_code=np.array([p.center_code for p in chosen]),
-            mandatory_codes=required.sum(0),probed_pixels=probe_mask.any(0))
+            mandatory_codes=required.sum(0),probed_pixels=probe_mask.any(0),
+            omitted_quality_repeats=(omitted & ~real[:,1,:]).sum(0),
+            quality_omitted_mask=omitted & ~real[:,1,:],
+            quality_grid_codes=codes,
+            omitted_zero_repeats=(omitted & ~real[:,1,:] & (detailed.counts[:,0,:]==0)).sum(0))
         plan_md=dict(mode=mode,pixel_indices=fine.doc["pixel_indices"],amplitude=amplitude,phase=list(pixels),
             estimator="bounded-local-isotonic-v05",scope="two_sides_one_PWM",scurve_protocol="v05",
+            detail_repeat_policy="guarded_flat_regions_v9" if quality else "fixed_two",
             noise_prior_source=noise_source,nominal_n=sc.prepared["nominal_n"],
             background_policy="sparse" if opts.scurve_adaptive_background else "dense",
             background_use="direct_controls_with_separately_labeled_noise_prior",

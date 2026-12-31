@@ -139,6 +139,15 @@ class HardwareWindowV063(HardwareWindow):
         for name,value in (("Новый эталон","refresh"),("Использовать совместимый эталон","reuse"),("Только существующий совместимый","require")):
             self.reference_policy.addItem(name,value)
         self.reference_policy.setCurrentIndex(self.reference_policy.findData(self.settings.reference_policy))
+        self.joint_check=QCheckBox("Общий базовый порог и проверка целого канала")
+        self.joint_check.setChecked(self.settings.joint_calibration)
+        self.joint_check.setToolTip("Выбирает одну цель для всех выбранных компараторов и адресов по максимальному числу каналов в допуске. Проверяет совместно установленные NUM; рабочие окна отдельно.")
+        self.joint_signal=QCheckBox("S-кривые на совместной карте NUM")
+        self.joint_signal.setChecked(self.settings.joint_signal_verification)
+        self.joint_signal.setToolTip("Дополнительная сигнальная проверка общей карты в ALLINCLUSIVE. Увеличивает число измерений.")
+        self.joint_target=QLineEdit("" if self.settings.joint_target_mv is None else str(self.settings.joint_target_mv))
+        self.joint_target.setPlaceholderText("Автоматически")
+        self.joint_target.setToolTip("Общий эффективный порог, мВ. Пустое поле: автоматический выбор. Допуск в calibration_campaign_config.py.")
         self.sample=QLineEdit(self.settings.sample_id)
         self.sample_chip=QLineEdit(self.settings.chip_id)
         self.maps_reuse=QCheckBox("Автоматически искать совместимые сохраненные карты")
@@ -147,10 +156,12 @@ class HardwareWindowV063(HardwareWindow):
         self.sensor_bias=QLineEdit("" if self.settings.sensor_bias_v is None else str(self.settings.sensor_bias_v))
         self.temperature=QLineEdit("" if self.settings.temperature_c is None else str(self.settings.temperature_c))
         for title,field in (("Компараторы",self.scope_comps),("Коды тока",self.scope_currents),("Методы",self.model_mode),
-                            ("Научный профиль",self.measurement_mode),("Полный эталон",self.reference_policy),("Карты",self.maps_reuse),("Источник карт",self.clear_maps_button),("Монитор",self.monitor_auto),("Микросхема",self.sample_chip),("Образец",self.sample),("Сенсор",self.sensor),
+                            ("Научный профиль",self.measurement_mode),("Совместная калибровка",self.joint_check),("Общий порог, мВ",self.joint_target),("Совместный сигнал",self.joint_signal),("Полный эталон",self.reference_policy),("Карты",self.maps_reuse),("Источник карт",self.clear_maps_button),("Монитор",self.monitor_auto),("Микросхема",self.sample_chip),("Образец",self.sample),("Сенсор",self.sensor),
                             ("Смещение сенсора, В (если известно)",self.sensor_bias),("Температура, °C (если известна)",self.temperature)):
             form.addRow(title,field)
         self.maps_reuse.toggled.connect(self.update)
+        self.joint_check.toggled.connect(self.update)
+        self.joint_target.textChanged.connect(self.update)
         self.mask_button=QPushButton()
         self.mask_button.setToolTip("Выбор целых пикселей до подключения или запуска. Для изменения отключите текущий сеанс.")
         self.mask_button.clicked.connect(self.edit_mask)
@@ -269,6 +280,8 @@ class HardwareWindowV063(HardwareWindow):
         currents=tuple(int(x.strip()) for x in self.scope_currents.text().split(",") if x.strip())
         cfg=replace(self.settings,masked_pixels=self.masked_pixels,clock_sclk_mhz=s,clock_fclk_mhz=f,comparators=tuple(self.scope_comps.currentData()),
                     current_codes=currents,model_mode=self.model_mode.currentData(),reference_policy=self.reference_policy.currentData(),
+                    joint_calibration=self.joint_check.isChecked(),joint_signal_verification=self.joint_signal.isChecked(),
+                    joint_target_mv=float(self.joint_target.text().strip()) if self.joint_target.text().strip() else None,
                     measurement_profile=self.measurement_mode.currentData(),enable_live_gui=self.monitor_auto.isChecked(),
                     sample_id=self.sample.text().strip(),chip_id=self.sample_chip.text().strip(),reuse_saved_maps=self.maps_reuse.isChecked(),sensor_material=self.sensor.text().strip(),
                     sensor_bias_v=float(self.sensor_bias.text()) if self.sensor_bias.text().strip() else None,
@@ -321,6 +334,9 @@ class HardwareWindowV063(HardwareWindow):
             s=len(cfg.comparators) if len(cfg.current_codes)>1 else 0
             counts={"allinclusive":5*n+s,"fast":2*n+s,"full_all":n,"full_single":n,
                     "statistical":3*n,"neural":3*n,"scurves":n,"verification":n}
+            if cfg.joint_calibration and len(cfg.comparators)>1:
+                for name in ("allinclusive","fast","statistical","neural"):
+                    counts[name]+=len(cfg.current_codes)
             self.plan_label.setText(f"{counts.get(self.mode.currentData(),'переменный')} этапов; {n} режимов" if self.mode.currentData()!="profiling" else "Диагностический профиль")
         else:
             self.plan_label.setText("Проверьте параметры")
@@ -348,7 +364,7 @@ class HardwareWindowV063(HardwareWindow):
         self.recover_button.setEnabled(not busy and unresolved and self.working is not None)
         self.mask_button.setEnabled(not busy and not attached)
         self.clock_profile.setEnabled(not busy and not attached)
-        for field in (self.scope_comps,self.scope_currents,self.model_mode,self.measurement_mode,self.reference_policy,self.sample,self.sample_chip,self.sensor,self.sensor_bias,self.temperature,self.maps_reuse,self.monitor_auto,self.clear_maps_button):
+        for field in (self.scope_comps,self.scope_currents,self.model_mode,self.measurement_mode,self.reference_policy,self.sample,self.sample_chip,self.sensor,self.sensor_bias,self.temperature,self.maps_reuse,self.monitor_auto,self.clear_maps_button,self.joint_check,self.joint_target,self.joint_signal):
             field.setEnabled(not busy and not attached)
         self.exp_button.setEnabled(not busy and checked and bool(feature))
         for field in (self.mode,self.pol,self.dl,self.shutter,self.resume_button,self.maps_button):
@@ -573,7 +589,7 @@ class HardwareWindowV063(HardwareWindow):
                     self.applied=DirectSetup(Controls(),BASE)
         self.submit(run,finished)
 
-    def _submit_direct_operation(self, operation, success=None, *, apply=True, close_after=False):
+    def _submit_direct_operation(self, operation, success=None, *, apply=True, close_after=False, recover=None):
         try:
             request=self.request()
             if not self.working:
@@ -590,11 +606,39 @@ class HardwareWindowV063(HardwareWindow):
         self.stop_event.clear()
         self.measuring=True
         def run():
+            nonlocal owner
             if fresh:
                 self.events.put(("state",self._connect_direct(owner)))
             if apply:
                 owner.apply(request.controls,request.options)
-            result=operation(owner,request)
+            try:
+                result=operation(owner,request)
+            except TimeoutError as error:
+                # A new TCP session, not a resend on a desynchronized socket.
+                # A fresh physical idle/GPIO/register gate in ProductionOwner
+                # is still mandatory, and scientific resume pins the same DB.
+                lost=getattr(error,"campaign_lost_shot",{}) or {}
+                known_no_exposure=(lost.get("upo_acquisition_attempt_count")==0 and
+                                   lost.get("attempt_id") is None)
+                if (recover is None or not recover() or self.stop_event.is_set() or
+                        not owner.failed or not known_no_exposure):
+                    raise
+                old=owner
+                from kpx_v063.diagnostics import note
+                note("V9: тайм-аут до экспозиции; одна попытка нового сеанса с проверкой idle")
+                try:
+                    old.close()
+                except Exception:
+                    if not old.failed: raise
+                import time
+                time.sleep(1.0)
+                if self.stop_event.is_set(): raise
+                owner=ProductionOwner(ipv4=old.ipv4,stop=self.stop_event,logs=old.logs,
+                    leases=old.leases,selected_vendor=old.selected_vendor,settings=old.settings)
+                self.owner=owner
+                self.events.put(("state",self._connect_direct(owner)))
+                owner.apply(request.controls,request.options)
+                result=operation(owner,request)
             if close_after:
                 owner.close()
             return result
@@ -1037,18 +1081,18 @@ class HardwareWindowV063(HardwareWindow):
         self.message.setText("Историческое сравнение LEGACY завершено. В v7.6c используются постоянные частоты DIRECT.")
 
     def pick_resume(self):
-        item=self.choose_campaign("Кампания V8 для продолжения")
+        item=self.choose_campaign("Кампания V9 для продолжения")
         if not item: return
         folder,doc=item
         cfg=doc.get("config",{})
-        if doc.get("software_version")!="v8.3" or not cfg.get("version8"):
-            self.message.setText("Кампании прежних версий: продолжайте исходным релизом, V8 только для анализа.")
+        if doc.get("software_version")!="v9.0" or not cfg.get("version8"):
+            self.message.setText("Кампании прежних версий: продолжайте исходным релизом, V9 только для анализа.")
             return
         if self.owner is not None:
             self.message.setText("Отключите текущий сеанс перед выбором кампании.")
             return
         if (cfg.get("exposure_s"),cfg.get("noise_exposure_s"))!=(self.settings.exposure_s,self.settings.noise_exposure_s):
-            self.message.setText("Экспозиции отличаются: восстановите настройки в calibration_campaign_config.py и перезапустите V8.")
+            self.message.setText("Экспозиции отличаются: восстановите настройки в calibration_campaign_config.py и перезапустите V9.")
             return
         from comparator_characterization.pixel_masks import normalize_bad_pixel_map
         self.masked_pixels=normalize_bad_pixel_map(doc.get("masked",[]))
@@ -1059,6 +1103,9 @@ class HardwareWindowV063(HardwareWindow):
         self.clock_profile.setCurrentIndex(0 if cfg.get("clock_sclk_mhz")==10 else 1)
         self.scope_comps.setCurrentIndex(max(0,self.scope_comps.findData(tuple(cfg.get("comparators",SPECS)))))
         self.scope_currents.setText(",".join(map(str,cfg.get("current_codes",(300,)))))
+        self.joint_check.setChecked(cfg.get("joint_calibration",False))
+        self.joint_signal.setChecked(cfg.get("joint_signal_verification",False))
+        self.joint_target.setText("" if cfg.get("joint_target_mv") is None else str(cfg["joint_target_mv"]))
         self.model_mode.setCurrentIndex(self.model_mode.findData(cfg.get("model_mode","replay")))
         self.measurement_mode.setCurrentIndex(self.measurement_mode.findData(cfg.get("measurement_profile","adaptive")))
         self.reference_policy.setCurrentIndex(self.reference_policy.findData(cfg.get("reference_policy","refresh")))
@@ -1075,7 +1122,7 @@ class HardwareWindowV063(HardwareWindow):
         from EO_cfg import DEFAULT_FIELD_VALUES,DAC_code_DL
         from pixel_matrix import PX_DEFAULT_FIELD_VALUES
         doc=read_json(Path(folder)/"metadata"/"campaign.json",{})
-        if doc.get("software_version")!="v8.3":
+        if doc.get("software_version")!="v9.0":
             raise ValueError("Продолжение кампании прежней версии запрещено")
         saved=doc.get("config",{})
         if {tuple(p) for p in doc.get("masked",[])} != set(effective_bad_pixels(settings)):
@@ -1084,7 +1131,8 @@ class HardwareWindowV063(HardwareWindow):
         now=asdict(settings)
         fields=("version8","clock_sclk_mhz","clock_fclk_mhz","model_mode","comparators","current_codes","chip_id",
                   "sample_id","sensor_material","sensor_bias_v","temperature_c","exposure_s","noise_exposure_s",
-                  "reference_policy","reuse_saved_maps","measurement_profile")
+                  "reference_policy","reuse_saved_maps","measurement_profile","joint_calibration","joint_target_mv",
+                  "joint_tolerance_mv","joint_signal_verification","scurve_quality_repeats")
         for field in fields:
             v=now[field]
             if isinstance(v,tuple): v=list(v)
@@ -1118,24 +1166,28 @@ class HardwareWindowV063(HardwareWindow):
         self.clear_error()
         self.campaign_path=None
         self.measuring=True
+        resume_state={"path":resume,"opened":False}
         def monitor(path,root):
+            resume_state["path"]=path
             attach(path)
             self.events.put(("campaign_path",path))
-            if settings.enable_live_gui:
+            if settings.enable_live_gui and not resume_state["opened"]:
                 launch_monitor(path,root)
+                resume_state["opened"]=True
         def run(backend):
-            if resume is not None:
-                attach(resume)
+            if resume_state["path"] is not None:
+                attach(resume_state["path"])
             if mode=="profiling":
                 return profile(settings,backend=backend)
             return execute(mode,config=replace(settings,enable_live_gui=True),backend=backend,source_path=self.map_source,
-                           resume_from=resume,monitor=monitor)
+                           resume_from=resume_state["path"],monitor=monitor)
         def done(path):
             self.remember_folder(path)
             self.resume_from=None
             self.message.setText(f"Кампания завершена. {path}")
         if direct:
-            self._submit_direct_operation(lambda owner,request:run(owner.backend()),done)
+            self._submit_direct_operation(lambda owner,request:run(owner.backend()),done,
+                recover=lambda: settings.auto_idle_recovery and mode!="profiling" and resume_state["path"] is not None)
         else:
             self.submit_legacy(run,done,resume=resume)
 

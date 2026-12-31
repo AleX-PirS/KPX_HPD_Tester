@@ -211,10 +211,20 @@ class MeasurementEngine:
             raise ProtocolError(f'unknown ICR state: {self.status_word:#010x}') from error
 
     def _wait(self, state, predicate, phase, *, timeout=0.25, consecutive=2):
-        until = self.clock.monotonic() + timeout
+        begin = self.clock.monotonic()
+        until = begin + timeout
+        history = []
         successes = 0
         while self.clock.monotonic() < until:
-            observed = self._read_status()
+            t=self.clock.monotonic()
+            try:
+                observed = self._read_status()
+            except Exception as error:
+                error.icr_wait_history = history
+                raise
+            history.append(dict(icr=f"0x{observed.word:08X}", elapsed_s=self.clock.monotonic()-begin,
+                                read_s=self.clock.monotonic()-t))
+            history=history[-16:]
             if observed.state == state and predicate(observed):
                 successes += 1
                 if successes >= consecutive:
@@ -226,6 +236,8 @@ class MeasurementEngine:
         error = TimeoutError(f'{phase}: FSM {state.name} timeout, last ICR={last.get("icr", "unavailable")}')
         error.operation = phase
         error.icr_details = last
+        error.icr_wait_history = history
+        error.icr_wait_elapsed_s = self.clock.monotonic()-begin
         error.expected = {
             'connect_idle': 'SHUTTER_WAIT и все FIFO пусты',
             'before_stock_reset': 'SHUTTER_WAIT и все FIFO пусты',

@@ -1,0 +1,23 @@
+[20261231T075731-60c724] fast/B300
+CMP_B/300 pilot/B300/noise16 G=589, R=1: сохранено 49/49, этапов 0/7, ошибок в учтенных базах 0, ETA скана 0.0 мин
+CMP_B/300 pilot/B300/window/upper G=575, R=1: сохранено 1/6, этапов 0/7, ошибок в учтенных базах 0, ETA скана 0.0 мин
+CMP_B/300 current_pilot/B300 G=589, R=1: сохранено 49/49, этапов 0/7, ошибок в учтенных базах 13, ETA скана 0.0 мин
+[20261231T075731-60c724] fast/C300
+CMP_C/300 pilot/C300/noise16 G=589, R=1: сохранено 49/49, этапов 1/7, ошибок в учтенных базах 13, ETA скана 0.0 мин
+CMP_C/300 current_pilot/C300 G=589, R=1: сохранено 49/49, этапов 1/7, ошибок в учтенных базах 26, ETA скана 0.0 мин
+[20261231T075731-60c724] fast/D300
+CMP_D/300 pilot/D300/noise16 G=589, R=1: сохранено 49/49, этапов 2/7, ошибок в учтенных базах 26, ETA скана 0.0 мин
+CMP_D/300 current_pilot/D300 G=589, R=1: сохранено 49/49, этапов 2/7, ошибок в учтенных базах 39, ETA скана 0.0 мин
+[20261231T075731-60c724] verification/B300
+CMP_B/300 verification/B300/9f5254775ab94946 G=589, R=1: сохранено 49/49, этапов 3/7, ошибок в учтенных базах 39, ETA скана 0.0 мин
+[20261231T075731-60c724] verification/C300
+CMP_C/300 verification/C300/9f5254775ab94946 G=589, R=1: сохранено 49/49, этапов 4/7, ошибок в учтенных базах 39, ETA скана 0.0 мин
+[20261231T075731-60c724] verification/D300
+CMP_D/300 verification/D300/9f5254775ab94946 G=589, R=1: сохранено 49/49, этапов 5/7, ошибок в учтенных базах 39, ETA скана 0.0 мин
+[20261231T075731-60c724] joint/300
+CMP_B/300 joint_verification/B300/4e9a091a4c47ccc70804 G=589, R=1: сохранено 49/49, этапов 6/7, ошибок в учтенных базах 39, ETA скана 0.0 мин
+CMP_C/300 joint_verification/C300/4e9a091a4c47ccc70804 G=589, R=1: сохранено 49/49, этапов 6/7, ошибок в учтенных базах 39, ETA скана 0.0 мин
+CMP_D/300 joint_verification/D300/4e9a091a4c47ccc70804 G=589, R=1: сохранено 49/49, этапов 6/7, ошибок в учтенных базах 39, ETA скана 0.0 мин
+V9_FAST /tmp/kpx_v9_fast/campaigns/20261231T075731-60c724 complete complete {'by_kind': {'current_selection': 0, 'fast': 3, 'joint': 1, 'verification': 3}, 'n_stages': 7} ['joint_verification/B300/4e9a091a4c47ccc70804', 'joint_verification/C300/4e9a091a4c47ccc70804', 'joint_verification/D300/4e9a091a4c47ccc70804'] {'auto_mask': False, 'baseline_not_operating_threshold': True, 'checksum': '4e9a091a4c47ccc70804', 'comparators': ['CMP_B', 'CMP_C', 'CMP_D'], 'current': 300, 'reference_comparators': [], 'selected_scope': ['CMP_B', 'CMP_C', 'CMP_D'], 'status': 'verified_selected_paths', 'target_mv': 547.4192578300638, 'tolerance_mv': 2.0, 'unobserved_comparators': ['CMP_A']} 1128
+SQL ('ok',)
+EXPORT 391293

@@ -225,6 +225,8 @@ class QuickEngine(SequenceEngine):
         if self.link.stock_cfg_enabled:
             if phase=="new_data":
                 options["timeout"]=4.5
+            elif phase=="analog_idle":
+                options["timeout"]=1.5
             elif phase=="post_readout":
                 options["timeout"]=6.0
             elif phase.startswith("stock_") or phase.startswith("before_stock_") or phase.startswith("after_stock_"):
@@ -446,6 +448,8 @@ class QuickOwner(DirectOwner):
                     or getattr(engine,"phase",None) or phase, **recorded,
                     expected=getattr(error,"expected","Точный ответ ПЛК и штатное состояние текущей операции"),
                     failed_condition=str(error),
+                    icr_wait_history=getattr(error,"icr_wait_history",[]),
+                    icr_wait_elapsed_s=getattr(error,"icr_wait_elapsed_s",None),
                     next_action=getattr(error,"next_action",RECOVERY_ACTION if self._tracked else
                                         "Проверьте соединение и штатное состояние в MGPDLab."),
                     exchange={} if link is None else link.last_exchange,

@@ -167,8 +167,8 @@ def transition(code, voltage, y, n, unstable, center, noise_width, polarity, pla
     return f
 
 
-def characterize_pixel(g, voltage, y, n, unstable, sat, plan, *, center, width):
-    reverse=np.isfinite(voltage)&np.isfinite(y)&(n>=2)
+def characterize_pixel(g, voltage, y, n, unstable, sat, plan, *, center, width, minimum=2, critical_minimum=2):
+    reverse=np.isfinite(voltage)&np.isfinite(y)&(n>=minimum)
     band=mask_intervals(g,plan.intervals)
     measured=np.where(band&reverse,y,np.nan)
     n=np.where(band&reverse,n,0)
@@ -184,7 +184,7 @@ def characterize_pixel(g, voltage, y, n, unstable, sat, plan, *, center, width):
     if not np.isfinite(center):
         vv=voltage[band&np.isfinite(voltage)]
         center=float(np.median(vv)) if len(vv) else np.nan
-    sides=[transition(g,voltage,measured,n,unstable,center,width,p) for p in (-1,1)]
+    sides=[transition(g,voltage,measured,n,unstable,center,width,p,minimum=critical_minimum) for p in (-1,1)]
     lower_count=[s["lower_count"] for s in sides]
     if np.isfinite(lower_count).all():
         delta=abs(lower_count[0]-lower_count[1])
@@ -196,7 +196,7 @@ def characterize_pixel(g, voltage, y, n, unstable, sat, plan, *, center, width):
                 sides[i][key]=np.nan
     bounds=np.array([f["g_plateau"] for f in sides])
     central=bool(pos.any() and np.count_nonzero(band)==sum(hi-lo+1 for lo,hi in plan.intervals)
-                 and (n[band]>=2).all() and all(np.isfinite(s["g_zero"]) for s in sides))
+                 and (n[band]>=minimum).all() and all(np.isfinite(s["g_zero"]) for s in sides))
     if central and np.isfinite(bounds).all():
         if plan.kind=="SEPARATED":
             hlo,hhi=plan.intervals[1]
@@ -209,17 +209,17 @@ def characterize_pixel(g, voltage, y, n, unstable, sat, plan, *, center, width):
         else:
             hlo,hhi=bounds.min(),bounds.max()
         interval=(g>=hlo)&(g<=hhi)
-        central=bool(central and (n[interval]>=2).all() and np.count_nonzero(interval)==hhi-hlo+1
+        central=bool(central and (n[interval]>=minimum).all() and np.count_nonzero(interval)==hhi-hlo+1
                      and np.min(voltage[interval])<=center<=np.max(voltage[interval]))
     elif central:
         interval=overall
-        central=bool((n[overall]>=2).all() and np.count_nonzero(overall)==upper-lower+1)
+        central=bool((n[overall]>=minimum).all() and np.count_nonzero(overall)==upper-lower+1)
     else:
         interval=band
     physical=bool(central and pos.any() and not sat[band].any())
     if sat[band].any():
         status="SATURATION"
-    elif not (n[band]>=2).all():
+    elif not (n[band]>=minimum).all():
         status="INVALID_DATA"
     elif not pos.any():
         status="NO_RESPONSE"

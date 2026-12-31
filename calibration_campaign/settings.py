@@ -49,6 +49,13 @@ V05_OPTIONS = ("scurve_protocol","scurve_detail_strategy","scurve_fine_margin_co
 @dataclass(frozen=True)
 class Settings:
     version8: bool = False
+    sqlite_chain_commit: bool = False
+    auto_idle_recovery: bool = False
+    scurve_quality_repeats: bool = False
+    joint_calibration: bool = False
+    joint_signal_verification: bool = False
+    joint_tolerance_mv: float = 2.0
+    joint_target_mv: float | None = None
     # None uses the existing .env BAD_PIXEL_MASK; explicit tuple overrides it.
     masked_pixels: tuple | None = None
     clock_sclk_mhz: int = 5
@@ -177,6 +184,10 @@ class Settings:
         return cls(**values)
 
     def validate(self):
+        if not math.isfinite(self.joint_tolerance_mv) or self.joint_tolerance_mv<=0:
+            raise ValueError("joint_tolerance_mv must be positive")
+        if self.joint_target_mv is not None and not math.isfinite(self.joint_target_mv):
+            raise ValueError("joint_target_mv must be finite")
         if self.version8:
             if len(effective_bad_pixels(self)) == len(PIXELS):
                 raise ValueError("Нельзя исключить всю рабочую матрицу")

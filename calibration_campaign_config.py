@@ -157,3 +157,16 @@ TEMPERATURE_C = None
 # tuples override the file, e.g. ((17, 3), (29, 22)). GUI selection is saved in
 # the campaign and is immutable during acquisition.
 MASKED_PIXELS = None
+
+# V9: durable chained SQLite transactions and conservative adaptive S-curve repeats.
+SQLITE_CHAIN_COMMIT = True
+SCURVE_QUALITY_REPEATS = True
+JOINT_CALIBRATION = True
+JOINT_TOLERANCE_MV = 2.0
+JOINT_TARGET_MV = None  # None: maximize the number of usable whole channels.
+
+# One bounded fresh connection after a pre-exposure timeout; idle gate remains mandatory.
+AUTO_IDLE_RECOVERY = True
+
+# Optional physical S-curves on the jointly selected NUM configuration (ALLINCLUSIVE).
+JOINT_SIGNAL_VERIFICATION = False

@@ -67,6 +67,7 @@ class Scanner:
         self.backend, self.store, self.prepared = backend, store, prepared
         self.settings, self.limits, self.progress = settings, limits, progress
         self.campaign_id=campaign_id
+        self.joint_trims=None
         self.pixels = tuple(p for p in limits.pixels if p not in prepared["masked"])
         self.index = {p: j for j, p in enumerate(self.pixels)}
         self._last = 0.
@@ -84,6 +85,8 @@ class Scanner:
                "repeats": repeats, "upper": upper, "window": SPECS[mode[0]].name,
                "amplitude": amplitude, "signal": signal, "tile": tile, "settle": settle,
                "source": self.backend.kind}
+        if self.joint_trims is not None:
+            doc["joint_trims"]=self.joint_trims
         if adaptive_reference:
             doc["repeat_policy"] = "adaptive_nonzero"
             return self.adaptive_scan(name, mode, doc, pixels)
@@ -105,6 +108,8 @@ class Scanner:
                 if (code, repeat) in present:
                     continue
                 args = dict(amplitude=amplitude, signal=signal, tile=tile, settle=settle)
+                if self.joint_trims is not None:
+                    args["joint_trims"]=self.joint_trims
                 if self.backend.kind == "replay":
                     args["repeat"] = repeat
                 frame = self.store.take(name, code, repeat, len(pixels),
@@ -133,7 +138,7 @@ class Scanner:
             key = (code, repeat)
             if key not in saved:
                 def action():
-                    return self.backend.acquire(mode,upper,trim,code,pixels)
+                    return self.backend.acquire(mode,upper,trim,code,pixels,**({"joint_trims":self.joint_trims} if self.joint_trims is not None else {}))
                 def assess(frame):
                     evidence = assess_frame(frame)
                     if repeat==0:

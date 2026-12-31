@@ -54,6 +54,8 @@ class FrameLedger:
                       grid=self.grid,repeats=repeats,upper=self.upper,window=SPECS[mode[0]].name,
                       amplitude=amplitude,signal=signal,tile=tile,settle=None,source=self.backend.kind,
                       measurement_kernel="v04",role=role,repeat_policy=policy,**(extra or {}))
+        if scanner.joint_trims is not None:
+            self.doc["joint_trims"]=scanner.joint_trims
         self.store.scan(name,self.doc)
         self.saved=self.store.present(name)
         self.partial=self.store.partial_counts(name)
@@ -80,6 +82,8 @@ class FrameLedger:
 
         def measure():
             opts=dict(amplitude=operation.amplitude,signal=operation.signal,tile=operation.tile)
+            if self.scanner.joint_trims is not None:
+                opts["joint_trims"]=self.scanner.joint_trims
             if self.replay:
                 opts["repeat"]=operation.repeat
             return self.backend.acquire(operation.mode,operation.upper,operation.trim,operation.code,

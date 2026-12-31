@@ -331,7 +331,7 @@ class Reader:
                 if scan.get("role","").startswith("signal"):
                     base=selected_scan.rsplit("/",1)[0]
                     signal_md,signal_arrays=self.item(db,target,"scurve_state/"+base)
-                    for suffix in ("search","sig","sig_extension","noise_probe","bg_sparse"):
+                    for suffix in ("search","sig","sig_extension","sig_quality_rescue","noise_probe","bg_sparse"):
                         other=base+"/"+suffix
                         lookup=docs.get(other)
                         if lookup and other!=selected_scan:
@@ -569,11 +569,25 @@ def profile_values(data, indices, local, cache):
     for i, g in enumerate(codes):
         first = frames.get((g,0))
         if first is None:
+            if scan.get("role")=="signal_quality_rescue" and (rescue:=frames.get((g,1))) is not None:
+                observed=read_slots(rescue.details,len(indices))
+                valid=(rescue.flags & VALID)!=0
+                counts[observed]+=valid
+                opportunities[observed]+=1
+                if local.size and (at:=np.flatnonzero(observed==local[0])).size and valid[at[0]]:
+                    series.append((g,velocity[g] if len(velocity)>g else None,1,int(rescue.count[at[0]])))
             continue
         required = (1 if first.details.get("reference_frame_status")=="zero" else
                     repeats_n) if scan.get("repeat_policy")=="adaptive_nonzero" else repeats_n
         first_slots=read_slots(first.details,len(indices))
-        opportunities[first_slots]+=2 if v05 and scan.get("role")=="signal_fine" else required
+        opportunities[first_slots]+=2 if v05 and scan.get("role") in ("signal_fine","signal_extension") else required
+        state=data.get("signal_arrays",{})
+        if scan.get("detail_policy")=="guarded_flat_regions_v9" and scan.get("role") in ("signal_fine","signal_extension"):
+            grid=np.asarray(state.get("quality_grid_codes",[]))
+            at=np.flatnonzero(grid==g)
+            if len(at) and "quality_omitted_mask" in state:
+                omitted=state["quality_omitted_mask"][at[0],first_slots]
+                opportunities[first_slots[omitted]]-=1
         for r in range(repeats_n):
             frame = frames.get((g,r))
             if frame is None:

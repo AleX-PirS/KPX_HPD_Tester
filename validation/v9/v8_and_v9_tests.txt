@@ -1,0 +1,8 @@
+........synthetic S-curves: 586 -> 541 physical calls, 155 omitted reads
+Предупреждение: progress.json временно недоступен: locked. Измерения продолжаются; SQLite и контрольные точки обязательны.
+Предупреждение: progress.json не обновлен: Object of type object is not JSON serializable
+.
+----------------------------------------------------------------------
+Ran 9 tests in 7.852s
+
+OK

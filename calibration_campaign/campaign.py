@@ -78,7 +78,7 @@ def _physical_reference_spec(mode, settings, limits, prep, backend_kind, hashes=
     if settings.fixed_clock_profile:
         result.update(exposure_s=settings.point_exposure_s(None,False), signal_exposure_s=settings.exposure_s, voltage_model=settings.voltage_model)
     if settings.version8:
-        result.update(release="v8.3", sclk_mhz=settings.clock_sclk_mhz,
+        result.update(release="v9.0", sclk_mhz=settings.clock_sclk_mhz,
                       sample_id=settings.sample_id,sensor_material=settings.sensor_material,
                       sensor_bias_v=settings.sensor_bias_v,temperature_c=settings.temperature_c)
     if prep.get("hardware_signature"):
@@ -134,6 +134,7 @@ class Campaign:
         return self._models
 
     def save(self):
+        self.store.flush()
         write_json(self.path/"metadata"/"campaign.json",self.doc)
 
     def stage(self, name, function, *args):
@@ -175,6 +176,9 @@ class Campaign:
             transport_uncertain=sum(db.uncertain for db in databases) if self.backend.kind=="hardware" or self.backend.kind.startswith("baget_") else None,
             rejected_frames=sum(db.rejected for db in databases),
             sqlite_save_s=sum(db.save_s for db in databases),
+            sqlite_final_flush_s=sum(db.flush_s for db in databases),
+            sqlite_rolled_back_pending=sum(db.rolled_back_pending for db in databases),
+            sqlite_chain_commit=self.settings.sqlite_chain_commit,
             pipeline=self.backend.metrics() if hasattr(self.backend,"metrics") else None,
             progress_writer=self._progress_publisher.metrics() if self._progress_publisher is not None else None))
 
@@ -282,7 +286,9 @@ class Campaign:
             utc=utc(), source=self.backend.kind, elapsed_session_s=time.monotonic()-self.started,
             num=min(scan["trim"]) if min(scan["trim"])==max(scan["trim"]) else None,
             pixels_current_scan=len(scan["pixel_indices"]),
-            group_shots_session=sum(x.shots_saved for x in databases),
+            group_shots_session=sum(x.durable_shots_saved for x in databases),
+            group_shots_pending=sum(x.pending_shots for x in databases),
+            group_shots_received=sum(x.shots_saved for x in databases),
             pixel_samples_session=sum(x.samples_saved for x in databases),
             native_or_emulated_exposures_known=sum(x.exposures_known for x in databases),
             pixel_read_requests_known=sum(x.requested_pixel_reads for x in databases),
@@ -339,7 +345,7 @@ class Campaign:
         plan = ReferencePlan.from_settings(self.settings,self.limits)
         if not plan.codes or not plan.trims or (plan.adaptive and plan.anchor not in plan.trims):
             raise ValueError("Сетка эталона пуста или не содержит заданный номинальный NUM")
-        with Store(path) as store:
+        with Store(path,chain_commit=self.settings.sqlite_chain_commit) as store:
             self.progress_stores[store.path] = store
             self.saved_before_session += store.db.execute("SELECT COUNT(*) FROM shots").fetchone()[0]
             sealed = store.get("seal")
@@ -904,6 +910,23 @@ class Campaign:
             self.verify_one(mode,meta,codes,checksum)
 
     def signal(self, mode, methods=None):
+        self._signal_maps(mode,methods)
+        if not self.settings.joint_signal_verification:
+            return
+        saved=self.store.get(f"joint_plan/{mode[1]}")
+        if not saved or saved[0].get("status")!="verified_selected_paths" or mode[0] not in saved[0]["comparators"]:
+            return
+        md,arr=saved
+        j=md["comparators"].index(mode[0])
+        entry=(dict(mode=mode,method="joint_device",target=md["target_mv"],nominal=md["target_mv"],
+                    joint_checksum=md["checksum"]),dict(codes=arr["codes"][j],installed=arr["installed"][j]))
+        self.scanner.joint_trims={c:tuple(map(int,arr["installed"][k])) for k,c in enumerate(md["comparators"])}
+        try:
+            self._signal_maps(mode,("joint_device",),entries=[entry],joint_checksum=md["checksum"])
+        finally:
+            self.scanner.joint_trims=None
+
+    def _signal_maps(self, mode, methods=None, *, entries=None, joint_checksum=None):
         comp = mode[0]
         slug = key(mode)
         adaptive=self.settings.signal_policy=="adaptive" and not self.settings.legacy_protocol
@@ -915,20 +938,23 @@ class Campaign:
         pattern=self.settings.injection_pattern if adaptive else self.limits.tile_pattern
         groups = build_injection_groups(self.pixels,pattern)
         lookup = self.prep["voltage"][comp]
-        for meta,data in self.maps(mode):
+        for meta,data in (entries if entries is not None else self.maps(mode)):
             if methods is not None and meta["method"] not in methods:
                 continue
-            checksum = digest(data["installed"].tolist())[:16]
+            checksum = "joint-"+joint_checksum if joint_checksum else digest(data["installed"].tolist())[:16]
             path = f"signal/{slug}/{checksum}"
             self.store.put(f"signal_map/{slug}/{meta['method']}",dict(ref=path,**meta))
             if self.store.has_item(path):
                 continue
             trim = data["installed"]
-            self.verify_one(mode,meta,trim,checksum)
-            if adaptive:
-                self.store.put(f"verify_map/{slug}/{meta['method']}",dict(
-                    mode=mode,method=meta["method"],ref=f"verification/{slug}/{checksum}"))
-            verified_path=f"verification/{slug}/{checksum}"
+            if joint_checksum:
+                verified_path=f"joint_verification/{slug}/{joint_checksum}"
+            else:
+                self.verify_one(mode,meta,trim,checksum)
+                verified_path=f"verification/{slug}/{checksum}"
+                if adaptive:
+                    self.store.put(f"verify_map/{slug}/{meta['method']}",dict(
+                        mode=mode,method=meta["method"],ref=verified_path))
             verified=self.store.get(verified_path)[1]
             prior=self.store.get("noise_state/"+verified_path) if v05 else None
             fitted=verified["center"]
@@ -1059,6 +1085,13 @@ class Campaign:
                 printed.append(meta["method"])
         return printed
 
+    def joint_device(self, current, comps, use_reference):
+        from .v9_joint import calibrate
+        if use_reference and not hasattr(self,"_joint_reference"):
+            from .analysis import reference_features
+            self._joint_reference=reference_features(self.path,self.root,self.store,self.prep["voltage"],self.path)[0]
+        calibrate(self,current,comps,self._joint_reference if use_reference else {})
+
     def execute(self, mode, currents, source=None):
         comp = self.settings.single_comparator
         v8 = self.settings.version8
@@ -1073,6 +1106,9 @@ class Campaign:
         if v8:
             totals.update(fast=2*len(all_modes)+selections,full_all=len(all_modes),
                           allinclusive=5*len(all_modes)+selections)
+        joint=bool(v8 and self.settings.joint_calibration and len(comps)>1 and
+                   mode in ("fast","allinclusive","statistical","neural"))
+        if joint: totals[mode]+=len(currents)
         self.doc["progress_stages"] = dict(n_stages=totals[mode])
         if v8:
             n=len(all_modes)
@@ -1085,6 +1121,7 @@ class Campaign:
                 "verification":{"verification":n},"scurves":{"scurves":n},
                 "semifull":{}}
             self.doc["progress_stages"]["by_kind"]=by_kind[mode]
+            if joint: self.doc["progress_stages"]["by_kind"]["joint"]=len(currents)
             self.save()
         if mode in ("full_single","full_all"):
             modes = all_modes if v8 else full_plan(comp if mode == "full_single" else None,currents)
@@ -1117,6 +1154,8 @@ class Campaign:
             if mode == "fast":
                 for m in all_modes:
                     self.stage(f"verification/{key(m)}",self.verify,m)
+                if joint:
+                    for i in currents: self.stage(f"joint/{i}",self.joint_device,i,comps,False)
                 return
         if mode == "semifull":
             comp = comps[0] if v8 else comp
@@ -1150,6 +1189,8 @@ class Campaign:
         self.checkpoint("models")
         for m in all_modes if mode in ("allinclusive","semifull") else modes:
             self.stage(f"verification/{key(m)}",self.verify,m)
+        if joint:
+            for i in currents: self.stage(f"joint/{i}",self.joint_device,i,comps,True)
         if signal_modes:
             self.checkpoint("verification")
         for m in signal_modes:
@@ -1234,7 +1275,7 @@ def _new_campaign(root,settings,limits,prep,kind,physical,signature):
     name = fresh_id()
     path = root/"campaigns"/name
     (path/"metadata").mkdir(parents=True)
-    doc = dict(id=name, schema=SCHEMA, release_schema="kpx-v8-campaign-1" if settings.version8 else "legacy", software_version="v8.3" if settings.version8 else "v7.6c" if settings.fixed_clock_profile else SOFTWARE_VERSION,
+    doc = dict(id=name, schema=SCHEMA, release_schema="kpx-v8-campaign-1" if settings.version8 else "legacy", software_version="v9.0" if settings.version8 else "v7.6c" if settings.fixed_clock_profile else SOFTWARE_VERSION,
                measurement_protocol=MEASUREMENT_PROTOCOL if settings.legacy_protocol else
                    "kpx-v04" if settings.resume_v04 else "kpx-v05",
                threshold_estimator=V04_NOISE_ESTIMATOR if _adaptive_noise(settings) else THRESHOLD_ESTIMATOR,
@@ -1320,7 +1361,7 @@ def execute(mode, *, config=None, backend=None, limits=None, currents=CURRENTS,
             if original.get("source") != kind or original.get("mode") != mode:
                 raise ValueError("Для продолжения нужны исходный аппаратный источник и режим кампании")
             version = original.get("software_version") or "v01"
-            if settings.version8 and version!="v8.3":
+            if settings.version8 and version!="v9.0":
                 raise ValueError("Кампании прежних версий доступны только для анализа. Продолжайте в исходном релизе.")
             if version in ("v01","v02","v03","v04","v05"):
                 historical = version
@@ -1374,7 +1415,7 @@ def execute(mode, *, config=None, backend=None, limits=None, currents=CURRENTS,
                 raise FileNotFoundError("У прерванной кампании отсутствует исходная SQLite")
             if doc.get("software_version") is None:
                 doc["software_version"] = "v01"
-            doc["last_runner_version"] = "v8.3" if settings.version8 else "v7.6c" if settings.fixed_clock_profile else SOFTWARE_VERSION
+            doc["last_runner_version"] = "v9.0" if settings.version8 else "v7.6c" if settings.fixed_clock_profile else SOFTWARE_VERSION
             print(f"Продолжение {path.name}. Совместимых незавершенных кампаний: {len(resumed)}",flush=True)
         else:
             path,doc = _new_campaign(root,settings,limits,prepared,kind,physical,signature)
@@ -1445,7 +1486,7 @@ def execute(mode, *, config=None, backend=None, limits=None, currents=CURRENTS,
                 with native_lock, pipeline(instrument_context,
                         settings.enable_pipeline and not references_only and not settings.legacy_protocol,
                         settings.compute_workers) as instrument:
-                    with Store(path/"raw"/"campaign.sqlite") as db:
+                    with Store(path/"raw"/"campaign.sqlite",chain_commit=settings.sqlite_chain_commit) as db:
                         c = Campaign(path,root,doc,db,instrument,prepared,settings,limits)
                         c.refs = refs
                         try:
@@ -1453,6 +1494,7 @@ def execute(mode, *, config=None, backend=None, limits=None, currents=CURRENTS,
                         finally:
                             c.close_progress()
                             with suppress(OSError):
+                                db.flush()
                                 c.save_session_resources()
             except BaseException as error:
                 doc["acquisition_status"] = "interrupted"

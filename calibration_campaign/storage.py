@@ -244,7 +244,7 @@ CREATE TABLE IF NOT EXISTS rejected_shots (
 
 
 class Store:
-    def __init__(self, path, read_only=False, *, frozen=False, profiler=None, volatile_frames=False):
+    def __init__(self, path, read_only=False, *, frozen=False, profiler=None, volatile_frames=False, chain_commit=False):
         self.path = Path(path)
         memory = str(path) == ":memory:"
         self.read_only = read_only
@@ -253,6 +253,11 @@ class Store:
             raise ValueError("Кадры в памяти поддерживаются только при автономном replay")
         self.volatile_frames = {} if volatile_frames else None
         self.profiler = profiler
+        self.chain_commit = bool(chain_commit and not memory and not read_only)
+        self.pending_shots = 0
+        self.pending_samples = 0
+        self.rolled_back_pending = 0
+        self.flush_s = 0.
         self.shots_saved = self.samples_saved = self.commands_sent = self.wall_s = 0
         self.responses = self.uncertain = 0
         self.requested_pixel_reads = self.exposures_known = 0
@@ -287,7 +292,7 @@ class Store:
                 self.db = sqlite3.connect(uri, uri=True)
         else:
             self.path.parent.mkdir(parents=True, exist_ok=True)
-            self.db = sqlite3.connect(self.path)
+            self.db = sqlite3.connect(self.path,timeout=30.)
             self.db.execute("PRAGMA journal_mode=WAL")
             self.db.execute("PRAGMA synchronous=FULL")
             self.db.execute("PRAGMA foreign_keys=ON")
@@ -303,9 +308,38 @@ class Store:
     def __enter__(self):
         return self
 
+    @property
+    def durable_shots_saved(self):
+        return self.shots_saved - self.pending_shots
+
+    def flush(self):
+        if self.pending_shots:
+            t = time.monotonic()
+            self.db.commit()
+            self.pending_shots = self.pending_samples = 0
+            elapsed = time.monotonic()-t
+            self.flush_s += elapsed
+            self.save_s += elapsed
+            if self.profiler:
+                self.profiler.interval("sqlite_flush", elapsed)
+
+    @contextmanager
+    def _result_transaction(self, deferred):
+        if not deferred:
+            with self.db:
+                yield
+            return
+        try:
+            yield
+        except BaseException:
+            self.db.rollback()
+            raise
+        self.pending_shots = 1
+
     def close(self):
         if not self.read_only and self.path.name != ":memory:":
             try:
+                self.flush()
                 self.closed_failures = self.failure_count()
                 self.db.execute("PRAGMA wal_checkpoint(TRUNCATE)").fetchall()
             finally:
@@ -329,6 +363,7 @@ class Store:
         value = canonical(metadata)
         found = self.db.execute("SELECT metadata FROM scans WHERE id=?", (name,)).fetchone()
         if found is None:
+            self.flush()
             with self.db:
                 self.db.execute("INSERT INTO scans VALUES (?,?)", (name, value))
         elif found[0] != value:
@@ -346,15 +381,28 @@ class Store:
 
     def take(self, name, code, repeat, n, action, backend_kind, *, assess=None, reject_incomplete=False):
         if reject_incomplete and not self._reject_table:
+            self.flush()
             self.db.executescript(REJECTED_SQL)
             self._reject_table = True
         started = time.monotonic()
         profile = self.profiler
-        with self.db:
-            row = self.db.execute("INSERT INTO attempts(scan,global_code,repeat,status,utc,metadata) "
-                                  "VALUES (?,?,?,'started',?,?)",
-                                  (name, code, repeat, utc(), canonical({"source": backend_kind})))
-            attempt = row.lastrowid
+        try:
+            with self.db:
+                row = self.db.execute("INSERT INTO attempts(scan,global_code,repeat,status,utc,metadata) "
+                                      "VALUES (?,?,?,'started',?,?)",
+                                      (name, code, repeat, utc(), canonical({"source": backend_kind})))
+                attempt = row.lastrowid
+        except BaseException:
+            # sqlite context may have rolled back the preceding not-yet-durable
+            # result. Its already durable STARTED marker remains for recovery.
+            if self.pending_shots and not self.db.in_transaction:
+                self.shots_saved -= self.pending_shots
+                self.samples_saved -= self.pending_samples
+                self.rolled_back_pending += self.pending_shots
+                self.pending_shots = self.pending_samples = 0
+            raise
+        # The previous result and the new STARTED marker are now both durable.
+        self.pending_shots = self.pending_samples = 0
         acquired = time.monotonic()
         if profile:
             profile.interval("sqlite_started", acquired-started)
@@ -381,7 +429,7 @@ class Store:
             if rejected:
                 details["physical_outcome"] = "partial_readout"
             serialized = canonical(details)
-            with self.db:
+            with self._result_transaction(self.chain_commit and not rejected):
                 if rejected:
                     self.db.execute("INSERT INTO rejected_shots VALUES (?,?,?,?)",
                                     (attempt,payload,n,serialized))
@@ -419,6 +467,7 @@ class Store:
             raise
         self.shots_saved += int(not rejected)
         self.samples_saved += n*int(not rejected)
+        if self.pending_shots: self.pending_samples=n
         self.rejected += int(rejected)
         self.wall_s += finished-started
         self.save_s += acquired-started+finished-encoding
@@ -467,6 +516,7 @@ class Store:
             yield code, repeat, frame
 
     def put(self, name, metadata, **arrays):
+        self.flush()
         payload = None
         if arrays:
             buffer = io.BytesIO()
@@ -475,6 +525,7 @@ class Store:
         with self.db:
             self.db.execute("INSERT OR REPLACE INTO items VALUES (?,?,?)",
                             (name, canonical(metadata), payload))
+        self.pending_shots = 0
 
     def has_item(self, name):
         return self.db.execute("SELECT 1 FROM items WHERE id=?", (name,)).fetchone() is not None
@@ -497,6 +548,7 @@ class Store:
             yield (*a[:-1], json.loads(a[-1]) if a[-1] else {})
 
     def copy_database(self, destination):
+        self.flush()
         destination.parent.mkdir(exist_ok=True, parents=True)
         with closing(sqlite3.connect(destination)) as target:
             self.db.backup(target)
