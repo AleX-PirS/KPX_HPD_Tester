@@ -55,6 +55,9 @@ class Settings:
     sqlite_chain_commit: bool = False
     auto_idle_recovery: bool = False
     scurve_quality_repeats: bool = False
+    scurve_repeat_order: str = "passes"
+    scurve_fifo_reuse: bool = False
+    noise_start_policy: str = "full"
     joint_calibration: bool = False
     joint_signal_verification: bool = False
     joint_tolerance_mv: float = 2.0
@@ -187,6 +190,10 @@ class Settings:
         return cls(**values)
 
     def validate(self):
+        if self.scurve_repeat_order not in ("passes", "paired"):
+            raise ValueError("SCURVE_REPEAT_ORDER: passes or paired")
+        if self.noise_start_policy not in ("full", "coarse"):
+            raise ValueError("NOISE_START_POLICY: full or coarse")
         if not math.isfinite(self.joint_tolerance_mv) or self.joint_tolerance_mv<=0:
             raise ValueError("joint_tolerance_mv must be positive")
         if self.joint_target_mv is not None and not math.isfinite(self.joint_target_mv):

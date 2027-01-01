@@ -1,0 +1,47 @@
+test_real_entry_points_replay_models_and_gui (calibration_campaign_tests.test_v04.ExecutionTests.test_real_entry_points_replay_models_and_gui) ... ok
+test_anchors_and_no_response_and_saturation (calibration_campaign_tests.test_v04.NoiseTests.test_anchors_and_no_response_and_saturation) ... ok
+test_bounded_and_strict_geometry (calibration_campaign_tests.test_v04.NoiseTests.test_bounded_and_strict_geometry) ... ok
+test_complete_zero_provenance_and_smaller_group (calibration_campaign_tests.test_v04.NoiseTests.test_complete_zero_provenance_and_smaller_group) ... ok
+test_detected_far_lobe_requires_declared_prior_for_selection (calibration_campaign_tests.test_v04.NoiseTests.test_detected_far_lobe_requires_declared_prior_for_selection) ... ok
+test_narrow_and_remote_peaks (calibration_campaign_tests.test_v04.NoiseTests.test_narrow_and_remote_peaks) ... ok
+test_partial_provenance_and_addressed_resume (calibration_campaign_tests.test_v04.NoiseTests.test_partial_provenance_and_addressed_resume) ... ok
+test_replay_never_promotes_inferred_to_physical_read (calibration_campaign_tests.test_v04.NoiseTests.test_replay_never_promotes_inferred_to_physical_read) ... ok
+test_short_gap_two_maxima_and_lut_revisit (calibration_campaign_tests.test_v04.NoiseTests.test_short_gap_two_maxima_and_lut_revisit) ... ok
+test_owner_bounded_queue_and_overlap (calibration_campaign_tests.test_v04.PipelineTests.test_owner_bounded_queue_and_overlap) ... ok
+test_pipeline_decisions_match_sequential (calibration_campaign_tests.test_v04.PipelineTests.test_pipeline_decisions_match_sequential) ... ok
+test_worker_failure_is_explicit (calibration_campaign_tests.test_v04.PipelineTests.test_worker_failure_is_explicit) ... ok
+test_all_physical_injection_phases (calibration_campaign_tests.test_v04.SignalTests.test_all_physical_injection_phases) ... ok
+test_complete_two_intervals_and_background_toggle (calibration_campaign_tests.test_v04.SignalTests.test_complete_two_intervals_and_background_toggle) ... ok
+test_signal_scope_and_faults_by_pixel (calibration_campaign_tests.test_v04.SignalTests.test_signal_scope_and_faults_by_pixel) ... ok
+test_transition_intervals_reject_clipped_unstable_missing_samples (calibration_campaign_tests.test_v04.SignalTests.test_transition_intervals_reject_clipped_unstable_missing_samples) ... ok
+test_disagreeing_pairs_do_not_select_a_fake_majority (calibration_campaign_tests.test_v05.EstimatorTests.test_disagreeing_pairs_do_not_select_a_fake_majority) ... ok
+test_physical_local_fit_tolerates_close_recrossing_and_lut_fold (calibration_campaign_tests.test_v05.EstimatorTests.test_physical_local_fit_tolerates_close_recrossing_and_lut_fold) ... ok
+test_select_each_amplitude_from_saved_scurve (calibration_campaign_tests.test_v05.MonitorTests.test_select_each_amplitude_from_saved_scurve) ... ok
+test_actually_measured_voltage_reentry_widens_interval (calibration_campaign_tests.test_v05.PlanTests.test_actually_measured_voltage_reentry_widens_interval) ... ok
+test_exact_zero_to_plateau_and_confirmed_margin (calibration_campaign_tests.test_v05.PlanTests.test_exact_zero_to_plateau_and_confirmed_margin) ... ok
+test_unknown_coarse_records_are_not_zero_or_plateau (calibration_campaign_tests.test_v05.PlanTests.test_unknown_coarse_records_are_not_zero_or_plateau) ... ok
+test_clipped_and_saturation_do_not_publish_valid_levels (calibration_campaign_tests.test_v05.ShapeTests.test_clipped_and_saturation_do_not_publish_valid_levels) ... ok
+test_common_plan_with_temporarily_absent_pixels (calibration_campaign_tests.test_v05.ShapeTests.test_common_plan_with_temporarily_absent_pixels) ... ok
+test_full_fallback_recovers_signal_between_coarse_codes (calibration_campaign_tests.test_v05.ShapeTests.test_full_fallback_recovers_signal_between_coarse_codes) ... ok
+test_overlapping_weak_profile_retains_shape_without_strict_v50 (calibration_campaign_tests.test_v05.ShapeTests.test_overlapping_weak_profile_retains_shape_without_strict_v50) ... ok
+test_pipeline_and_sequential_preserve_decisions (calibration_campaign_tests.test_v05.ShapeTests.test_pipeline_and_sequential_preserve_decisions) ... ok
+test_repeat_three_and_four_are_addressed (calibration_campaign_tests.test_v05.ShapeTests.test_repeat_three_and_four_are_addressed) ... ok
+test_resume_reuses_masks_and_completed_shutter (calibration_campaign_tests.test_v05.ShapeTests.test_resume_reuses_masks_and_completed_shutter) ... ok
+test_unseen_noise_peak_has_one_intermediate_search (calibration_campaign_tests.test_v05.ShapeTests.test_unseen_noise_peak_has_one_intermediate_search) ... ok
+test_adjacent_pair_and_unchanged_deterministic_estimator (calibration_campaign_tests.test_v102.V102.test_adjacent_pair_and_unchanged_deterministic_estimator) ... ok
+test_fifo_reuse_disjoint_masks_repeat_generation_and_sqlite (calibration_campaign_tests.test_v102.V102.test_fifo_reuse_disjoint_masks_repeat_generation_and_sqlite) ... ok
+test_noise_coarse_reconstruct_and_fallback (calibration_campaign_tests.test_v102.V102.test_noise_coarse_reconstruct_and_fallback) ... ok
+test_csa_simulated_campaign_archive_resume (calibration_campaign_tests.test_v101.V101.test_csa_simulated_campaign_archive_resume) ... ok
+test_external_plateau_with_secondary (calibration_campaign_tests.test_v101.V101.test_external_plateau_with_secondary) ... ok
+test_nonmonotonic_and_missing (calibration_campaign_tests.test_v101.V101.test_nonmonotonic_and_missing) ... ok
+test_durable_chain (calibration_campaign_tests.test_v9.V9Tests.test_durable_chain) ... ok
+test_exact_common_target (calibration_campaign_tests.test_v9.V9Tests.test_exact_common_target) ... ok
+test_joint_missing_is_not_success (calibration_campaign_tests.test_v9.V9Tests.test_joint_missing_is_not_success) ... ok
+test_process_exit_never_accepts_uncommitted_frame (calibration_campaign_tests.test_v9.V9Tests.test_process_exit_never_accepts_uncommitted_frame) ... ok
+test_scurve_quality_against_fixed (calibration_campaign_tests.test_v9.V9Tests.test_scurve_quality_against_fixed) ... ok
+
+----------------------------------------------------------------------
+Ran 41 tests in 67.832s
+
+OK
+synthetic S-curves: 610 -> 565 physical calls, 57 omitted reads

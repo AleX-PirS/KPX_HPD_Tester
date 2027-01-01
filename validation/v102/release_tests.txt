@@ -1,0 +1,19 @@
+test_adjacent_pair_and_unchanged_deterministic_estimator (calibration_campaign_tests.test_v102.V102.test_adjacent_pair_and_unchanged_deterministic_estimator) ... ok
+test_direct_adapter_retains_full_wire_buffers_and_mask (calibration_campaign_tests.test_v102.V102.test_direct_adapter_retains_full_wire_buffers_and_mask) ... ok
+test_eta_only_from_observed_stage_types (calibration_campaign_tests.test_v102.V102.test_eta_only_from_observed_stage_types) ... ok
+test_fifo_reuse_disjoint_masks_repeat_generation_and_sqlite (calibration_campaign_tests.test_v102.V102.test_fifo_reuse_disjoint_masks_repeat_generation_and_sqlite) ... ok
+test_noise_coarse_reconstruct_and_fallback (calibration_campaign_tests.test_v102.V102.test_noise_coarse_reconstruct_and_fallback) ... ok
+test_csa_simulated_campaign_archive_resume (calibration_campaign_tests.test_v101.V101.test_csa_simulated_campaign_archive_resume) ... ok
+test_external_plateau_with_secondary (calibration_campaign_tests.test_v101.V101.test_external_plateau_with_secondary) ... ok
+test_nonmonotonic_and_missing (calibration_campaign_tests.test_v101.V101.test_nonmonotonic_and_missing) ... ok
+test_durable_chain (calibration_campaign_tests.test_v9.V9Tests.test_durable_chain) ... ok
+test_exact_common_target (calibration_campaign_tests.test_v9.V9Tests.test_exact_common_target) ... ok
+test_joint_missing_is_not_success (calibration_campaign_tests.test_v9.V9Tests.test_joint_missing_is_not_success) ... ok
+test_process_exit_never_accepts_uncommitted_frame (calibration_campaign_tests.test_v9.V9Tests.test_process_exit_never_accepts_uncommitted_frame) ... ok
+test_scurve_quality_against_fixed (calibration_campaign_tests.test_v9.V9Tests.test_scurve_quality_against_fixed) ... ok
+
+----------------------------------------------------------------------
+Ran 13 tests in 16.372s
+
+OK
+synthetic S-curves: 610 -> 565 physical calls, 57 omitted reads

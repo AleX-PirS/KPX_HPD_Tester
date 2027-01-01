@@ -728,7 +728,8 @@ class Monitor(QMainWindow):
         age=since(meta.get("created"))
         if state=="завершено":
             age=p.get("elapsed_session_s")
-        self.timing.setText(f"Длительность {duration(age)}    ·    кадр {display(p.get('recent_frame_s'),3)} с    ·    "
+        self.timing.setText(f"Физ. кадры {p.get('group_shots_session','N/A')} · логич. {p.get('logical_observations_session','N/A')} · повторно использовано {p.get('reused_observations_session','N/A')}    ·    "
+                            f"Длительность {duration(age)}    ·    кадр {display(p.get('recent_frame_s'),3)} с    ·    "
                             f"ETA скана {duration(p.get('eta_s'))}    ·    ETA кампании {duration(p.get('campaign_eta_s'))}    ·    "
                             f"данные {p.get('utc','N/A')}")
         a=p.get("adaptive") or {}

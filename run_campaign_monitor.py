@@ -35,6 +35,12 @@ def main():
     from calibration_campaign.monitor_gui import Monitor
     app=QApplication([sys.argv[0]])
     campaign=args.campaign.resolve() if args.campaign else None
+    from calibration_campaign.storage import read_json
+    if campaign is not None and str(read_json(campaign/"metadata"/"campaign.json",{}).get("schema","")).startswith("kpx-csa-"):
+        from calibration_campaign.csa_monitor import CsaMonitor
+        window=CsaMonitor(campaign,args.screenshot)
+        window.show()
+        return app.exec()
     window=Monitor(result_root(settings),campaign,settings,args.screenshot)
     if args.screenshot and args.signal:
         window.resize(1450,980)

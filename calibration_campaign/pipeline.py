@@ -64,6 +64,10 @@ class Pipeline:
         finally:
             self.hardware_s+=self.clock(owner=False)-start
 
+    def reuse_generation(self):
+        guard=getattr(self.backend,"reuse_generation",None)
+        return self.worker.submit(guard).result() if guard is not None else None
+
     def configure_csa(self, *args):
         return self.worker.submit(self.backend.configure_csa,*args).result()
 

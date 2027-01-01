@@ -88,7 +88,7 @@ def exterior(voltage, y, n, center, polarity, minimum):
     return order,z,low
 
 
-def transition(code, voltage, y, n, unstable, center, noise_width, polarity, plateau_points=3, *, minimum=2):
+def transition(code, voltage, y, n, unstable, center, noise_width, polarity, plateau_points=3, *, minimum=2, nominal_n=None):
     f=dict.fromkeys((*SIDE_FIELDS,*DETAIL_FIELDS),np.nan)
     f.update(complete=0.,levels_reliable=0.,status="UNAVAILABLE",method="none",reason="insufficient_support")
     order,z,low=exterior(voltage,y,n,center,polarity,minimum)
@@ -118,7 +118,18 @@ def transition(code, voltage, y, n, unstable, center, noise_width, polarity, pla
         f.update(status="MISSING_PLATEAU",reason="no_stable_exterior_plateau")
         return f
     height=levels-low
-    take=int(np.flatnonzero(height>=.90*np.max(height))[0])
+    # Search from the exterior. Never select the highest stable window in
+    # the whole flank: a shoulder of the central noise spike can win.
+    # The nominal PWM count is a broad plausibility guard, not a measured
+    # efficiency or a normalization; reject rather than force a crossing.
+    usable=np.ones(len(height),bool)
+    if nominal_n is not None and np.isfinite(nominal_n) and nominal_n>0:
+        usable=(height>=.40*nominal_n)&(height<=1.80*nominal_n)
+    if not usable.any():
+        f.update(status="MISSING_PLATEAU",reason="no_plausible_exterior_plateau")
+        return f
+    # The first sustained plateau is the relevant level, not the inner peak.
+    take=int(np.flatnonzero(usable)[0])
     p=z+1+int(choices[take])
     end=p+strict_count
     top=float(levels[take])
@@ -167,7 +178,7 @@ def transition(code, voltage, y, n, unstable, center, noise_width, polarity, pla
     return f
 
 
-def characterize_pixel(g, voltage, y, n, unstable, sat, plan, *, center, width, minimum=2, critical_minimum=2):
+def characterize_pixel(g, voltage, y, n, unstable, sat, plan, *, center, width, minimum=2, critical_minimum=2, nominal_n=None):
     reverse=np.isfinite(voltage)&np.isfinite(y)&(n>=minimum)
     band=mask_intervals(g,plan.intervals)
     measured=np.where(band&reverse,y,np.nan)
@@ -184,7 +195,7 @@ def characterize_pixel(g, voltage, y, n, unstable, sat, plan, *, center, width, 
     if not np.isfinite(center):
         vv=voltage[band&np.isfinite(voltage)]
         center=float(np.median(vv)) if len(vv) else np.nan
-    sides=[transition(g,voltage,measured,n,unstable,center,width,p,minimum=critical_minimum) for p in (-1,1)]
+    sides=[transition(g,voltage,measured,n,unstable,center,width,p,minimum=critical_minimum,nominal_n=nominal_n) for p in (-1,1)]
     lower_count=[s["lower_count"] for s in sides]
     if np.isfinite(lower_count).all():
         delta=abs(lower_count[0]-lower_count[1])
@@ -204,8 +215,8 @@ def characterize_pixel(g, voltage, y, n, unstable, sat, plan, *, center, width, 
             for edge in ends:
                 pol=int(np.median(voltage[edge])>center)
                 level=sides[pol]["plateau"]
-                width=max(4.,.12*(level-sides[pol]["lower_count"]))
-                central&=bool(len(edge)>=2 and np.all(abs(measured[edge]-level)<=width))
+                tolerance=max(4.,.12*(level-sides[pol]["lower_count"]))
+                central&=bool(len(edge)>=2 and np.all(abs(measured[edge]-level)<=tolerance))
         else:
             hlo,hhi=bounds.min(),bounds.max()
         interval=(g>=hlo)&(g<=hhi)
@@ -241,3 +252,56 @@ def characterize_pixel(g, voltage, y, n, unstable, sat, plan, *, center, width, 
     return sides,dict(central_complete=central,physical_complete=physical,profile_status=status,
         asymmetry=asym, noise_center=center,central_signal_max=float(np.nanmax(measured[interval]))
         if np.isfinite(measured[interval]).any() else np.nan)
+
+
+def edge_background(voltage, background, side):
+    """Validate a measured exterior edge using local direct no-injection data.
+
+    Never require a background point at the central noise peak to qualify a
+    distant edge, nor use a missing value as zero. The closest recorded point
+    must lie within the 10--90% transition (or <= one local DAC step from V50).
+    Return a reason, or None for a valid control. Background is not subtracted.
+    """
+    voltage=np.asarray(voltage,float);background=np.asarray(background,float)
+    if not side["levels_reliable"]:
+        return "unavailable"
+    lo,hi=sorted((side["v10_mv"],side["v90_mv"]))
+    finite=np.isfinite(voltage)&np.isfinite(background)
+    step=np.median(np.abs(np.diff(voltage[np.isfinite(voltage)])))
+    tol=max(0.0,float(step)*1.5)
+    inside=finite&(voltage>=lo)&(voltage<=hi)
+    near=finite&(abs(voltage-side["v50_mv"])<=tol)
+    # At least one recorded control in the actual transition or the nearest
+    # DAC codes; all recorded controls there must be compatible with the step.
+    use=inside|near
+    if not use.any():
+        return "background_incomplete"
+    opening=max(5.,.05*(side["plateau"]-side["lower_count"]))
+    if np.any(background[use]>opening):
+        return "background_at_transition"
+    return None
+
+def invalidate_edge(side,reason):
+    side.update(levels_reliable=0.,status="COMPLETE_BUT_AMBIGUOUS",reason=reason)
+    for k in ("v10_mv","v50_mv","v90_mv","width_mv"):
+        side[k]=np.nan
+
+def secondary_plateau(volts,y,n,center,noise_width,polarity,side,nominal_n):
+    """Diagnostic only: sustained higher count level toward center, outside noise guard.
+    Does not identify overshoot or a number of physical extra pulses."""
+    from .scurve_plan import stable_windows
+    if not np.isfinite(side.get("plateau",np.nan)):return np.nan,np.nan,np.nan
+    plateau=side["plateau"]
+    guard=max(4.,4*noise_width) if np.isfinite(noise_width) and noise_width>0 else 4.
+    ix=np.flatnonzero((polarity*(volts-center)>guard)&(n>=2)&np.isfinite(y))
+    order=ix[np.argsort(-polarity*volts[ix],kind="stable")]
+    if len(order)<5:return np.nan,np.nan,np.nan
+    starts,levels=stable_windows(y[order],5,0.)
+    for j,h in zip(starts,levels):
+        group=order[j:j+5]
+        if (h>1.45*plateau and h>=1.40*nominal_n and np.ptp(group)==4
+                and np.isfinite(side.get("v50_mv",np.nan)) and
+                np.all(abs(volts[group]-center)<abs(side["v50_mv"]-center))):
+            return float(h),float(h/plateau),float(np.mean(volts[group]))
+    return np.nan,np.nan,np.nan
+

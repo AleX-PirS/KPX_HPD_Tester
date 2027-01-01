@@ -299,6 +299,15 @@ class DirectStand:
             raise StopRequested("Остановка перед новым режимом ЗЧУ")
         return self.backend.owner._call(lambda engine: self.adapter.configure_csa(mode,gain,fields))
 
+    def reuse_generation(self):
+        from .engine import SessionState
+        def inspect(engine):
+            stop=self.backend.owner.stop
+            if stop is not None and stop.is_set():
+                raise StopRequested("Остановка перед логическим запросом")
+            return engine.generation if engine.state==SessionState.CONFIGURED else None
+        return self.backend.owner._call(inspect)
+
     def acquire(self, *args, **kwargs):
         def acquire_point(engine):
             stop = self.backend.owner.stop

@@ -161,6 +161,10 @@ class DirectAdapter(Stand):
                 raise SafetyError('v05 nominal injection denominator mismatch')
         full = self.engine.acquire(stimulus=bool(request.test_pulses),
                                    duration_us=round(request.shutter_duration_s*1_000_000))
+        retained = bool(self.settings.scurve_fifo_reuse)
+        eligible = tuple(self.native.active_pixels(self.tile if self.tile else self.pixels)) if retained else ()
+        # Counter words for a signal tile are available before scientific selection.
+        # No inactive or hardware-masked cell is an eligible observation.
         counts = np.zeros(len(pixels), dtype='<u2')
         raw = np.zeros(len(pixels), dtype='<u2')
         flags = np.full(len(pixels), READ_ERROR, dtype='u1')
@@ -178,7 +182,28 @@ class DirectAdapter(Stand):
                        counter=spec.inferred_counter_key, nominal_injections=nominal,
                        get_pixel_requests=0, exposure_s=request.shutter_duration_s,
                        injection_enabled=bool(request.test_pulses), upo_acquisition_attempt_count=1)
-        return Frame(counts, raw, flags, details)
+        physical = None
+        if retained:
+            coords=tuple(sorted(eligible))
+            physical=dict(buffers=full.buffers, eligible=coords, counter=spec.inferred_counter_key)
+            if request.test_pulses and self.tile:
+                # Decode each eligible sample once; the stored physical payload is
+                # separate from the logical mask supplied to the estimator.
+                selected_values={tuple(p):(int(c),int(w),int(f)) for p,c,w,f in
+                                 zip(pixels,counts,raw,flags)}
+                vals=[]
+                for column,row in coords:
+                    if (column,row) in selected_values:
+                        vals.append(selected_values[column,row])
+                    else:
+                        w=full.raw(channel,row,column)
+                        c,valid,saturated=self.native._decode_counter(w)
+                        vals.append((c if valid else 0,w,RAW_PRESENT |
+                                     (VALID if valid else INVALID_DECODE) |
+                                     (SATURATED if saturated else 0)))
+                a=np.asarray(vals,dtype=np.uint16).reshape((-1,3))
+                physical["samples"]=(a[:,0],a[:,1],a[:,2].astype("u1"))
+        return Frame(counts, raw, flags, details, physical)
 
     def close(self):
         self.engine.close()

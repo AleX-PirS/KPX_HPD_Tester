@@ -1,0 +1,35 @@
+Modified baseline files:
+README.md
+calibration_campaign/adaptive_noise.py
+calibration_campaign/analysis.py
+calibration_campaign/analysis_v9.py
+calibration_campaign/backend.py
+calibration_campaign/campaign.py
+calibration_campaign/csa.py
+calibration_campaign/csa_monitor.py
+calibration_campaign/monitor_gui.py
+calibration_campaign/monitor_report_v8.py
+calibration_campaign/observations.py
+calibration_campaign/pipeline.py
+calibration_campaign/release.py
+calibration_campaign/scurve_v05.py
+calibration_campaign/settings.py
+calibration_campaign/storage.py
+calibration_campaign/v8_joint.py
+calibration_campaign_config.py
+kpx_v063/__init__.py
+kpx_v063/gui.py
+kpx_v063/production.py
+mgpd_direct/kpx.py
+mgpd_direct/v05_adapter.py
+New files:
+CHANGED_FILES_v102.txt
+CHANGES_v102.md
+FIRST_RUN_WINDOWS_v102.md
+TEST_REPORT_v102.md
+calibration_campaign/release_v102.json
+calibration_campaign_tests/test_v102.py
+run_hardware_control_v102.py
+start_kpx_v102.bat
+validation/v102/regression.txt
+validation/v102/release_tests.txt

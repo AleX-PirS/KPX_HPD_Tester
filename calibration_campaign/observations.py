@@ -7,6 +7,7 @@ import numpy as np
 
 from .pipeline import Operation
 from .reference import assess_frame
+from .backend import Frame, VALID
 from .settings import SPECS
 
 
@@ -37,11 +38,69 @@ def read_mask(slots,length):
     return {"read_mask":np.packbits(mask,bitorder="little").tobytes().hex()}
 
 
+class SignalFIFOReuse:
+    """Scoped broker: no cross-invocation, cross-generation or cross-repeat reuse."""
+    def __init__(self, store, backend):
+        self.store,self.backend=store,backend
+        self.candidates={}
+        self.generation=None
+        self.fingerprints={}
+        self.incompatible=set()
+
+    def remember(self,key,positions,frame):
+        generation=frame.details.get("connection_generation")
+        if not generation or not frame.details.get("configuration_sha256") or not frame.details.get("kipix_sha256"):
+            return
+        if generation!=self.generation:
+            self.candidates.clear()
+            self.fingerprints.clear()
+            self.incompatible.clear()
+            self.generation=generation
+        if frame.details.get("adapter_recovery_events"):
+            self.candidates.clear()
+        fp=tuple(frame.details.get(k) for k in ("configuration_sha256","kipix_sha256","exposure_command_us",
+                 "stimulus","counter","nominal_injections"))
+        old=self.fingerprints.setdefault(key[1:],fp)
+        if old!=fp:
+            self.incompatible.add(key[1:])
+            self.candidates.pop(key[1:],None)
+        if key[1:] not in self.incompatible and frame.details.get("stimulus") is True:
+            if self.store.retained_frame(key) is not None:
+                self.candidates.setdefault(key[1:],[]).append((key,set(positions)))
+
+    def query(self,key,positions):
+        # Owner confirmation is software-only and preserves operator stop and
+        # uncertain-session handling; it does not dispatch transport commands.
+        if key[1:] not in self.candidates:
+            return None
+        guard=getattr(self.backend,"reuse_generation",None)
+        if guard is None or self.generation is None or guard()!=self.generation:
+            self.candidates.clear()
+            return None
+        wanted=set(positions)
+        for source,used in self.candidates.get(key[1:],()):
+            if used & wanted:
+                continue
+            available,retained=self.store.retained_frame(source)
+            if retained.details.get("connection_generation")!=self.generation:
+                continue
+            lookup={p:i for i,p in enumerate(available)}
+            if not wanted<=lookup.keys():
+                continue
+            indices=[lookup[p] for p in positions]
+            if not np.all(retained.flags[indices]&VALID):
+                continue
+            frame=Frame(retained.count[indices],retained.raw[indices],retained.flags[indices],retained.details)
+            used.update(wanted)
+            return source,frame
+        return None
+
+
 class FrameLedger:
     """Save once per accepted (scan, G, repeat); keep partial attempts separately."""
 
     def __init__(self, scanner, name, mode, trim, grid, pixels, *, role, repeats=2,
-                 amplitude=None, signal=False, tile=(), policy="adaptive_nonzero", extra=None):
+                 amplitude=None, signal=False, tile=(), policy="adaptive_nonzero", extra=None, reuse=None):
         self.scanner,self.name,self.mode = scanner,name,mode
         self.store=scanner.store
         self.backend=scanner.backend
@@ -60,6 +119,8 @@ class FrameLedger:
         self.saved=self.store.present(name)
         self.partial=self.store.partial_counts(name)
         self.actual_frames=self.actual_reads=self.invalid_slots=0
+        self.logical_frames=self.reused_frames=0
+        self.reuse=reuse
         self.replay=self.backend.kind=="replay"
         self.last_stamp=perf_counter()
 
@@ -76,7 +137,10 @@ class FrameLedger:
             frame=self.store.frame(self.name,g,repeat)
             if not np.array_equal(read_slots(frame.details,len(self.pixels)),slots):
                 raise RuntimeError(f"Маска прежней операции отличается: {self.name} G={g} R={repeat}")
-            self.actual_frames+=1
+            reused=frame.details.get("observation_source")=="retained_fifo"
+            self.actual_frames+=int(not reused)
+            self.reused_frames+=int(reused)
+            self.logical_frames+=1
             self.actual_reads+=len(positions)
             return frame
 
@@ -101,6 +165,16 @@ class FrameLedger:
                       and status["reference_frame_status"]=="zero" else "required")
             return dict(selection,**status,reference_second=decision,reason=operation.reason)
 
+        if self.reuse is not None:
+            candidate=self.reuse.query((self.name,g,repeat),positions)
+            if candidate is not None:
+                source,frame=candidate
+                frame=self.store.save_reused(self.name,g,repeat,source,frame,evidence(frame))
+                self.saved.add((g,repeat))
+                self.logical_frames+=1
+                self.reused_frames+=1
+                self.actual_reads+=len(positions)
+                return frame
         old=self.partial.get((g,repeat),0)
         attempts=1 if self.replay else self.scanner.settings.frame_retry_limit+1
         for _ in range(old,attempts):
@@ -109,6 +183,9 @@ class FrameLedger:
             if frame.details["reference_frame_status"]!="incomplete" or self.replay:
                 self.saved.add((g,repeat))
                 self.actual_frames+=1
+                self.logical_frames+=1
+                if self.reuse is not None:
+                    self.reuse.remember((self.name,g,repeat),positions,frame)
                 self.actual_reads+=len(positions)
                 return frame
             self.partial[g,repeat]=self.partial.get((g,repeat),0)+1

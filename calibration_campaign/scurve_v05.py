@@ -1,6 +1,6 @@
 """Three-stage S-curve acquisition using the existing hardware owner and Store."""
 
-from collections import Counter
+from collections import Counter, deque
 from dataclasses import replace
 from time import perf_counter
 
@@ -8,9 +8,9 @@ import numpy as np
 
 from .adaptive_scurve import (ANOMALOUS, COMPLETE, INCOMPLETE, QUALITY_CHECK, SEARCH,
                               SIGNAL_STATES, NEEDS_EXTENSION)
-from .observations import FrameLedger, Origin
+from .observations import FrameLedger, Origin, SignalFIFOReuse
 from .scans import profile_buffer, set_sample
-from .scurve_estimation import characterize_pixel, observations
+from .scurve_estimation import characterize_pixel, observations, edge_background, invalidate_edge, secondary_plateau
 from .scurve_plan import mask_intervals, plan_pixel
 
 
@@ -34,13 +34,18 @@ class ScurveScanner:
         main=opts.scurve_fine_repeats
         max_repeats=opts.scurve_fine_repeats_max
         quality=bool(opts.scurve_quality_repeats and opts.signal_policy=="adaptive")
+        paired=opts.scurve_repeat_order=="paired"
+        guarded=quality and not paired
+        reuse=SignalFIFOReuse(sc.store,sc.backend) if opts.scurve_fifo_reuse and sc.backend.kind.startswith("baget_") else None
         common=dict(amplitude=amplitude,tile=pixels,extra=dict(scurve_protocol="v05",
-                    **({"detail_policy":"guarded_flat_regions_v9"} if quality else {})))
+                    **({"detail_policy":"paired_v102","fifo_reuse":bool(reuse)} if paired else
+                       {"detail_policy":"guarded_flat_regions_v9"} if guarded else {})))
         pool=sc.backend if hasattr(sc.backend,"work") else None
         state=np.full(n,SEARCH,np.uint8)
         chosen=None
         counters={}
         start=last=perf_counter()
+        physical_times=deque(maxlen=32)
 
         def parallel(stage, function):
             if pool is None or n<16:
@@ -61,19 +66,24 @@ class ScurveScanner:
 
         def make(suffix, grid, role, count, signal=True, policy="fixed"):
             ledger=FrameLedger(sc,name+"/"+suffix,mode,trim,grid,pixels,role=role,
-                               repeats=count,policy=policy,signal=signal,**common)
+                               repeats=count,policy=policy,signal=signal,
+                               reuse=reuse if suffix in ("sig","sig_extension","sig_quality_rescue") else None,**common)
             counters[suffix]=ledger
             return ledger
 
         def on_frame(ledger, profile, row, g, r, live, reason):
+            before=sc.store.shots_saved-sc.store.reused_saved
+            stamp=perf_counter()
             f=ledger.read(int(g),r,live,reason=reason)
+            if sc.store.shots_saved-sc.store.reused_saved>before:
+                physical_times.append(perf_counter()-stamp)
             if f is None:
                 profile.origin[row,r,live]=Origin.INVALID
             else:
                 set_sample(profile,row,r,f)
             return f
 
-        def publish(ledger, g, count, total, did_read, reason, *, force=False, summary=None):
+        def publish(ledger, g, count, total, did_read, reason, *, force=False, summary=None, remaining_frames=None):
             nonlocal last
             clock=perf_counter()
             if not sc.progress or not force and clock-last<sc.limits.report_interval_s:
@@ -83,7 +93,8 @@ class ScurveScanner:
             frames=sum(row.actual_frames for row in counters.values())
             metrics=dict(stage=reason,group=n,examined=n,
                          left=int(np.count_nonzero(~np.isin(state,(COMPLETE,INCOMPLETE,ANOMALOUS)))),
-                         read_slots=did_read,frames=frames,readouts=read,skipped_readouts=max(0,frames*n-read),
+                         read_slots=did_read,frames=frames,logical_frames=sum(x.logical_frames for x in counters.values()),
+                         reused_frames=sum(x.reused_frames for x in counters.values()),readouts=read,skipped_readouts=max(0,frames*n-read),
                          skipped_shots=0,workers_busy=len(pool.pending) if pool else 0,save_queue=0,
                          hardware_s=getattr(pool,"hardware_s",None),states=dict(Counter(SIGNAL_STATES[x] for x in state)))
             if chosen is not None:
@@ -94,13 +105,17 @@ class ScurveScanner:
             scan=dict(ledger.doc,adaptive_progress=metrics)
             sc.store.put("adaptive_state/"+ledger.name,dict(mode=mode,kernel="v04",role="signal",phase=reason,
                          code=int(g),pixel_indices=ledger.doc["pixel_indices"],diagnostics=metrics),state=state)
-            sc.progress(ledger.name,mode,int(g),1,count,total,0.,store=sc.store,scan=scan,frame_s=None)
+            frame_s=float(np.median(physical_times)) if physical_times else None
+            # This is an upper estimate for the currently planned pass only;
+            # future extensions/retries are not yet knowable.
+            eta=(remaining_frames*frame_s if remaining_frames is not None and frame_s is not None else 0.)
+            sc.progress(ledger.name,mode,int(g),1,count,total,eta,store=sc.store,scan=scan,frame_s=frame_s)
 
         search=make("search",coarse,"signal_search",1)
         search_data=profile_buffer(search.doc,lut)
         for row,g in enumerate(coarse):
             on_frame(search,search_data,row,g,0,slots,"coarse_full_range")
-            publish(search,g,row+1,len(coarse),n,"coarse")
+            publish(search,g,row+1,len(coarse),n,"coarse",remaining_frames=len(coarse)-row-1)
         cw=np.full(n,np.nan) if noise_width is None else np.asarray(noise_width,float)
         amp=np.full(n,np.nan) if noise_amplitude is None else np.asarray(noise_amplitude,float)
         center=np.asarray(center,float)
@@ -112,7 +127,7 @@ class ScurveScanner:
                 noise_bounds=noise_bounds[j] if supplied else None,plateau_points=opts.scurve_plateau_points,
                 margin=opts.scurve_fine_margin_coarse_steps,search_step=opts.scurve_search_step,
                 strategy=opts.scurve_detail_strategy,fallback=opts.scurve_continuous_fallback,
-                probe_seen=seen,prior_supplied=supplied)
+                probe_seen=seen,prior_supplied=supplied,nominal_n=sc.prepared["nominal_n"] if opts.csa_scan else None)
 
         chosen=parallel("plan",plan)
         probe_mask=np.column_stack([mask_intervals(codes,(p.probe,)) if p.probe is not None else
@@ -130,10 +145,11 @@ class ScurveScanner:
                 probe_mask[use,j]=True
             probe=make("noise_probe",codes,"signal_noise_probe",1)
             data=profile_buffer(probe.doc,lut)
-            for i in np.flatnonzero(probe_mask.any(1)):
+            probe_rows=np.flatnonzero(probe_mask.any(1))
+            for j,i in enumerate(probe_rows):
                 live=np.flatnonzero(probe_mask[i]) if opts.scurve_individual_pixel_completion else slots
                 on_frame(probe,data,i,codes[i],0,live,"inner_noise_search")
-                publish(probe,codes[i],i+1,len(codes),len(live),"noise_probe")
+                publish(probe,codes[i],j+1,len(probe_rows),len(live),"noise_probe",remaining_frames=len(probe_rows)-j-1)
             for j in inner:
                 p=chosen[j]
                 points=probe_mask[:,j]&np.isfinite(data.counts[:,0,j])&~data.saturated[:,0,j]
@@ -159,18 +175,19 @@ class ScurveScanner:
                 v=lut[pt.center_code] if pt.reason.endswith("_probe_peak") or not np.isfinite(center[j]) else center[j]
                 return characterize_pixel(codes,volts,y[:,j],nread[:,j],unstable[:,j],sat[:,j],pt,
                     center=v,width=cw[j],minimum=1 if quality else 2,
-                    critical_minimum=1 if preliminary else 2)
+                    critical_minimum=1 if preliminary else 2,nominal_n=sc.prepared["nominal_n"])
             return parallel(stage,estimate)
 
         def execute_detail(ledger, mask, phase):
-            if not quality:
-                for i in np.flatnonzero(mask.any(1)):
+            if not guarded:
+                rows=np.flatnonzero(mask.any(1))
+                for j,i in enumerate(rows):
                     base=np.flatnonzero(mask[i]) if opts.scurve_individual_pixel_completion else slots
                     for r in range(main):
                         live=base[detailed.origin[i,r,base]==Origin.NOT_MEASURED]
                         if len(live):
                             on_frame(ledger,detailed,i,codes[i],r,live,phase)
-                    publish(ledger,codes[i],i+1,len(codes),len(base),phase)
+                    publish(ledger,codes[i],j+1,len(rows),len(base),phase,remaining_frames=(len(rows)-j-1)*main)
                 return
             # Reconstruct the fixed first-pass mask on restart. Only directly
             # observed stable flat regions outside BOTH measured transition spans
@@ -191,7 +208,7 @@ class ScurveScanner:
                 valid=np.isfinite(y)&~detailed.saturated[:,0,j]
                 provisional.append(characterize_pixel(codes,volts,y,valid.astype(int),
                     np.zeros(len(codes),bool),detailed.saturated[:,0,j],pt,center=v,width=cw[j],
-                    minimum=1,critical_minimum=1))
+                    minimum=1,critical_minimum=1,nominal_n=sc.prepared["nominal_n"]))
             for j,(sides,shape) in enumerate(provisional):
                 if not shape["physical_complete"] or not all(q["levels_reliable"] for q in sides):
                     continue
@@ -260,7 +277,7 @@ class ScurveScanner:
             state[extension.any(0)]=NEEDS_EXTENSION
             execute_detail(ext,extension,"extension")
             required|=extension
-        if quality and omitted.any():
+        if guarded and omitted.any():
             check=estimates("quality_check")
             failed=np.array([not shape["physical_complete"] or not all(q["levels_reliable"] for q in sides)
                              for sides,shape in check])
@@ -278,13 +295,14 @@ class ScurveScanner:
         for r in range(main,max_repeats):
             _,nread,unstable=observations(detailed.counts,detailed.saturated)
             needs=required&unstable&(nread==r)
-            for row in np.flatnonzero(needs.any(1)):
+            repeat_rows=np.flatnonzero(needs.any(1))
+            for j,row in enumerate(repeat_rows):
                 read=np.flatnonzero(needs[row])
                 on_frame(fine,detailed,row,codes[row],r,read,"addressed_repeat_disagreement")
-                publish(fine,codes[row],row+1,len(codes),len(read),"extra_repeat")
+                publish(fine,codes[row],j+1,len(repeat_rows),len(read),"extra_repeat",remaining_frames=len(repeat_rows)-j-1)
         result=estimates("final_fit")
         checks=np.zeros_like(required)
-        _,_,unstable=observations(detailed.counts,detailed.saturated)
+        med_signal,n_signal,unstable=observations(detailed.counts,detailed.saturated)
         for j,(sides,shape) in enumerate(result):
             known=np.flatnonzero(required[:,j]&np.isfinite(volts))
             if not opts.scurve_adaptive_background:
@@ -305,36 +323,34 @@ class ScurveScanner:
             for v in levels:
                 if np.isfinite(v):
                     checks[known[np.argmin(abs(volts[known]-v))],j]=True
+                    below=known[volts[known]<=v];above=known[volts[known]>=v]
+                    if len(below):checks[below[np.argmax(volts[below])],j]=True
+                    if len(above):checks[above[np.argmin(volts[above])],j]=True
         background=make("bg_sparse",codes,"signal_background",2,False,"adaptive_nonzero")
         bg=profile_buffer(background.doc,lut)
-        for i in np.flatnonzero(checks.any(1)):
+        bg_rows=np.flatnonzero(checks.any(1))
+        for j,i in enumerate(bg_rows):
             reads=np.flatnonzero(checks[i]) if opts.scurve_individual_pixel_completion else slots
             first=on_frame(background,bg,i,codes[i],0,reads,"direct_background_control")
             if first is None or first.details["reference_frame_status"]!="zero":
                 on_frame(background,bg,i,codes[i],1,reads,"background_repeat_positive_or_invalid")
-            publish(background,codes[i],i+1,len(codes),len(reads),"background")
+            publish(background,codes[i],j+1,len(bg_rows),len(reads),"background",remaining_frames=2*(len(bg_rows)-j-1))
         bg_mean,_,_=bg.aggregate()
+        bg_mean=np.where(bg.saturated.any(1),np.nan,bg_mean)
         out={}
         bg_control=np.isfinite(bg_mean)&checks
         high=np.zeros(n,bool)
         acceptable=np.zeros(n,bool)
         for j,(sides,current) in enumerate(result):
             for side,s in enumerate(sides):
+                if opts.csa_scan:
+                    peak,ratio,location=secondary_plateau(volts,med_signal[:,j],n_signal[:,j],current["noise_center"],cw[j],(-1,1)[side],s,sc.prepared["nominal_n"])
+                    s.update(secondary_plateau_counts=peak,secondary_plateau_ratio=ratio,secondary_plateau_mv=location)
                 if s["levels_reliable"]:
-                    limits=sorted((s["v10_mv"],s["v90_mv"]))
-                    q=(volts>=limits[0])&(volts<=limits[1])&checks[:,j]
-                    targets=np.flatnonzero(checks[:,j])
-                    if not q.any() and len(targets):
-                        q[targets[np.argmin(abs(volts[targets]-s["v50_mv"]))]]=True
-                    opening=max(5.,.05*(s["plateau"]-s["lower_count"]))
-                    excess=bool(np.any(bg_mean[q,j]>opening))
-                    incomplete=not (q.any() and np.all(bg_control[checks[:,j],j]))
-                    high[j]|=excess
-                    if excess or incomplete or current["profile_status"]=="SATURATION":
-                        s.update(levels_reliable=0.,status="COMPLETE_BUT_AMBIGUOUS",
-                                 reason="background_at_transition" if excess else "background_incomplete" if incomplete else "saturated_profile")
-                        for k in ("v10_mv","v50_mv","v90_mv","width_mv"):
-                            s[k]=np.nan
+                    reason=edge_background(volts,bg_mean[:,j],s)
+                    high[j]|=reason=="background_at_transition"
+                    if reason or current["profile_status"]=="SATURATION":
+                        invalidate_edge(s,"saturated_profile" if current["profile_status"]=="SATURATION" else reason)
                 for k,v in s.items():
                     if k not in out:
                         out[k]=np.empty((2,n),dtype="U64" if isinstance(v,str) else float)
@@ -354,7 +370,7 @@ class ScurveScanner:
         real=np.isfinite(detailed.counts)
         anchor_flags=np.array([p.anchors for p in chosen],dtype=np.int16)
         from_prior=np.isfinite(center)&np.isclose(out["noise_center"],center,rtol=0.,atol=1.e-9)
-        out.update(profile_complete=acceptable,noise_width=cw,noise_amplitude=amp,
+        out.update(edge_pair_valid=(out["levels_reliable"]==1).all(axis=0)&~detailed.saturated.any(axis=(0,1)),profile_complete=acceptable,noise_width=cw,noise_amplitude=amp,
             prior_noise_center=center,noise_center_measured=from_prior,
             noise_center_source=np.where(from_prior,"independent_noise","signal_localization"),
             background_measured=bg_control.sum(0),
@@ -372,12 +388,13 @@ class ScurveScanner:
             quality_grid_codes=codes,
             omitted_zero_repeats=(omitted & ~real[:,1,:] & (detailed.counts[:,0,:]==0)).sum(0))
         plan_md=dict(mode=mode,pixel_indices=fine.doc["pixel_indices"],amplitude=amplitude,phase=list(pixels),
-            estimator="bounded-local-isotonic-v05",scope="two_sides_one_PWM",scurve_protocol="v05",
-            detail_repeat_policy="guarded_flat_regions_v9" if quality else "fixed_two",
+            estimator="exterior-local-isotonic-v10.1",scope="two_sides_one_PWM",scurve_protocol="v05",
+            detail_repeat_policy="paired_v102" if paired else "guarded_flat_regions_v9" if guarded else "fixed_two",
             noise_prior_source=noise_source,nominal_n=sc.prepared["nominal_n"],
             background_policy="sparse" if opts.scurve_adaptive_background else "dense",
             background_use="direct_controls_with_separately_labeled_noise_prior",
-            totals=dict(signal_frames=sum(x.actual_frames for k,x in counters.items() if k!="bg_sparse"),
+            totals=dict(logical_frames=sum(x.logical_frames for x in counters.values()),
+                reused_frames=sum(x.reused_frames for x in counters.values()),signal_frames=sum(x.actual_frames for k,x in counters.items() if k!="bg_sparse"),
                 signal_reads=sum(x.actual_reads for k,x in counters.items() if k!="bg_sparse"),
                 background_frames=background.actual_frames,background_reads=background.actual_reads,
                 coarse_frames=search.actual_frames,noise_probe_frames=counters["noise_probe"].actual_frames

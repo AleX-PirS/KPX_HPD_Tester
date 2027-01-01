@@ -180,7 +180,7 @@ class ProductionOwner(QuickOwner):
         self.initial_plan,self.fast_plan=production_options(settings)
         self.signal_us=settings.exposure_us if settings is not None else SIGNAL_US
         self.noise_us=settings.noise_exposure_us if settings is not None else NOISE_US
-        self.version="v10.0" if settings is not None and settings.version8 else "v7.6c"
+        self.version="v10.2" if settings is not None and settings.version8 else "v7.6c"
         from calibration_campaign.settings import effective_bad_pixels
         self.masked_pixels=effective_bad_pixels(settings) if settings is not None and settings.version8 else ()
         super().__init__(ipv4=ipv4,working=working_matrix(self.masked_pixels),stop=stop,logs=logs,leases=leases,

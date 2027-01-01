@@ -259,9 +259,13 @@ class AdaptiveNoiseScanner:
         n=len(pixels)
         expected=None if center is None else [float(x) if np.isfinite(x) else None for x in
                                               np.broadcast_to(np.asarray(center,float),(n,))]
+        coarse=bool(sc.settings.noise_start_policy=="coarse" and name.startswith("full/")
+                    and not sc.settings.csa_scan and sc.backend.kind!="replay"
+                    and len(base)>16 and all(b==a+1 for a,b in zip(base,base[1:])))
         ledger=FrameLedger(sc,name,mode,trim,grid,pixels,role="noise",extra=dict(
             base_grid=base,extension_grid=extra,noise_contract=self.rule.contract(),
-            expected_mv=expected,prior_halfwidth=float(prior_halfwidth)))
+            expected_mv=expected,prior_halfwidth=float(prior_halfwidth),
+            **({"start_policy":"coarse_8_backtrack_16_v102"} if coarse else {})))
         profile=profile_buffer(ledger.doc,volts)
         position={g:i for i,g in enumerate(grid)}
         tracker=NoiseState(n,self.rule,center,prior_halfwidth)
@@ -297,6 +301,7 @@ class AdaptiveNoiseScanner:
                          read_slots=current_len[0], frames=ledger.actual_frames, readouts=ledger.actual_reads,
                          skipped_readouts=samples_skipped, skipped_shots=shots_skipped,
                          skipped_repeats=repeat_skipped, points_measured=measured_points,
+                         coarse_controls=coarse_controls,unmeasured_prefix=len(skipped_start),
                          points_planned=len(grid), stage=phase, compute_s=synchronous_s,
                          hardware_s=getattr(pool,"hardware_s",None),float_wait_s=getattr(pool,"compute_wait_s",None),
                          workers_busy=len(getattr(pool,"pending",{})), save_queue=0)
@@ -315,7 +320,7 @@ class AdaptiveNoiseScanner:
             if sc.progress:
                 frame_s=sum(elapsed)/len(elapsed) if elapsed else None
                 scale=ledger.actual_frames/max(1,measured_points)
-                total=len(base) if phase=="primary" else len(grid) if phase=="extension" else i
+                total=len(base) if phase in ("primary","coarse_start") else len(grid) if phase=="extension" else i
                 sc.progress(name,mode,code,1,min(i,total),total,
                             max(0,total-i)*(frame_s or 0.)*scale,
                             store=sc.store,scan=dict(ledger.doc,adaptive_progress=metrics),frame_s=frame_s)
@@ -323,9 +328,17 @@ class AdaptiveNoiseScanner:
         current_len=[n]
         lower,upper=remaining_voltage(base,volts)
 
+        sampled={}
         def point(g,slots):
             nonlocal measured_points,repeat_skipped,samples_skipped
             i=position[g]
+            if g in sampled:
+                prev,y,s=sampled[g]
+                lookup={int(p):j for j,p in enumerate(prev)}
+                if not all(int(p) in lookup for p in slots):
+                    raise RuntimeError("Noise control mask changed")
+                ix=[lookup[int(p)] for p in slots]
+                return y[ix],s[ix]
             a=ledger.read(g,0,slots,reason="first_noise_observation")
             if a is not None:
                 set_sample(profile,i,0,a)
@@ -354,16 +367,38 @@ class AdaptiveNoiseScanner:
             size=np.isfinite(v).sum(0)
             y=np.divide(a1.sum(0),size,out=np.full(len(slots),np.nan),where=size==expected)
             s=profile.saturated[i][:,slots].any(0)
+            sampled[g]=(slots.copy(),y.copy(),s.copy())
             return y,s
 
+        # The leading control observations are real frames. Unknown or absent
+        # response requires a dense start; no missing code is labelled zero.
+        start_index=0
+        coarse_controls=0
+        skipped_start=[]
+        if coarse:
+            for i in range(0,len(base),8):
+                g=base[i]
+                stamp=perf_counter()
+                y,s=point(g,measure_all)
+                elapsed.append(perf_counter()-stamp)
+                coarse_controls+=1
+                publish(g,i+1,"coarse_start")
+                if not np.isfinite(y).all():
+                    break
+                if np.any((y>0)|s):
+                    start_index=max(0,i-16)
+                    break
+        skipped_start=[g for g in base[:start_index] if g not in sampled]
         for i,g in enumerate(base):
+            if i<start_index and g not in sampled:
+                continue
             apply_ready()
             live=np.flatnonzero(~tracker.finished)
             if not live.size and sc.settings.noise_early_scan_termination:
                 shots_skipped+=len(base)-i
                 samples_skipped+=(len(base)-i)*n
                 break
-            if sc.settings.noise_individual_pixel_completion:
+            if sc.settings.noise_individual_pixel_completion and not skipped_start:
                 # A witness keeps every planned G exercised when global
                 # termination is explicitly disabled for comparison.
                 slots=live if live.size else measure_all[:1]
@@ -377,7 +412,7 @@ class AdaptiveNoiseScanner:
             synchronous_s+=perf_counter()-acquired
             elapsed.append(acquired-start)
             search_points=i+1
-            if pool and done.size and sc.settings.noise_individual_pixel_completion:
+            if pool and done.size and sc.settings.noise_individual_pixel_completion and not skipped_start:
                 ident=(name,i)
                 slice_profile=Profile(profile.codes,profile.voltage,profile.counts[:,:,done].copy(),
                                       profile.saturated[:,:,done].copy(),profile.origin[:,:,done].copy())
@@ -385,6 +420,22 @@ class AdaptiveNoiseScanner:
                     pending[ident]=done
             publish(g,i+1,"primary")
 
+        fallback=False
+        if skipped_start and not tracker.finished.all():
+            # A partially resolved group does not certify the skipped prefix.
+            # Fill the original all-channel prefix and recompute in code order
+            # before extension/estimation. Existing observations are immutable.
+            fallback=True
+            for i,g in enumerate(skipped_start):
+                point(g,measure_all)
+                publish(g,i+1,"coarse_fallback")
+            tracker=NoiseState(n,self.rule,center,prior_halfwidth)
+            for i,g in enumerate(base):
+                if g not in sampled:
+                    continue
+                actual,y,s=sampled[g]
+                tracker.update(g,volts[g],lower[i],upper[i],actual,y,s)
+            skipped_start=[]
         extension_pixels=np.flatnonzero(~tracker.finished & (tracker.measured>0))
         if extra and extension_pixels.size:
             tracker.state[extension_pixels]=NEEDS_EXTENSION
@@ -413,6 +464,9 @@ class AdaptiveNoiseScanner:
         else:
             extension_pixels=np.array([],int)
 
+        # Unobserved leading grid points stay NOT_MEASURED, never inferred zeros.
+        shots_skipped+=len(skipped_start)
+        samples_skipped+=len(skipped_start)*n
         # The inferred interval belongs only to the initial band and R0.
         # An extension that actually read a point cannot replace its record.
         primary_idx=np.arange(len(base))
@@ -455,6 +509,9 @@ class AdaptiveNoiseScanner:
                                 readouts=ledger.actual_reads,skipped_readouts=samples_skipped,
                                 skipped_shots=shots_skipped,skipped_repeats=repeat_skipped,
                                 unavailable_frames=ledger.invalid_slots,first_count=search_points,
+                                start_policy="coarse" if coarse else "full",
+                                coarse_controls=coarse_controls,coarse_fallback=fallback,
+                                unmeasured_prefix_codes=list(skipped_start),
                                 inferred_zeros=int(infer.sum()),
                                 status_counts=dict(Counter(STATE_NAMES[j] for j in tracker.state))))
         inferred_end=np.where(tracker.finished,tracker.end,-1).copy()

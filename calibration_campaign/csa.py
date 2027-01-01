@@ -24,7 +24,7 @@ PRESETS = {"CSA_FAST": (120,), "CSA_STANDARD": (40,80,120),
 CSA_FIELDS = tuple(k for k in EO_cfg.DEFAULT_FIELD_VALUES if k.startswith("DAC_CSA"))
 GAIN_CODES = tuple(range(1,32))
 ELECTRONS_PER_MV = 10e-15 * 1e-3 / 1.602176634e-19
-SCHEMA = "kpx-csa-v10-1"
+SCHEMA = "kpx-csa-v10.1-1"
 
 
 def parse_codes(text, lower, upper):
@@ -184,7 +184,7 @@ def derive_metrics(info, noise, applied_mv):
     a,b=np.sort(np.asarray(info["v50_mv"],float),axis=0)
     center=np.asarray(noise["center"],float)
     width=np.asarray(noise["width"],float)
-    reliable=(np.asarray(info["levels_reliable"])==1).all(axis=0) & np.asarray(info["profile_complete"],bool)
+    reliable=(np.asarray(info["levels_reliable"])==1).all(axis=0) & np.asarray(info.get("edge_pair_valid",info["profile_complete"]),bool)
     valid=reliable & np.isfinite(a) & np.isfinite(b) & (b>a)
     half=np.where(valid,(b-a)/2,np.nan)
     mid=np.where(valid,(a+b)/2,np.nan)
@@ -194,7 +194,7 @@ def derive_metrics(info, noise, applied_mv):
     plus=np.where(valid & noise_valid & (b>=center),(b-center)/q,np.nan)
     minus=np.where(valid & noise_valid & (center>=a),(center-a)/q,np.nan)
     enc=np.divide(width*1000,gain,out=np.full_like(gain,np.nan),where=noise_valid&(gain>0))
-    return dict(v50_low_mv=np.where(valid,a,np.nan),v50_high_mv=np.where(valid,b,np.nan),
+    result=dict(v50_low_mv=np.where(valid,a,np.nan),v50_high_mv=np.where(valid,b,np.nan),
                 halfspan_mv=half,midpoint_mv=mid,noise_center_mv=center,noise_sigma_mv=width,
                 midpoint_shift_mv=mid-center,gain_secant_mv_per_ke=gain,gain_plus_mv_per_ke=plus,
                 gain_minus_mv_per_ke=minus,enc_estimate_e=enc,valid_both=valid,
@@ -204,6 +204,12 @@ def derive_metrics(info, noise, applied_mv):
                 width_high_mv=np.asarray(info.get("width_mv",np.full((2,len(gain)),np.nan)))[np.argmax(np.asarray(info["v50_mv"]),axis=0),np.arange(len(gain))],
                 asymmetry=np.divide(plus-minus,plus+minus,out=np.full_like(gain,np.nan),
                                      where=(plus+minus)>0))
+    result["profile_complete"]=np.asarray(info["profile_complete"],bool)
+    for name in ("secondary_plateau_counts","secondary_plateau_ratio","secondary_plateau_mv"):
+        if name in info:
+            result[name+"_low"]=np.asarray(info[name])[0]
+            result[name+"_high"]=np.asarray(info[name])[1]
+    return result
 
 
 def _write_csv(path, rows):
@@ -258,6 +264,8 @@ def export_results(path,db,doc):
     _write_csv(path/"analysis"/"pixel_parameters.csv",rows)
     _write_csv(path/"analysis"/"gain_summary.csv",summary)
     _write_csv(path/"analysis"/"transfer_fits.csv",fits)
+    from .csa_gain_calibration import export_calibration
+    export_calibration(path,db,doc,_write_csv)
     # Candidate GAIN maps derived only from valid observations. No hardware
     # claim of calibrated gain, no extrapolated or unmeasured code.
     if summary and doc["config"]["generate_plots"]:
@@ -316,7 +324,7 @@ def execute_csa(cfg,backend,source_paths,preset,*,resume_from=None,notify=None,l
     plans=[dict(id=f"csa/{k:06d}",current=i,gain=g,fields=f) for k,(i,g,f) in enumerate(build_plan(cfg))]
     from .release import verify_release
     contract=verify_release(allow_user_profiles=True)
-    signature=digest(dict(config=asdict(cfg),sources={str(k):v["digest"] for k,v in refs.items()},
+    signature=digest(dict(config={k:v for k,v in asdict(cfg).items() if k not in ("enable_live_gui","generate_plots","export_analysis_archive")},sources={str(k):v["digest"] for k,v in refs.items()},
                           plan=plans,coords=coords,pulses=prepared["pulses"],contract=contract,
                           eo=EO_cfg.DEFAULT_FIELD_VALUES,hardware_signature=getattr(backend,"hardware_signature",None),
                           voltage={c:np.nan_to_num(prepared["voltage"][c],nan=-1e30).tolist() for c in cfg.comparators}))
@@ -339,10 +347,10 @@ def _run_locked(cfg,backend,refs,preset,limits,prepared,coords,plans,signature,p
         if doc.get("acquisition_status")=="complete": raise ValueError("Кампания уже завершена")
         if not (path/"raw"/"campaign.sqlite").is_file(): raise ValueError("Отсутствует исходная SQLite база")
     else:
-        doc=dict(schema=SCHEMA,software_version="v10.0",id=path.name,mode=preset.lower(),
+        doc=dict(schema=SCHEMA,software_version="v10.2",id=path.name,mode=preset.lower(),
                  acquisition_status="running",analysis_status="pending",created=utc(),config=asdict(cfg),
                  signature=signature,source={str(k):v for k,v in refs.items()},plan=plans,active_pixels=coords,
-                 pulses=prepared["pulses"],eo_standard=dict(EO_cfg.DEFAULT_FIELD_VALUES),
+                 pulses=prepared["pulses"],threshold_voltage_mv={c:[float(v) if np.isfinite(v) else None for v in prepared["voltage"][c]] for c in cfg.comparators},eo_standard=dict(EO_cfg.DEFAULT_FIELD_VALUES),
                  charge_note="10 fF nominal; LUT-derived REF step, not independently measured; secant gain is not a fitted slope",
                  stages={},hardware_profile=getattr(backend,"hardware_profile",{}))
     doc["acquisition_status"]="running"
@@ -352,13 +360,37 @@ def _run_locked(cfg,backend,refs,preset,limits,prepared,coords,plans,signature,p
     total=len(plans)*(1+len(cfg.scurve_amplitudes_mv))
     completed=sum(len(v) for v in doc["stages"].values())
     condition={}
-    initial_completed=completed
+    timings=doc.setdefault("stage_timings_s",{})
+    def remaining_eta(scan_eta):
+        # Only same observed stage types; do not extrapolate a noise scan to
+        # a signal amplitude or fill unobserved phases with guessed durations.
+        estimates={}
+        for ident,elapsed in timings.items():
+            estimates.setdefault(ident.rsplit("/",1)[1],[]).append(elapsed)
+        total_eta=0.
+        for stage in plans:
+            base=stage["id"]
+            for phase in ("noise",*(f"q{a}" for a in range(len(cfg.scurve_amplitudes_mv)))):
+                if phase in doc["stages"].get(base,[]):
+                    continue
+                if phase not in estimates:
+                    return None
+                duration=float(np.median(estimates[phase]))
+                if condition.get("active")==base+"/"+phase:
+                    duration=max(0.,duration-(perf_counter()-condition["started"]),scan_eta or 0.)
+                total_eta+=duration
+        return total_eta
     doc.setdefault("hardware_sessions",[]).append(getattr(backend,"hardware_profile",{}))
     write_json(meta,doc)
     def progress(name,mode,code,rep,committed,points,eta,**kwargs):
+        store=kwargs.get("store",db)
         write_progress_json(path/"metadata"/"progress.json",dict(phase=name,comparator=mode[0],bias_code=mode[1],gain=condition.get("gain"),csa_fields=condition.get("fields"),
             global_code=int(code),committed=int(committed),total=int(points),completed_stages=completed,
-            total_stages=total,eta_s=None,campaign_eta_s=(perf_counter()-start)*(total-completed)/(completed-initial_completed) if completed>initial_completed else None,utc=utc()),advisory=True)
+            physical_frames_session=store.durable_shots_saved-store.reused_saved,
+            logical_observations_session=store.shots_saved,reused_observations_session=store.reused_saved,
+            retained_physical_frames_session=store.retained_saved,
+            direct_control_requests_session=store.direct_control_requests,logical_reuse_save_s_session=store.reuse_save_s,
+            total_stages=total,eta_s=float(eta) if eta is not None and np.isfinite(eta) and eta>0 else None,campaign_eta_s=remaining_eta(eta),campaign_eta_condition="observed_same_stage_types_only",utc=utc(),adaptive_progress=(kwargs.get("scan") or {}).get("adaptive_progress",{})),advisory=True)
     try:
         with Store(path/"raw"/"campaign.sqlite",chain_commit=cfg.sqlite_chain_commit) as db:
             with pipeline(backend_context(prepared,cfg,limits,backend),cfg.enable_pipeline,cfg.compute_workers) as hw:
@@ -383,12 +415,14 @@ def _run_locked(cfg,backend,refs,preset,limits,prepared,coords,plans,signature,p
                     if saved_noise:
                         nf=saved_noise[1]
                     else:
+                        condition.update(active=base+"/noise",started=perf_counter())
                         from .adaptive_noise import AdaptiveNoiseScanner
                         priority=priority_noise_codes(prepared,limits,cmp,center)
                         profile=AdaptiveNoiseScanner(sc).acquire(base+"/noise",mode,trim,
                                          center=center,prior_halfwidth=45.,expand=True,codes=priority)
                         nf=noise_features(profile)
                         db.put(base+"/result/noise",dict(mode=mode,gain=g,fields=fields),**nf)
+                        timings[base+"/noise"]=perf_counter()-condition["started"]
                     priors[key]=np.where(np.isfinite(nf["center"]),nf["center"],center)
                     if "noise" not in doc["stages"].setdefault(base,[]):
                         doc["stages"][base].append("noise");completed+=1;write_json(meta,doc)
@@ -400,24 +434,32 @@ def _run_locked(cfg,backend,refs,preset,limits,prepared,coords,plans,signature,p
                     for a,pulse in enumerate(prepared["pulses"]):
                         name=base+f"/q{a}"; item=base+f"/result/q{a}"
                         if not db.has_item(item):
+                            condition.update(active=base+f"/q{a}",started=perf_counter())
                             _,info=ScurveScanner(sc).acquire(name,mode,trim,coords,a,nf["center"],nominal,
                                 noise_width=nf["width"],noise_amplitude=nf["amplitude"],noise_bounds=bounds,
                                 noise_source=base+"/noise")
                             data=derive_metrics(info,nf,pulse_mv(pulse))
                             db.put(item,dict(mode=mode,gain=g,fields=fields,requested_mv=cfg.scurve_amplitudes_mv[a],
                                             applied_mv=pulse_mv(pulse),pulse=pulse),**data)
+                            timings[base+f"/q{a}"]=perf_counter()-condition["started"]
                         if f"q{a}" not in doc["stages"][base]:
                             doc["stages"][base].append(f"q{a}");completed+=1;write_json(meta,doc)
+                    condition.pop("active",None)
                     db.flush()
                     progress(base+"/finished",mode,g,1,completed,total,None)
             doc["acquisition_status"]="complete";doc["analysis_status"]="running"
             doc["elapsed_last_session_s"]=perf_counter()-start
-            doc["total_frames_committed"]=int(db.db.execute("SELECT COUNT(*) FROM shots").fetchone()[0])
+            doc["total_frames_committed"]=db.physical_count()
+            doc["total_logical_observations"]=int(db.db.execute("SELECT COUNT(*) FROM shots").fetchone()[0])
+            doc["total_reused_observations"]=doc["total_logical_observations"]-doc["total_frames_committed"]
             doc["physical_attempts"]=int(db.db.execute("SELECT COUNT(*) FROM attempts").fetchone()[0])
             doc["acquisition_attempt_seconds"]=float(db.db.execute("SELECT COALESCE(SUM(seconds),0) FROM attempts").fetchone()[0])
             write_json(meta,doc)
             export_results(path,db,doc)
             doc["analysis_status"]="complete";write_json(meta,doc)
+            if cfg.export_analysis_archive:
+                from .analysis import build_exports
+                build_exports(path,db,(),(),raw_compression=__import__("zipfile").ZIP_DEFLATED)
     except BaseException as e:
         if doc["acquisition_status"]!="complete":
             doc["acquisition_status"]="interrupted"

@@ -133,7 +133,7 @@ def analyze_joint(reference, pixels, tolerance=2., penalties=(0.,.25,1.,4.), man
             "joint/spatial_gradients.csv":spatial,"joint/anomaly_candidates.csv":anomalies}
 
 
-def estimate_remaining(document):
+def estimate_remaining(document, *, active_kind=None, active_elapsed_s=0., current_scan_eta_s=0.):
     """Estimate remaining stage durations from observed stages of the same kind.
     Unknown kind => unknown whole-campaign ETA. Deliberately excludes old fixed
     93-stage forecasts, which would mislead a reduced scope or REPLAY campaign.
@@ -152,5 +152,9 @@ def estimate_remaining(document):
         if remaining and not seen:
             return None
         if remaining:
-            total+=remaining*float(np.median(seen))
+            estimate=float(np.median(seen))
+            if kind==active_kind:
+                total+=(remaining-1)*estimate + max(0.,estimate-active_elapsed_s,current_scan_eta_s)
+            else:
+                total+=remaining*estimate
     return total

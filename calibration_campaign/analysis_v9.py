@@ -148,7 +148,7 @@ def analyze_v9(db,meta,oracle,active,individual,signals):
         md,arr=db.get(name)
         n=md.get("totals",{})
         repeat_rows.append(dict(scan=name,comparator=md["mode"][0],bias_code=md["mode"][1],
-            policy=md.get("detail_repeat_policy","fixed_two"),signal_frames=n.get("signal_frames"),
+            policy=md.get("detail_repeat_policy","fixed_two"),signal_frames=n.get("signal_frames"),logical_frames=n.get("logical_frames"),reused_frames=n.get("reused_frames"),
             background_frames=n.get("background_frames"),n_pixels=n.get("n_pixels"),
             complete=n.get("completed"),omitted_quality_reads=int(np.sum(arr.get("omitted_quality_repeats",0))),
             additional_repeats=int(np.sum(arr.get("additional_repeats",0))),elapsed_s=n.get("elapsed_s")))

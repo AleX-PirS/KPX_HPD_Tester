@@ -161,6 +161,10 @@ MASKED_PIXELS = None
 # V9: durable chained SQLite transactions and conservative adaptive S-curve repeats.
 SQLITE_CHAIN_COMMIT = True
 SCURVE_QUALITY_REPEATS = True
+# V10.2: preserve both detailed observations, adjacent at each threshold.
+SCURVE_REPEAT_ORDER = "paired"  # passes restores V10.1 guarded policy
+SCURVE_FIFO_REUSE = True  # persist complete FIFO; reuse only unused compatible signal observations
+NOISE_START_POLICY = "coarse"  # full restores the exact dense reference start
 JOINT_CALIBRATION = True
 JOINT_TOLERANCE_MV = 2.0
 JOINT_TARGET_MV = None  # None: maximize the number of usable whole channels.

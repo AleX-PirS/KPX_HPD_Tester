@@ -22,6 +22,8 @@ class Frame:
     raw: np.ndarray
     flags: np.ndarray
     details: dict
+    # Private hardware-owner attachment; never supplied to a scientific estimator.
+    physical: dict | None = None
 
     def mean_input(self, allow_saturation=False):
         valid = (self.flags & VALID) != 0

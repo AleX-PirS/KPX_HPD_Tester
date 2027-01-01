@@ -78,7 +78,7 @@ def _physical_reference_spec(mode, settings, limits, prep, backend_kind, hashes=
     if settings.fixed_clock_profile:
         result.update(exposure_s=settings.point_exposure_s(None,False), signal_exposure_s=settings.exposure_s, voltage_model=settings.voltage_model)
     if settings.version8:
-        result.update(release="v10.0", sclk_mhz=settings.clock_sclk_mhz,
+        result.update(release="v10.2", sclk_mhz=settings.clock_sclk_mhz,
                       sample_id=settings.sample_id,sensor_material=settings.sensor_material,
                       sensor_bias_v=settings.sensor_bias_v,temperature_c=settings.temperature_c)
     if prep.get("hardware_signature"):
@@ -96,7 +96,8 @@ def _reference_spec(mode, settings, limits, prep, backend_kind, hashes=None):
             complete=StopRule(settings.noise_tail_points,settings.noise_guard_mv).contract(),
             individual=settings.noise_individual_pixel_completion,
             early=settings.noise_early_scan_termination,
-            retry_limit=settings.frame_retry_limit,estimator=V04_NOISE_ESTIMATOR)
+            retry_limit=settings.frame_retry_limit,estimator=V04_NOISE_ESTIMATOR,
+            **({"noise_start_policy":settings.noise_start_policy} if settings.noise_start_policy!="full" else {}))
     elif not plan.historical_fixed(limits):
         spec["reference_protocol"] = plan.signature()
     return spec
@@ -119,7 +120,7 @@ class Campaign:
         self._models = None
         self.started = time.monotonic()
         self.progress_stores = {store.path: store}
-        self.saved_before_session = store.db.execute("SELECT COUNT(*) FROM shots").fetchone()[0]
+        self.saved_before_session = store.physical_count()
         self.reference_points = None
         self.reference_progress = None
         self._last_progress_emit=0.
@@ -144,6 +145,7 @@ class Campaign:
             return
         self.check_storage(self.store.path)
         stage_start=time.monotonic()
+        self.active_stage=(name,stage_start)
         self.doc["stages"][name] = dict(status="running", utc=utc())
         self.save()
         print(f"[{self.path.name}] {name}",flush=True)
@@ -153,6 +155,7 @@ class Campaign:
             self.doc["stages"][name] = dict(status="interrupted",utc=utc(),error=str(error),elapsed_s=time.monotonic()-stage_start)
             self.save()
             raise
+        self.active_stage=None
         self.doc["stages"][name] = dict(status="complete",utc=utc(),elapsed_s=time.monotonic()-stage_start)
         self.save()
         return result
@@ -166,11 +169,17 @@ class Campaign:
         folder = self.path/"timing"/"sessions"
         write_json(folder/(fresh_id()+".json"),dict(
             backend=self.backend.kind,started_elapsed_s=time.monotonic()-self.started,
-            saved_exposures=sum(db.shots_saved for db in databases),
+            saved_exposures=sum(db.shots_saved-db.reused_saved for db in databases),
+            logical_observations=sum(db.shots_saved for db in databases),
+            reused_observations=sum(db.reused_saved for db in databases),
+            retained_physical_frames=sum(db.retained_saved for db in databases),
             saved_pixel_samples=sum(db.samples_saved for db in databases),
             native_or_emulated_exposures_known=sum(db.exposures_known for db in databases),
             pixel_read_requests_known=sum(db.requested_pixel_reads for db in databases),
             complete_group_wall_s_including_commit=sum(db.wall_s for db in databases),
+            physical_group_wall_s_including_commit=sum(db.wall_s-db.reuse_save_s for db in databases),
+            logical_reuse_save_s=sum(db.reuse_save_s for db in databases),
+            direct_control_requests=sum(db.direct_control_requests for db in databases),
             transport_sent=sum(db.commands_sent for db in databases) if self.backend.kind=="hardware" or self.backend.kind.startswith("baget_") else None,
             transport_responses=sum(db.responses for db in databases) if self.backend.kind=="hardware" or self.backend.kind.startswith("baget_") else None,
             transport_uncertain=sum(db.uncertain for db in databases) if self.backend.kind=="hardware" or self.backend.kind.startswith("baget_") else None,
@@ -252,11 +261,15 @@ class Campaign:
             ref_progress = dict(reference_database=str(store.path.relative_to(self.refs.root)))
         macro = sum(v["status"]=="complete" for v in self.doc["stages"].values())
         rate = (total-done)/eta if eta>0 else None
-        session_shots = sum(x.shots_saved for x in databases)
+        session_shots = sum(x.shots_saved-x.reused_saved for x in databases)
         campaign_eta = None
         if self.settings.version8:
             from .v8_joint import estimate_remaining
-            campaign_eta=estimate_remaining(self.doc)
+            active=getattr(self,"active_stage",None)
+            campaign_eta=estimate_remaining(self.doc,
+                active_kind=active[0].split("/")[0] if active else None,
+                active_elapsed_s=time.monotonic()-active[1] if active else 0.,
+                current_scan_eta_s=eta)
         elif (self.backend.kind == "hardware" and session_shots >= 32
                 and (self.settings.mode in ("fast","verification","scurves")
                      or self.settings.reference_repeat_policy=="fixed")):
@@ -286,9 +299,14 @@ class Campaign:
             utc=utc(), source=self.backend.kind, elapsed_session_s=time.monotonic()-self.started,
             num=min(scan["trim"]) if min(scan["trim"])==max(scan["trim"]) else None,
             pixels_current_scan=len(scan["pixel_indices"]),
-            group_shots_session=sum(x.durable_shots_saved for x in databases),
+            group_shots_session=sum(x.durable_shots_saved-x.reused_saved for x in databases),
+            logical_observations_session=sum(x.shots_saved for x in databases),
+            reused_observations_session=sum(x.reused_saved for x in databases),
+            retained_physical_frames_session=sum(x.retained_saved for x in databases),
+            direct_control_requests_session=sum(x.direct_control_requests for x in databases),
+            logical_reuse_save_s_session=sum(x.reuse_save_s for x in databases),
             group_shots_pending=sum(x.pending_shots for x in databases),
-            group_shots_received=sum(x.shots_saved for x in databases),
+            group_shots_received=session_shots,
             pixel_samples_session=sum(x.samples_saved for x in databases),
             native_or_emulated_exposures_known=sum(x.exposures_known for x in databases),
             pixel_read_requests_known=sum(x.requested_pixel_reads for x in databases),
@@ -347,7 +365,7 @@ class Campaign:
             raise ValueError("Сетка эталона пуста или не содержит заданный номинальный NUM")
         with Store(path,chain_commit=self.settings.sqlite_chain_commit) as store:
             self.progress_stores[store.path] = store
-            self.saved_before_session += store.db.execute("SELECT COUNT(*) FROM shots").fetchone()[0]
+            self.saved_before_session += store.physical_count()
             sealed = store.get("seal")
             if sealed is None:
                 scanner = Scanner(self.backend,store,self.prep,self.settings,self.limits,self.progress,
@@ -1275,7 +1293,7 @@ def _new_campaign(root,settings,limits,prep,kind,physical,signature):
     name = fresh_id()
     path = root/"campaigns"/name
     (path/"metadata").mkdir(parents=True)
-    doc = dict(id=name, schema=SCHEMA, release_schema="kpx-v8-campaign-1" if settings.version8 else "legacy", software_version="v10.0" if settings.version8 else "v7.6c" if settings.fixed_clock_profile else SOFTWARE_VERSION,
+    doc = dict(id=name, schema=SCHEMA, release_schema="kpx-v8-campaign-1" if settings.version8 else "legacy", software_version="v10.2" if settings.version8 else "v7.6c" if settings.fixed_clock_profile else SOFTWARE_VERSION,
                measurement_protocol=MEASUREMENT_PROTOCOL if settings.legacy_protocol else
                    "kpx-v04" if settings.resume_v04 else "kpx-v05",
                threshold_estimator=V04_NOISE_ESTIMATOR if _adaptive_noise(settings) else THRESHOLD_ESTIMATOR,
@@ -1361,7 +1379,7 @@ def execute(mode, *, config=None, backend=None, limits=None, currents=CURRENTS,
             if original.get("source") != kind or original.get("mode") != mode:
                 raise ValueError("Для продолжения нужны исходный аппаратный источник и режим кампании")
             version = original.get("software_version") or "v01"
-            if settings.version8 and version!="v10.0":
+            if settings.version8 and version!="v10.2":
                 raise ValueError("Кампании прежних версий доступны только для анализа. Продолжайте в исходном релизе.")
             if version in ("v01","v02","v03","v04","v05"):
                 historical = version
@@ -1415,7 +1433,7 @@ def execute(mode, *, config=None, backend=None, limits=None, currents=CURRENTS,
                 raise FileNotFoundError("У прерванной кампании отсутствует исходная SQLite")
             if doc.get("software_version") is None:
                 doc["software_version"] = "v01"
-            doc["last_runner_version"] = "v10.0" if settings.version8 else "v7.6c" if settings.fixed_clock_profile else SOFTWARE_VERSION
+            doc["last_runner_version"] = "v10.2" if settings.version8 else "v7.6c" if settings.fixed_clock_profile else SOFTWARE_VERSION
             print(f"Продолжение {path.name}. Совместимых незавершенных кампаний: {len(resumed)}",flush=True)
         else:
             path,doc = _new_campaign(root,settings,limits,prepared,kind,physical,signature)

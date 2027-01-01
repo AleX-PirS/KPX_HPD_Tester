@@ -70,7 +70,7 @@ def stable_windows(y, n, baseline):
     return np.flatnonzero(good)[stable],mid[stable]
 
 
-def side_anchors(g, y, zero, stop_at, n, margin, step):
+def side_anchors(g, y, zero, stop_at, n, margin, step, nominal_n=None):
     """The input is ordered from an exterior edge towards the center."""
     significant=np.flatnonzero(np.isfinite(y)&~zero)
     if not len(significant):
@@ -91,9 +91,13 @@ def side_anchors(g, y, zero, stop_at, n, margin, step):
     if not len(candidates):
         return outer,z,None
     rel_span=levels-baseline
-    # Earliest sustained level near the dominant exterior plateau. The
-    # search ends before the noise band, even if its counts are larger.
-    i=int(np.flatnonzero(rel_span>=.88*rel_span.max())[0])
+    # First plausible sustained exterior plateau, not the largest level
+    # near the peak. With no pulse-count prior retain legacy coarse behavior.
+    if nominal_n is not None and nominal_n>0:
+        valid=np.flatnonzero((rel_span>=.40*nominal_n)&(rel_span<=1.80*nominal_n))
+        if not len(valid):return outer,z,None
+        i=int(valid[0])
+    else:i=int(np.flatnonzero(rel_span>=.88*rel_span.max())[0])
     start=int(candidates[i])+p
     end=start+n-1
     value=float(levels[i])
@@ -106,7 +110,7 @@ def side_anchors(g, y, zero, stop_at, n, margin, step):
 
 def plan_pixel(g, voltage, y, origin, saturated, axis, lut, *, center, noise_bounds=None,
                plateau_points=2, margin=1, search_step=8, strategy="auto", fallback=True,
-               probe_seen=False, prior_supplied=None):
+               probe_seen=False, prior_supplied=None, nominal_n=None):
     """Select physical brackets before any estimation of crossing levels."""
     g=np.asarray(g,int)
     y=np.asarray(y,float)
@@ -167,7 +171,7 @@ def plan_pixel(g, voltage, y, origin, saturated, axis, lut, *, center, noise_bou
     anchors=[]
     for j,part in enumerate((first,second)):
         marker=g[part]<=noise[1] if j==0 else g[part]>=noise[0]
-        result=side_anchors(g[part],values[part],zero[part],marker,plateau_points,margin,search_step)
+        result=side_anchors(g[part],values[part],zero[part],marker,plateau_points,margin,search_step,nominal_n)
         if result is None:
             bounds.append(full[1-j])
             results.append(None)

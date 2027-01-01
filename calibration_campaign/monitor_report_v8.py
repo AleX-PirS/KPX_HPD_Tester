@@ -89,7 +89,7 @@ def report_html(paths):
         for f in sorted((path/"timing"/"sessions").glob("*.json")):
             s=read_json(f,{})
             if not s: continue
-            row={k:s.get(k) for k in ("backend","started_elapsed_s","saved_exposures","saved_pixel_samples",
+            row={k:s.get(k) for k in ("backend","started_elapsed_s","saved_exposures","logical_observations","reused_observations","retained_physical_frames","saved_pixel_samples","physical_group_wall_s_including_commit","logical_reuse_save_s","direct_control_requests",
                     "native_or_emulated_exposures_known","sqlite_save_s","rejected_frames")}
             row["session"]=f.stem
             writer=s.get("progress_writer") or {}

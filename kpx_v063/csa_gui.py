@@ -5,7 +5,7 @@ import math
 from PyQt6.QtCore import QUrl
 from PyQt6.QtGui import QDesktopServices
 from PyQt6.QtWidgets import (QWidget,QVBoxLayout,QHBoxLayout,QFormLayout,QGroupBox,QLabel,
-                             QComboBox,QLineEdit,QPushButton,QFileDialog,QScrollArea)
+                             QComboBox,QLineEdit,QPushButton,QFileDialog,QScrollArea,QCheckBox)
 import EO_cfg
 from calibration_campaign import csa
 from calibration_campaign.settings import result_root
@@ -52,6 +52,7 @@ class CsaTab(QWidget):
         fields=QGroupBox("DAC ЗЧУ");ff=QFormLayout(fields);layout.addWidget(fields)
         self.fields={}
         for name in csa.CSA_FIELDS:
+            if name.endswith("_TR"):continue
             default=EO_cfg.DEFAULT_FIELD_VALUES[name]
             e=QLineEdit(str(default));e.setToolTip(f"EO_cfg: {default}. Допуск 0..{csa.field_limit(name)}. Несколько кодов через пробел образуют перебор.")
             self.fields[name]=e;ff.addRow(name,e);e.textChanged.connect(self.update_count)
@@ -65,6 +66,11 @@ class CsaTab(QWidget):
         self.stop=QPushButton("Остановить");self.stop.clicked.connect(self.stop_campaign);row.addWidget(self.stop)
         self.disconnect=QPushButton("Закрыть сеанс");self.disconnect.clicked.connect(window.disconnect);row.addWidget(self.disconnect)
         self.open=QPushButton("Открыть результаты");self.open.clicked.connect(self.open_folder);row.addWidget(self.open)
+        row=QHBoxLayout();layout.addLayout(row)
+        self.monitor_auto=QCheckBox("Автоматически открывать монитор");self.monitor_auto.setChecked(True);row.addWidget(self.monitor_auto)
+        self.monitor=QPushButton("Открыть монитор ЗЧУ");self.monitor.clicked.connect(self.open_monitor);row.addWidget(self.monitor)
+        self.reanalyse=QPushButton("Пересчитать завершенный CSA…");self.reanalyse.clicked.connect(self.reprocess);row.addWidget(self.reanalyse)
+        self.chat_archive=QPushButton("Архив результатов для чата");self.chat_archive.clicked.connect(self.open_archive);row.addWidget(self.chat_archive)
         self.status=QLabel("Выберите эталон.");self.status.setWordWrap(True);layout.addWidget(self.status)
         layout.addStretch()
         self.preset.currentTextChanged.connect(self.preset_changed)
@@ -137,14 +143,14 @@ class CsaTab(QWidget):
             raise ValueError("CSA_FAST: одна фиксированная амплитуда")
         if self.preset.currentText()!="CSA_FAST" and len(amps)<3:
             raise ValueError("Расширенный режим: не менее трех амплитуд")
-        domains=tuple((name,csa.parse_codes(e.text(),0,csa.field_limit(name))) for name,e in self.fields.items())
+        domains=tuple((name,csa.parse_codes(self.fields[name].text(),0,csa.field_limit(name)) if name in self.fields else (EO_cfg.DEFAULT_FIELD_VALUES[name],)) for name in csa.CSA_FIELDS)
         s,f=w.clock_profile.currentData();cmp=self.comparator.currentText()
         cfg=replace(w.settings,csa_scan=True,csa_gain_codes=gains,csa_dac_domains=domains,
                     comparators=(cmp,),single_comparator=cmp,current_codes=currents,nominal_bias_lsb=currents[0],
                     clock_sclk_mhz=s,clock_fclk_mhz=f,masked_pixels=w.masked_pixels,
                     measurement_profile="adaptive",noise_profile="adaptive",scurve_profile="adaptive",
                     scurve_protocol="v05",scurve_amplitudes_mv=amps,injection_pattern="all",
-                    joint_calibration=False,joint_signal_verification=False,enable_live_gui=False,
+                    joint_calibration=False,joint_signal_verification=False,enable_live_gui=self.monitor_auto.isChecked(),export_analysis_archive=True,
                     experimental_delta_tiles=False,
                     sample_id=w.sample.text().strip(),chip_id=w.sample_chip.text().strip(),
                     sensor_material=w.sensor.text().strip(),
@@ -171,6 +177,9 @@ class CsaTab(QWidget):
         self.stop.setEnabled(busy and self.active and not w.stop_event.is_set())
         self.disconnect.setEnabled(not busy and attached)
         self.open.setEnabled(self.path is not None)
+        self.monitor.setEnabled(bool(self.path and not read_json(self.path/"metadata"/"campaign.json",{}).get("reanalysis_only")))
+        self.reanalyse.setEnabled(not busy and not attached)
+        self.chat_archive.setEnabled(bool(self.path and any((self.path/f).is_file() for f in ("analysis_for_chat.zip","analysis_recomputed.zip"))))
         for field in (self.preset,self.comparator,self.currents,self.gains,self.amps,self.reference,self.refresh,
                       self.reset,self.resume_button,self.clear_resume,self.source_root,self.root_browse,*self.fields.values()):
             field.setEnabled(not busy and not attached)
@@ -196,7 +205,9 @@ class CsaTab(QWidget):
             self.currents.setText(" ".join(map(str,cfg["current_codes"])))
             self.gains.setText(" ".join(map(str,cfg["csa_gain_codes"])))
             self.amps.setText(" ".join(map(str,cfg["scurve_amplitudes_mv"])))
-            for key,vals in cfg["csa_dac_domains"]:self.fields[key].setText(" ".join(map(str,vals)))
+            for key,vals in cfg["csa_dac_domains"]:
+                if key in self.fields:self.fields[key].setText(" ".join(map(str,vals)))
+                elif tuple(vals)!=(EO_cfg.DEFAULT_FIELD_VALUES[key],):raise ValueError("TR источника отличается от EO_cfg")
             self.selected_paths={int(i):ref["path"] for i,ref in d["source"].items()}
             self.refresh_sources()
             for cur,ref in d["source"].items():
@@ -223,10 +234,14 @@ class CsaTab(QWidget):
         self.active=True;self.starting=True;self.path=None
         w.resume_from=None
         self.status.setText("Подготовка физического сеанса ЗЧУ…")
-        state={"path":self.resume}
+        state={"path":self.resume,"opened":False}
         preset=self.preset.currentText()
         def notify(path):
             state["path"]=path;attach(path);w.events.put(("campaign_path",path))
+            if cfg.enable_live_gui and not state["opened"]:
+                from run_calibration_campaign import launch_monitor
+                try:launch_monitor(path,path.parent.parent);state["opened"]=True
+                except OSError:pass
         def run(owner,request):
             return csa.execute_csa(cfg,owner.backend(),paths,preset,resume_from=state["path"],notify=notify)
         def done(path):
@@ -245,3 +260,31 @@ class CsaTab(QWidget):
 
     def open_folder(self):
         if self.path:QDesktopServices.openUrl(QUrl.fromLocalFile(str(self.path)))
+
+    def open_monitor(self):
+        if self.path:
+            from run_calibration_campaign import launch_monitor
+            launch_monitor(self.path,self.path.parent.parent)
+
+    def open_archive(self):
+        if self.path and any((self.path/f).is_file() for f in ("analysis_for_chat.zip","analysis_recomputed.zip")):
+            QDesktopServices.openUrl(QUrl.fromLocalFile(str(self.path)))
+
+    def reprocess(self):
+        w=self.window
+        if w.future is not None or w.owner is not None or w.bound_backend is not None:return
+        name=QFileDialog.getExistingDirectory(self,"Каталог исходной CSA с raw/campaign.sqlite",str(result_root(w.settings)/"csa_campaigns"))
+        if not name:return
+        source=Path(name)
+        try:
+            d=read_json(source/"metadata"/"campaign.json")
+            if not str(d.get("schema","")).startswith("kpx-csa-") or d.get("acquisition_status")!="complete" or not (source/"raw"/"campaign.sqlite").is_file():
+                raise ValueError("Нужна завершенная CSA с первичной SQLite")
+        except Exception as e:self.status.setText(str(e));return
+        from calibration_campaign.csa_reanalysis import run
+        from calibration_campaign.storage import fresh_id
+        destination=result_root(w.settings)/"reanalysis"/(source.name+"-v101-"+fresh_id())
+        self.status.setText("Повторная обработка без подключения ПЛК…")
+        def done(path):
+            self.path=path;self.status.setText("Повторная обработка завершена: "+str(path));w.remember_folder(path);self.refresh_state()
+        w.submit(lambda:run(source,destination,lambda v:w.events.put(("stage",f"Перерасчет GAIN={v['GAIN']} · {v['requested_mv']} мВ"))),done,archive_success=False)

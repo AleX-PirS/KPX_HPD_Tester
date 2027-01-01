@@ -934,9 +934,6 @@ class HardwareWindowV063(HardwareWindow):
     def open_monitor(self):
         from run_calibration_campaign import launch_monitor
         path=self.campaign_path or self.last_folder
-        if path and (Path(path)/"metadata"/"campaign.json").is_file() and read_json(Path(path)/"metadata"/"campaign.json",{}).get("schema")=="kpx-csa-v10-1":
-            QDesktopServices.openUrl(QUrl.fromLocalFile(str(path)))
-            return
         if not path or not (Path(path)/"metadata"/"campaign.json").is_file():
             path=QFileDialog.getExistingDirectory(self,"Выберите каталог кампании")
         if path and (Path(path)/"metadata"/"campaign.json").is_file():
@@ -1106,18 +1103,18 @@ class HardwareWindowV063(HardwareWindow):
         self.message.setText("Историческое сравнение LEGACY завершено. В v7.6c используются постоянные частоты DIRECT.")
 
     def pick_resume(self):
-        item=self.choose_campaign("Кампания V9 для продолжения")
+        item=self.choose_campaign("Кампания V10.2 для продолжения")
         if not item: return
         folder,doc=item
         cfg=doc.get("config",{})
-        if doc.get("software_version")!="v10.0" or not cfg.get("version8"):
-            self.message.setText("Кампании прежних версий: продолжайте исходным релизом, V9 только для анализа.")
+        if doc.get("software_version")!="v10.2" or not cfg.get("version8"):
+            self.message.setText("Кампании прежних версий: продолжайте исходным релизом, V10.2 только для анализа.")
             return
         if self.owner is not None:
             self.message.setText("Отключите текущий сеанс перед выбором кампании.")
             return
         if (cfg.get("exposure_s"),cfg.get("noise_exposure_s"))!=(self.settings.exposure_s,self.settings.noise_exposure_s):
-            self.message.setText("Экспозиции отличаются: восстановите настройки в calibration_campaign_config.py и перезапустите V9.")
+            self.message.setText("Экспозиции отличаются: восстановите настройки в calibration_campaign_config.py и перезапустите V10.2.")
             return
         from comparator_characterization.pixel_masks import normalize_bad_pixel_map
         self.masked_pixels=normalize_bad_pixel_map(doc.get("masked",[]))
@@ -1147,7 +1144,7 @@ class HardwareWindowV063(HardwareWindow):
         from EO_cfg import DEFAULT_FIELD_VALUES,DAC_code_DL
         from pixel_matrix import PX_DEFAULT_FIELD_VALUES
         doc=read_json(Path(folder)/"metadata"/"campaign.json",{})
-        if doc.get("software_version")!="v10.0":
+        if doc.get("software_version")!="v10.2":
             raise ValueError("Продолжение кампании прежней версии запрещено")
         saved=doc.get("config",{})
         if {tuple(p) for p in doc.get("masked",[])} != set(effective_bad_pixels(settings)):
@@ -1157,7 +1154,8 @@ class HardwareWindowV063(HardwareWindow):
         fields=("version8","clock_sclk_mhz","clock_fclk_mhz","model_mode","comparators","current_codes","chip_id",
                   "sample_id","sensor_material","sensor_bias_v","temperature_c","exposure_s","noise_exposure_s",
                   "reference_policy","reuse_saved_maps","measurement_profile","joint_calibration","joint_target_mv",
-                  "joint_tolerance_mv","joint_signal_verification","scurve_quality_repeats")
+                  "joint_tolerance_mv","joint_signal_verification","scurve_quality_repeats",
+                  "scurve_repeat_order","scurve_fifo_reuse","noise_start_policy")
         for field in fields:
             v=now[field]
             if isinstance(v,tuple): v=list(v)

@@ -230,6 +230,19 @@ CREATE TABLE IF NOT EXISTS attempts (
 CREATE TABLE IF NOT EXISTS items (id TEXT PRIMARY KEY, metadata TEXT NOT NULL, arrays BLOB);
 CREATE INDEX IF NOT EXISTS failed_attempts ON attempts(status)
     WHERE status IN ('failed','uncertain');
+CREATE INDEX IF NOT EXISTS partial_attempts_by_scan ON attempts(scan,global_code,repeat)
+    WHERE status='partial';
+CREATE TABLE IF NOT EXISTS physical_fifo (
+    scan TEXT NOT NULL, global_code INTEGER NOT NULL, repeat INTEGER NOT NULL,
+    buffers BLOB NOT NULL, available TEXT NOT NULL, decoded BLOB, metadata TEXT NOT NULL,
+    PRIMARY KEY (scan,global_code,repeat),
+    FOREIGN KEY (scan,global_code,repeat) REFERENCES shots(scan,global_code,repeat));
+CREATE TABLE IF NOT EXISTS reused_observations (
+    scan TEXT NOT NULL, global_code INTEGER NOT NULL, repeat INTEGER NOT NULL,
+    source_scan TEXT NOT NULL, source_code INTEGER NOT NULL, source_repeat INTEGER NOT NULL,
+    PRIMARY KEY (scan,global_code,repeat),
+    FOREIGN KEY (scan,global_code,repeat) REFERENCES shots(scan,global_code,repeat),
+    FOREIGN KEY (source_scan,source_code,source_repeat) REFERENCES physical_fifo(scan,global_code,repeat));
 """
 
 
@@ -256,6 +269,7 @@ class Store:
         self.chain_commit = bool(chain_commit and not memory and not read_only)
         self.pending_shots = 0
         self.pending_samples = 0
+        self.pending_retained = 0
         self.rolled_back_pending = 0
         self.flush_s = 0.
         self.shots_saved = self.samples_saved = self.commands_sent = self.wall_s = 0
@@ -263,6 +277,9 @@ class Store:
         self.requested_pixel_reads = self.exposures_known = 0
         self.closed_failures = None
         self.rejected = 0
+        self.reused_saved = self.retained_saved = 0
+        self.reuse_save_s = 0.
+        self.direct_control_requests = 0
         self._reject_table = False
         self.save_s = 0.
         if memory:
@@ -316,7 +333,7 @@ class Store:
         if self.pending_shots:
             t = time.monotonic()
             self.db.commit()
-            self.pending_shots = self.pending_samples = 0
+            self.pending_shots = self.pending_samples = self.pending_retained = 0
             elapsed = time.monotonic()-t
             self.flush_s += elapsed
             self.save_s += elapsed
@@ -398,11 +415,12 @@ class Store:
             if self.pending_shots and not self.db.in_transaction:
                 self.shots_saved -= self.pending_shots
                 self.samples_saved -= self.pending_samples
+                self.retained_saved -= self.pending_retained
                 self.rolled_back_pending += self.pending_shots
-                self.pending_shots = self.pending_samples = 0
+                self.pending_shots = self.pending_samples = self.pending_retained = 0
             raise
         # The previous result and the new STARTED marker are now both durable.
-        self.pending_shots = self.pending_samples = 0
+        self.pending_shots = self.pending_samples = self.pending_retained = 0
         acquired = time.monotonic()
         if profile:
             profile.interval("sqlite_started", acquired-started)
@@ -436,6 +454,8 @@ class Store:
                 else:
                     self.db.execute("INSERT INTO shots VALUES (?,?,?,?,?,?)",
                                     (name, code, repeat, payload, n, serialized))
+                if not rejected and frame.physical is not None and self.volatile_frames is None:
+                    self._retain_fifo(name,code,repeat,frame.physical,details)
                 self.db.execute("UPDATE attempts SET status=?,seconds=?,metadata=? WHERE id=?",
                                 ("partial" if rejected else "complete",elapsed,serialized,attempt))
                 before_commit = time.monotonic()
@@ -466,15 +486,109 @@ class Store:
             self.exposures_known += lost.get("upo_acquisition_attempt_count",0)
             raise
         self.shots_saved += int(not rejected)
+        self.retained_saved += int(not rejected and frame.physical is not None and self.volatile_frames is None)
         self.samples_saved += n*int(not rejected)
-        if self.pending_shots: self.pending_samples=n
+        if self.pending_shots:
+            self.pending_samples=n
+            self.pending_retained=int(frame.physical is not None and self.volatile_frames is None)
         self.rejected += int(rejected)
         self.wall_s += finished-started
         self.save_s += acquired-started+finished-encoding
         self.record_transport(details.get("transport"))
         self.requested_pixel_reads += details.get("get_pixel_requests",0)
         self.exposures_known += details.get("upo_acquisition_attempt_count",0)
-        return Frame(frame.count,frame.raw,frame.flags,details) if assess else frame
+        return Frame(frame.count,frame.raw,frame.flags,details if assess else frame.details)
+
+    @staticmethod
+    def _pack_samples(count, raw, flags):
+        return zlib.compress(np.asarray(count,"<u2").tobytes()+
+                             np.asarray(raw,"<u2").tobytes()+
+                             np.asarray(flags,"u1").tobytes(),1)
+
+    def _retain_fifo(self, name, code, repeat, physical, details):
+        buffers=physical["buffers"]
+        if len(buffers)!=3 or any(len(b)!=2048 for b in buffers):
+            raise ValueError("Invalid complete FIFO layout")
+        hashes=[hashlib.sha256(b).hexdigest() for b in buffers]
+        if hashes!=details.get("buffer_sha256"):
+            raise ValueError("FIFO integrity mismatch")
+        coords=physical["eligible"]
+        samples=physical.get("samples")
+        if len(set(coords))!=len(coords) or (samples is not None and any(len(x)!=len(coords) for x in samples)):
+            raise ValueError("Invalid FIFO availability mask")
+        # A compact 1024-bit physical availability mask, column-major.
+        # Decoded samples follow increasing bit index, independent of query order.
+        indices=np.asarray([32*c+r for c,r in coords],dtype=int)
+        if any(not (0<=c<32 and 0<=r<32) for c,r in coords):
+            raise ValueError("Physical address outside 32x32")
+        order=np.argsort(indices)
+        mask=np.zeros(1024,dtype=np.uint8)
+        mask[indices]=1
+        available=np.packbits(mask,bitorder="little").tobytes().hex()
+        if samples is not None:
+            samples=tuple(np.asarray(x)[order] for x in samples)
+        meta={k:details.get(k) for k in ("attempt_id","connection_generation","configuration_sha256",
+              "buffer_sha256","counter_order","icr_after","exposure_command_us","stimulus","kipix_sha256",
+              "counter","exposure_s","mode","sclk_mhz","fclk_mhz",
+              "origin","nominal_injections","actual_injections","injection_count_source")}
+        self.db.execute("INSERT INTO physical_fifo VALUES (?,?,?,?,?,?,?)",
+                        (name,code,repeat,zlib.compress(b"".join(buffers),1),available,
+                         self._pack_samples(*samples) if samples is not None else None,canonical(meta)))
+
+    def retained_frame(self, key):
+        row=self.db.execute("SELECT available,decoded,metadata FROM physical_fifo WHERE scan=? AND global_code=? AND repeat=?",key).fetchone()
+        if row is None or row[1] is None:
+            return None
+        available=np.unpackbits(np.frombuffer(bytes.fromhex(row[0]),dtype=np.uint8),bitorder="little",count=1024)
+        coords=tuple((int(i)//32,int(i)%32) for i in np.flatnonzero(available))
+        return coords,self._decode(row[1],len(coords),row[2])
+
+    def physical_fifo(self, key):
+        """Raw FIFO evidence, for offline diagnostics rather than planners."""
+        row=self.db.execute("SELECT buffers,available,metadata FROM physical_fifo WHERE scan=? AND global_code=? AND repeat=?",key).fetchone()
+        if row is None:
+            return None
+        raw=zlib.decompress(row[0]); meta=json.loads(row[2])
+        buffers=tuple(raw[i:i+2048] for i in range(0,len(raw),2048))
+        if len(raw)!=6144 or [hashlib.sha256(b).hexdigest() for b in buffers]!=meta["buffer_sha256"]:
+            raise ValueError("Corrupt retained FIFO")
+        return buffers,row[1],meta
+
+    def alias_source(self, key):
+        return self.db.execute("SELECT source_scan,source_code,source_repeat FROM reused_observations WHERE scan=? AND global_code=? AND repeat=?",key).fetchone()
+
+    def save_reused(self, name, code, repeat, source, frame, evidence):
+        """One logical record, no STARTED marker and no shutter/transport charge."""
+        if tuple(source[1:])!=(code,repeat) or source[0]==name:
+            raise ValueError("Reuse must reference a distinct scan with the same code and repeat")
+        start=time.monotonic()
+        self.flush()
+        details={**frame.details,**evidence,"source": "retained_fifo",
+                 "observation_source":"retained_fifo","physical_source":list(source),
+                 "utc":utc(),"n_requested":len(frame.count),
+                 "n_valid":int(np.count_nonzero(frame.flags&VALID)),
+                 "wall_s":0.,"acquire_s":0.,"upo_acquisition_attempt_count":0,
+                 "get_pixel_requests":0}
+        with self.db:
+            self.db.execute("INSERT INTO shots VALUES (?,?,?,?,?,?)",
+                            (name,code,repeat,self._pack_samples(frame.count,frame.raw,frame.flags),
+                             len(frame.count),canonical(details)))
+            self.db.execute("INSERT INTO reused_observations VALUES (?,?,?,?,?,?)",(name,code,repeat,*source))
+        self.shots_saved+=1
+        self.reused_saved+=1
+        self.samples_saved+=len(frame.count)
+        elapsed=time.monotonic()-start
+        self.wall_s+=elapsed
+        self.save_s+=elapsed
+        self.reuse_save_s+=elapsed
+        return Frame(frame.count,frame.raw,frame.flags,details)
+
+    def physical_count(self):
+        # Works also for frozen databases of old releases.
+        logical=self.db.execute("SELECT COUNT(*) FROM shots").fetchone()[0]
+        if not self.db.execute("SELECT 1 FROM sqlite_master WHERE name='reused_observations'").fetchone():
+            return logical
+        return logical-self.db.execute("SELECT COUNT(*) FROM reused_observations").fetchone()[0]
 
     def partial_counts(self, name):
         return {(g,r):n for g,r,n in self.db.execute(
@@ -489,6 +603,7 @@ class Store:
     def record_transport(self, details):
         if details:
             self.commands_sent += details.get("sent",0)
+            self.direct_control_requests += details.get("direct_control_requests",0)
             self.responses += details.get("responses",0)
             self.uncertain += details.get("uncertain",0)
 

@@ -571,7 +571,7 @@ def analyze(path, root, settings, update=False, *, destination=None, profiler=No
             "timing/standalone_costs.csv":phase_costs,"timing/trajectory_actions.csv":traces,
             "diagnostics/maj_targets.csv":profiles,"diagnostics/decisions.csv":diagnostics}
         collect_v04(db,refs,active,volts,Path(spool),tables,settings)
-        if meta.get("software_version") in ("v8.0","v8.1","v8.2","v8.3","v9.0","v10.0") and oracle:
+        if meta.get("software_version") in ("v8.0","v8.1","v8.2","v8.3","v9.0","v10.0","v10.1","v10.2") and oracle:
             from .v8_joint import analyze_joint
             tables.update(analyze_joint(oracle,active,tolerance=2.))
         from .analysis_v9 import analyze_v9
@@ -830,10 +830,10 @@ def collect_v04(db,refs,active,volts,spool,tables,settings):
 def build_exports(path,db,refs,pending,*,frozen=False,raw_compression=zipfile.ZIP_DEFLATED):
     full, light = path/"analysis_for_chat.zip",path/"analysis_overview.zip"
     all_files = {}
-    keep = ("metadata","features","maps","metrics","scurves","timing","diagnostics","figures","joint","csa")
+    keep = ("metadata","features","maps","metrics","scurves","timing","diagnostics","figures","joint","csa","analysis")
     for group in keep:
         for local in sorted((path/group).rglob("*")):
-            if local.is_file() and local.suffix != ".tmp" and not local.name.endswith(".tmp.npz"):
+            if local.is_file() and local.suffix not in (".tmp",".lock") and local.name not in ("monitor.log",) and not local.name.endswith(".tmp.npz"):
                 all_files[local.relative_to(path).as_posix()]=local
     with tempfile.TemporaryDirectory(prefix="export_",dir=path) as temp:
         temp = Path(temp)
