@@ -14,7 +14,7 @@ from PyQt6.QtCore import QSettings, QUrl
 from PyQt6.QtGui import QDesktopServices
 from PyQt6.QtWidgets import (
     QApplication, QCheckBox, QComboBox, QDialog, QFileDialog, QGroupBox, QHBoxLayout, QLabel,
-    QInputDialog, QLineEdit, QMessageBox, QPlainTextEdit, QPushButton, QVBoxLayout, QScrollArea,
+    QInputDialog, QLineEdit, QMessageBox, QPlainTextEdit, QPushButton, QVBoxLayout, QScrollArea, QTabWidget,
 )
 
 from calibration_campaign.direct_setup import DirectSetup
@@ -236,7 +236,12 @@ class HardwareWindowV063(HardwareWindow):
         scroll=QScrollArea()
         scroll.setWidgetResizable(True)
         scroll.setWidget(body)
-        self.setCentralWidget(scroll)
+        from .csa_gui import CsaTab
+        tabs=QTabWidget()
+        tabs.addTab(scroll,"Компараторы")
+        self.csa_tab=CsaTab(self)
+        tabs.addTab(self.csa_tab,"ЗЧУ")
+        self.setCentralWidget(tabs)
         self._ui_ready=True
         self.update()
 
@@ -376,6 +381,8 @@ class HardwareWindowV063(HardwareWindow):
                "Готов к измерениям" if matched else "Готов к запуску; настройки применяются автоматически" if direct_ready else
                "Примените настройки или запустите измерение" if attached else "Укажите IPv4 ПЛК")
         self.available.setText(ready)
+        if hasattr(self,"csa_tab"):
+            self.csa_tab.refresh_state()
 
     def update_matrix_label(self):
         if self.working is None:
@@ -449,7 +456,7 @@ class HardwareWindowV063(HardwareWindow):
         self.campaign_path=None
         self.last_progress_utc=None
         run=DiagnosticRun(app_home(),profile=dict(version=VERSION,interface=interface or self.backend.currentData(),
-                          mode=self.mode.currentData()),working=self.working,marker=self.marker_path(),
+                          mode=self.csa_tab.preset.currentText() if hasattr(self,"csa_tab") and self.csa_tab.active else self.mode.currentData()),working=self.working,marker=self.marker_path(),
                           progress=lambda label:self.events.put(("stage",label)))
         if self.owner is not None:
             run.owners.append(self.owner)
@@ -589,13 +596,22 @@ class HardwareWindowV063(HardwareWindow):
                     self.applied=DirectSetup(Controls(),BASE)
         self.submit(run,finished)
 
-    def _submit_direct_operation(self, operation, success=None, *, apply=True, close_after=False, recover=None):
+    def _submit_direct_operation(self, operation, success=None, *, apply=True, close_after=False, recover=None,settings_override=None):
         try:
-            request=self.request()
+            if settings_override is not None:
+                if self.owner is not None or self.bound_backend is not None:
+                    raise ValueError("Закройте предыдущий сеанс перед тестом ЗЧУ")
+                cfg=settings_override
+                compat,fast=production_options(cfg)
+                request=DirectSetup(controls(cfg),compat if self.backend.currentData()=="DIRECT_COMPAT" else fast)
+            else:
+                request=self.request()
             if not self.working:
                 raise ValueError("Не удалось сформировать стандартную матрицу")
             fresh=self.owner is None
-            owner=self._new_owner() if fresh else self.owner
+            owner=(ProductionOwner(ipv4=str(IPv4Address(self.ip.text().strip())),stop=self.stop_event,
+                   selected_vendor=self.vendor_path,settings=settings_override) if settings_override is not None
+                   else self._new_owner() if fresh else self.owner)
         except (ValueError,SafetyError) as error:
             self.message.setText(str(error))
             self.measuring=False
@@ -918,6 +934,9 @@ class HardwareWindowV063(HardwareWindow):
     def open_monitor(self):
         from run_calibration_campaign import launch_monitor
         path=self.campaign_path or self.last_folder
+        if path and (Path(path)/"metadata"/"campaign.json").is_file() and read_json(Path(path)/"metadata"/"campaign.json",{}).get("schema")=="kpx-csa-v10-1":
+            QDesktopServices.openUrl(QUrl.fromLocalFile(str(path)))
+            return
         if not path or not (Path(path)/"metadata"/"campaign.json").is_file():
             path=QFileDialog.getExistingDirectory(self,"Выберите каталог кампании")
         if path and (Path(path)/"metadata"/"campaign.json").is_file():
@@ -975,6 +994,8 @@ class HardwareWindowV063(HardwareWindow):
                 self.show_error(report)
             elif kind=="campaign_path":
                 self.campaign_path=row
+                if hasattr(self,"csa_tab") and self.csa_tab.active:
+                    self.csa_tab.path=row
                 self.remember_folder(row)
             elif kind=="handoff":
                 name,response=row
@@ -1044,8 +1065,12 @@ class HardwareWindowV063(HardwareWindow):
         else:
             label="кампания"
         remaining=f" · осталось около {eta/60:.1f} мин ({label})" if eta is not None else ""
-        self.message.setText(f"{progress['phase']} · {progress['comparator']}/{progress['bias_code']} "
-                             f"· G={progress['global_code']} · {progress['committed']}/{progress['total']}{remaining}")
+        label_text=f"{progress['phase']} · {progress['comparator']}/{progress['bias_code']} · G={progress['global_code']} · {progress['committed']}/{progress['total']}{remaining}"
+        if "completed_stages" in progress:
+            label_text+=f" · GAIN={progress.get('gain')} · RES_FB={(progress.get('csa_fields') or {}).get('DAC_CSA_RES_FB')} · этапы {progress['completed_stages']}/{progress['total_stages']}"
+        self.message.setText(label_text)
+        if hasattr(self,"csa_tab") and self.csa_tab.active:
+            self.csa_tab.status.setText(label_text)
 
     def capture(self):
         if self.owner is None:
@@ -1085,7 +1110,7 @@ class HardwareWindowV063(HardwareWindow):
         if not item: return
         folder,doc=item
         cfg=doc.get("config",{})
-        if doc.get("software_version")!="v9.0" or not cfg.get("version8"):
+        if doc.get("software_version")!="v10.0" or not cfg.get("version8"):
             self.message.setText("Кампании прежних версий: продолжайте исходным релизом, V9 только для анализа.")
             return
         if self.owner is not None:
@@ -1122,7 +1147,7 @@ class HardwareWindowV063(HardwareWindow):
         from EO_cfg import DEFAULT_FIELD_VALUES,DAC_code_DL
         from pixel_matrix import PX_DEFAULT_FIELD_VALUES
         doc=read_json(Path(folder)/"metadata"/"campaign.json",{})
-        if doc.get("software_version")!="v9.0":
+        if doc.get("software_version")!="v10.0":
             raise ValueError("Продолжение кампании прежней версии запрещено")
         saved=doc.get("config",{})
         if {tuple(p) for p in doc.get("masked",[])} != set(effective_bad_pixels(settings)):

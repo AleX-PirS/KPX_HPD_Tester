@@ -1,0 +1,9 @@
+test_csa_execution_and_resume (__main__.V10.test_csa_execution_and_resume) ... ok
+test_plan_and_metrics (__main__.V10.test_plan_and_metrics) ... ok
+test_source_scope (__main__.V10.test_source_scope) ... ok
+test_wire_csa (__main__.V10.test_wire_csa) ... ok
+
+----------------------------------------------------------------------
+Ran 4 tests in 4.964s
+
+OK

@@ -64,6 +64,9 @@ class Pipeline:
         finally:
             self.hardware_s+=self.clock(owner=False)-start
 
+    def configure_csa(self, *args):
+        return self.worker.submit(self.backend.configure_csa,*args).result()
+
     def work(self, version, call, *args):
         if len(self.pending) >= self.capacity:
             return False

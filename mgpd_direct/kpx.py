@@ -294,6 +294,11 @@ class DirectStand:
     def kind(self):
         return self.backend.kind
 
+    def configure_csa(self, mode, gain, fields):
+        if self.backend.owner.stop is not None and self.backend.owner.stop.is_set():
+            raise StopRequested("Остановка перед новым режимом ЗЧУ")
+        return self.backend.owner._call(lambda engine: self.adapter.configure_csa(mode,gain,fields))
+
     def acquire(self, *args, **kwargs):
         def acquire_point(engine):
             stop = self.backend.owner.stop

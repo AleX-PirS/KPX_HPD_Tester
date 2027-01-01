@@ -49,6 +49,9 @@ V05_OPTIONS = ("scurve_protocol","scurve_detail_strategy","scurve_fine_margin_co
 @dataclass(frozen=True)
 class Settings:
     version8: bool = False
+    csa_scan: bool = False
+    csa_gain_codes: tuple = ()
+    csa_dac_domains: tuple = ()
     sqlite_chain_commit: bool = False
     auto_idle_recovery: bool = False
     scurve_quality_repeats: bool = False
@@ -252,7 +255,10 @@ class Settings:
         for n in (self.fast_repeats, self.full_repeats, self.verification_repeats):
             if type(n) is not int or n < 2:
                 raise ValueError("Число повторов должно быть целым и не меньше двух")
-        if tuple(sorted(self.scurve_amplitudes_mv)) != (20,40,80):
+        if self.csa_scan:
+            from .csa import validate_csa
+            validate_csa(self)
+        elif tuple(sorted(self.scurve_amplitudes_mv)) != (20,40,80):
             raise ValueError("Протокол S-кривых задает 20, 40 и 80 мВ, порядок настраивается")
         if any(m not in MEASUREMENT_PROFILES for m in (self.measurement_profile,self.noise_policy,self.signal_policy)):
             raise ValueError("Профиль измерений должен быть adaptive, bounded или strict")

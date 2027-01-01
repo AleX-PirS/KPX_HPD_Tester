@@ -135,6 +135,33 @@ class ProductionEngine(QuickEngine):
         self._record('standard_eo_verified',kipix_hex=target.hex())
         return target
 
+    def set_csa_fields(self, fields):
+        domains = getattr(self, "csa_domains", {})
+        if not domains or set(fields) != set(domains) or any(type(v) is not int or v not in domains[k] for k,v in fields.items()):
+            raise SafetyError("CSA field outside explicitly selected session domains")
+        self._manual_idle()
+        current=self.transport.spi_read(Opcode.READ_ARRAY,KIPIX.address,KIPIX.size)
+        if current!=self.expected_kipix:
+            raise SafetyError("CSA KIPIX changed outside the session")
+        regs={KIPIX.address+i:v for i,v in enumerate(current)}
+        for name,value in fields.items():
+            EO_cfg._pack_field(regs,name,value)
+        target=bytes(regs[KIPIX.address+i] for i in range(KIPIX.size))
+        if target==current:
+            return
+        self.link.standard_image=target
+        try:
+            for i,(old,new) in enumerate(zip(current,target)):
+                if old!=new:
+                    self._write_kipix_verified_policy(KIPIX.address+i,new)
+        finally:
+            self.link.standard_image=None
+        if self.transport.spi_read(Opcode.READ_ARRAY,KIPIX.address,KIPIX.size)!=target:
+            raise SafetyError("CSA KIPIX readback mismatch")
+        self.expected_kipix=target
+        self.point_kipix=sha256(target).hexdigest()
+        self._record("csa_fields_verified",fields=fields,kipix_hex=target.hex())
+
     def acquire(self,*,stimulus=False,duration_us=SIGNAL_US):
         # Every request carries its own actual exposure; no change to nominal
         # PWM count for a 10 ms injection or its matching background.
@@ -153,7 +180,7 @@ class ProductionOwner(QuickOwner):
         self.initial_plan,self.fast_plan=production_options(settings)
         self.signal_us=settings.exposure_us if settings is not None else SIGNAL_US
         self.noise_us=settings.noise_exposure_us if settings is not None else NOISE_US
-        self.version="v9.0" if settings is not None and settings.version8 else "v7.6c"
+        self.version="v10.0" if settings is not None and settings.version8 else "v7.6c"
         from calibration_campaign.settings import effective_bad_pixels
         self.masked_pixels=effective_bad_pixels(settings) if settings is not None and settings.version8 else ()
         super().__init__(ipv4=ipv4,working=working_matrix(self.masked_pixels),stop=stop,logs=logs,leases=leases,
@@ -162,6 +189,9 @@ class ProductionOwner(QuickOwner):
             settings.validate()
             # Capability is restricted to the explicitly selected current codes.
             self._grants[f"dac:{BIAS}"]=tuple(settings.current_codes)
+            if settings.csa_scan:
+                self._grants["csa:gain"]=tuple(settings.csa_gain_codes)
+                self._grants["pixel:GAIN"]=tuple(sorted(set(settings.csa_gain_codes)|{4,10}))
         self._options=self.fast_plan
 
     def _start_writes(self,link,profiler,journal):
@@ -199,6 +229,7 @@ class ProductionOwner(QuickOwner):
             assert_idle_pins=idle,accepted_pins=pins,reset_preserves_init=None,
             config_enable_before_cfg=None,config_enable_after_cfg=None,
             vb5_original=dac_fields(kipix[VB5],kipix[VB5+1])[0])
+        engine.csa_domains=dict(self.settings.csa_dac_domains) if self.settings is not None and self.settings.csa_scan else {}
         engine.connect()
         engine.expected_kipix=kipix
         self._engine=engine

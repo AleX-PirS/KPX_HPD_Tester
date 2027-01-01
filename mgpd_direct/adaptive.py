@@ -39,9 +39,10 @@ def pixel_policy(grants):
                 if not (old ^ new) & mask:
                     continue
                 code = (new & mask) >> lsb
-                if name == 'GAIN' and code == 10 and new & ((1 << 8) | (1 << 10)):
+                csa_gain = name == 'GAIN' and code in grants.get('csa:gain', ())
+                if name == 'GAIN' and not csa_gain and code == 10 and new & ((1 << 8) | (1 << 10)):
                     raise SafetyError('GAIN=10 belongs only to the disabled v05 preset')
-                if code not in EXACT_FIELDS[name]:
+                if not csa_gain and code not in EXACT_FIELDS[name]:
                     raise SafetyError(f'v05 pixel field {name} has unsupported code {code}')
                 require_code(grants, f'{"num" if name in NUM_FIELDS else "pixel"}:{name}', code)
         return True
@@ -156,6 +157,34 @@ def make_adapter(engine, out, prepared, settings, limits, source, grants, *, sto
         def wait_for_scientific_settling(self, seconds):
             with self.engine.profiler.measure('v05:scientific_settling'):
                 self.engine.clock.sleep(seconds)
+
+        def configure_csa(self, mode, gain, fields):
+            from dataclasses import replace
+            with self.owner_lock:
+                if not self.settings.csa_scan or gain not in self.settings.csa_gain_codes:
+                    raise SafetyError("GAIN outside selected CSA campaign")
+                self.csa_condition = (mode, gain, dict(fields))
+                changed = self.mode != mode
+                self.configure(*mode, self.prep["upper"][mode[0]])
+                if not changed:
+                    self._apply_csa_condition(gain, fields)
+
+        def _apply_csa_condition(self, gain, fields):
+            self.engine.set_csa_fields(fields)
+            self.native.program_scurve_pixel_configuration(
+                self.limits.pixels, gain_map={p: gain for p in self.pixels},
+                active_injection_pixels=(), tile_mode="tile_crosstalk")
+            from dataclasses import replace
+            self.limits = replace(self.limits, gain=gain)
+            self.tile = ()
+            self.sleep(self.limits.mode_settle_s)
+
+        def configure(self, comparator, current, upper):
+            changed = self.mode != (comparator, current)
+            super().configure(comparator, current, upper)
+            condition = getattr(self, "csa_condition", None)
+            if changed and condition is not None and condition[0] == (comparator, current):
+                self._apply_csa_condition(condition[1], condition[2])
 
         def acquire(self, mode, upper, trim, code, pixels, **options):
             with self.owner_lock:

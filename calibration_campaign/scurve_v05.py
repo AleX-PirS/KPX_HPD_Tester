@@ -229,8 +229,11 @@ class ScurveScanner:
             for i in np.flatnonzero(mask.any(1)):
                 base=np.flatnonzero(mask[i]) if opts.scurve_individual_pixel_completion else slots
                 live=base[(detailed.origin[i,1,base]==Origin.NOT_MEASURED)&~omitted[i,base]]
-                if not opts.scurve_individual_pixel_completion and len(live):
+                # A shutter is matrix-wide: collecting extra active words is cheap.
+                # Never save a physical repeat by omitting only some pixels.
+                if len(live):
                     live=base[detailed.origin[i,1,base]==Origin.NOT_MEASURED]
+                    omitted[i,base]=False
                 if len(live):
                     on_frame(ledger,detailed,i,codes[i],1,live,phase+"_confirm")
                 publish(ledger,codes[i],i+1,len(codes),len(live),phase+"_confirm")
