@@ -8,7 +8,7 @@ from comparator_characterization.hardware import (
     MGPDMeasurementBackend, UpoPwmShotExecutor, build_standard_characterization_pixel_configs,
 )
 from comparator_characterization.models import NoiseScanSettings
-from calibration_comparison.run import _base_pixels
+from calibration_campaign.preflight import base_pixels
 
 from .engine import Mode, SessionState
 from .matrix import COUNTERS, OWNED_COLUMN, index, uint
@@ -118,7 +118,7 @@ class DirectAdapter(Stand):
         self.engine = engine
         self.kind = self.transport_source(engine)
         self.pwm = UpoPwmShotExecutor(pwm)
-        native = self.native_type(self.client_type(engine), base_pixel_configs=_base_pixels(config),
+        native = self.native_type(self.client_type(engine), base_pixel_configs=base_pixels(config),
             counter_key='low', noise_settings=NoiseScanSettings(
                 noise_repeats=settings.fast_repeats, shutter_duration_s=settings.exposure_s,
                 settling_time_s=settings.threshold_settling_s, counter_mode_bits=16,

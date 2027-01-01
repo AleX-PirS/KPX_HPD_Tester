@@ -366,8 +366,8 @@ def effective_bad_pixels(settings):
 
 def prepare(settings, limits):
     """Reuse DUT LUTs and the native calibrated feasible REF-pair planner."""
-    from calibration_comparison.config import ComparisonConfig, preflight
-    prior_config = replace(ComparisonConfig(), shutter_s=settings.exposure_s,
+    from .preflight import CampaignStandConfig, preflight
+    prior_config = replace(CampaignStandConfig(), shutter_s=settings.exposure_s,
                            ref_steps_v=tuple(q / 1000 for q in settings.scurve_amplitudes_mv))
     if settings.fixed_clock_profile:
         prior_config=replace(prior_config,main_fclk_mhz=settings.clock_fclk_mhz,measurement_fclk_mhz=settings.clock_fclk_mhz)

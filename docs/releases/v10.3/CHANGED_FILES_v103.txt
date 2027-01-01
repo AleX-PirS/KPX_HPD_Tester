@@ -1,0 +1,318 @@
+MOVED
+ADAPTIVE_MEASUREMENT_STUDY_v04.md -> docs/science/ADAPTIVE_MEASUREMENT_STUDY_v04.md
+CAPTURE_ANALYSIS_v06_5.json -> docs/evidence/CAPTURE_ANALYSIS_v06_5.json
+CHANGED_FILES_v03.txt -> docs/releases/v03/CHANGED_FILES_v03.txt
+CHANGED_FILES_v04.txt -> docs/releases/v04/CHANGED_FILES_v04.txt
+CHANGED_FILES_v05.txt -> docs/releases/v05/CHANGED_FILES_v05.txt
+CHANGED_FILES_v102.txt -> docs/releases/v10.2/CHANGED_FILES_v102.txt
+CHANGES_v06_v06_2.md -> docs/releases/v06.2/CHANGES_v06_v06_2.md
+CHANGES_v06_v06_3.md -> docs/releases/v06.3/CHANGES_v06_v06_3.md
+CHANGES_v06_v06_4.md -> docs/releases/v06.4/CHANGES_v06_v06_4.md
+CHANGES_v06_v06_5.md -> docs/releases/v06.5/CHANGES_v06_v06_5.md
+CHANGES_v06_v06_6.md -> docs/releases/v06.6/CHANGES_v06_v06_6.md
+CHANGES_v07.md -> docs/releases/v07/CHANGES_v07.md
+CHANGES_v10.md -> docs/releases/v10.0/CHANGES_v10.md
+CHANGES_v101.md -> docs/releases/v10.1/CHANGES_v101.md
+CHANGES_v102.md -> docs/releases/v10.2/CHANGES_v102.md
+CHANGES_v72c.md -> docs/releases/v7.2c/CHANGES_v72c.md
+CHANGES_v73c.md -> docs/releases/v7.3c/CHANGES_v73c.md
+CHANGES_v74c.md -> docs/releases/v7.4c/CHANGES_v74c.md
+CHANGES_v75c.md -> docs/releases/v7.5c/CHANGES_v75c.md
+CHANGES_v76c.md -> docs/releases/v7.6c/CHANGES_v76c.md
+CHANGES_v8.md -> docs/releases/v8.2/CHANGES_v8.md
+CHANGES_v9.md -> docs/releases/v9.0/CHANGES_v9.md
+COMPARATOR_CHARACTERIZATION.md -> docs/science/COMPARATOR_CHARACTERIZATION.md
+COMPARISON_v05_v06.md -> docs/history/COMPARISON_v05_v06.md
+COMPATIBILITY_REPORT_v01_v02.md -> docs/releases/v02/COMPATIBILITY_REPORT_v01_v02.md
+COMPATIBILITY_REPORT_v01_v02_v03.md -> docs/releases/v03/COMPATIBILITY_REPORT_v01_v02_v03.md
+COMPATIBILITY_REPORT_v01_v02_v03_v04.md -> docs/releases/v04/COMPATIBILITY_REPORT_v01_v02_v03_v04.md
+FIRST_RUN_WINDOWS_v06.md -> docs/releases/v06/FIRST_RUN_WINDOWS_v06.md
+FIRST_RUN_WINDOWS_v06_2.md -> docs/releases/v06.2/FIRST_RUN_WINDOWS_v06_2.md
+FIRST_RUN_WINDOWS_v06_3.md -> docs/releases/v06.3/FIRST_RUN_WINDOWS_v06_3.md
+FIRST_RUN_WINDOWS_v06_4.md -> docs/releases/v06.4/FIRST_RUN_WINDOWS_v06_4.md
+FIRST_RUN_WINDOWS_v06_5.md -> docs/releases/v06.5/FIRST_RUN_WINDOWS_v06_5.md
+FIRST_RUN_WINDOWS_v06_6.md -> docs/releases/v06.6/FIRST_RUN_WINDOWS_v06_6.md
+FIRST_RUN_WINDOWS_v07.md -> docs/releases/v07/FIRST_RUN_WINDOWS_v07.md
+FIRST_RUN_WINDOWS_v071.md -> docs/releases/v07.1/FIRST_RUN_WINDOWS_v071.md
+FIRST_RUN_WINDOWS_v10.md -> docs/releases/v10.0/FIRST_RUN_WINDOWS_v10.md
+FIRST_RUN_WINDOWS_v101.md -> docs/releases/v10.1/FIRST_RUN_WINDOWS_v101.md
+FIRST_RUN_WINDOWS_v102.md -> docs/releases/v10.2/FIRST_RUN_WINDOWS_v102.md
+FIRST_RUN_WINDOWS_v72c.md -> docs/releases/v7.2c/FIRST_RUN_WINDOWS_v72c.md
+FIRST_RUN_WINDOWS_v73c.md -> docs/releases/v7.3c/FIRST_RUN_WINDOWS_v73c.md
+FIRST_RUN_WINDOWS_v74c.md -> docs/releases/v7.4c/FIRST_RUN_WINDOWS_v74c.md
+FIRST_RUN_WINDOWS_v75c.md -> docs/releases/v7.5c/FIRST_RUN_WINDOWS_v75c.md
+FIRST_RUN_WINDOWS_v76c.md -> docs/releases/v7.6c/FIRST_RUN_WINDOWS_v76c.md
+FIRST_RUN_WINDOWS_v8.md -> docs/releases/v8.2/FIRST_RUN_WINDOWS_v8.md
+FIRST_RUN_WINDOWS_v9.md -> docs/releases/v9.0/FIRST_RUN_WINDOWS_v9.md
+GUI_ARCHITECTURE_v03.md -> docs/architecture/GUI_ARCHITECTURE_v03.md
+GUI_USER_GUIDE.md -> docs/history/guides/GUI_USER_GUIDE.md
+GUI_USER_GUIDE_v04.md -> docs/history/guides/GUI_USER_GUIDE_v04.md
+HARDWARE_QUICK_v07.json -> docs/evidence/HARDWARE_QUICK_v07.json
+HARDWARE_QUICK_v07.md -> docs/hardware/HARDWARE_QUICK_v07.md
+HARDWARE_TRIALS_v06_6.json -> docs/evidence/HARDWARE_TRIALS_v06_6.json
+HARDWARE_TRIALS_v06_6.md -> docs/hardware/HARDWARE_TRIALS_v06_6.md
+IMPLEMENTATION_REPORT.md -> docs/releases/v01/IMPLEMENTATION_REPORT.md
+IMPLEMENTATION_REPORT_v02.md -> docs/releases/v02/IMPLEMENTATION_REPORT_v02.md
+IMPLEMENTATION_REPORT_v03.md -> docs/releases/v03/IMPLEMENTATION_REPORT_v03.md
+IMPLEMENTATION_REPORT_v04.md -> docs/releases/v04/IMPLEMENTATION_REPORT_v04.md
+IMPLEMENTATION_REPORT_v05.md -> docs/releases/v05/IMPLEMENTATION_REPORT_v05.md
+MGPDLAB_DIRECT_COMPARISON_v06_5.md -> docs/hardware/MGPDLAB_DIRECT_COMPARISON_v06_5.md
+MIGRATION_GUIDE_v01_v02.md -> docs/releases/v02/MIGRATION_GUIDE_v01_v02.md
+MIGRATION_GUIDE_v01_v02_v03.md -> docs/releases/v03/MIGRATION_GUIDE_v01_v02_v03.md
+MIGRATION_GUIDE_v04.md -> docs/releases/v04/MIGRATION_GUIDE_v04.md
+PARALLEL_ARCHITECTURE_v04.md -> docs/architecture/PARALLEL_ARCHITECTURE_v04.md
+PERFORMANCE_COMPARISON_v01_v02.md -> docs/performance/PERFORMANCE_COMPARISON_v01_v02.md
+PERFORMANCE_COMPARISON_v01_v02_v03.md -> docs/performance/PERFORMANCE_COMPARISON_v01_v02_v03.md
+PERFORMANCE_COMPARISON_v01_v02_v03_v04.md -> docs/performance/PERFORMANCE_COMPARISON_v01_v02_v03_v04.md
+PERFORMANCE_COMPARISON_v04_v05.md -> docs/performance/PERFORMANCE_COMPARISON_v04_v05.md
+PERFORMANCE_v06_6.json -> docs/evidence/PERFORMANCE_v06_6.json
+PERFORMANCE_v07.json -> docs/evidence/PERFORMANCE_v07.json
+PHYSICAL_OPERATIONS_v071.md -> docs/hardware/PHYSICAL_OPERATIONS_v071.md
+PROFILING_GUIDE.md -> docs/performance/PROFILING_GUIDE.md
+PROTOCOL_EVIDENCE_v071.json -> docs/evidence/PROTOCOL_EVIDENCE_v071.json
+README.md -> docs/history/README_before_v10.3.md
+REFERENCE_SCAN_STUDY_v03.md -> docs/science/REFERENCE_SCAN_STUDY_v03.md
+RELEASE_NOTES.md -> docs/releases/v01/RELEASE_NOTES.md
+SCURVE_CONFIGURATION_v05.md -> docs/science/SCURVE_CONFIGURATION_v05.md
+SCURVE_ESTIMATOR_STUDY_v05.md -> docs/science/SCURVE_ESTIMATOR_STUDY_v05.md
+SCURVE_FAILURE_ANALYSIS_v04.md -> docs/science/SCURVE_FAILURE_ANALYSIS_v04.md
+SCURVE_METHOD_v04.md -> docs/science/SCURVE_METHOD_v04.md
+SCURVE_METHOD_v05.md -> docs/science/SCURVE_METHOD_v05.md
+SCURVE_VALIDATION_REPORT_v05.md -> docs/science/SCURVE_VALIDATION_REPORT_v05.md
+TEST_REPORT.md -> docs/releases/v01/TEST_REPORT.md
+TEST_REPORT_v02.md -> docs/releases/v02/TEST_REPORT_v02.md
+TEST_REPORT_v03.md -> docs/releases/v03/TEST_REPORT_v03.md
+TEST_REPORT_v04.md -> docs/releases/v04/TEST_REPORT_v04.md
+TEST_REPORT_v05.md -> docs/releases/v05/TEST_REPORT_v05.md
+TEST_REPORT_v06_4.md -> docs/releases/v06.4/TEST_REPORT_v06_4.md
+TEST_REPORT_v06_5.md -> docs/releases/v06.5/TEST_REPORT_v06_5.md
+TEST_REPORT_v06_6.md -> docs/releases/v06.6/TEST_REPORT_v06_6.md
+TEST_REPORT_v07.md -> docs/releases/v07/TEST_REPORT_v07.md
+TEST_REPORT_v071.md -> docs/releases/v07.1/TEST_REPORT_v071.md
+TEST_REPORT_v10.md -> docs/releases/v10.0/TEST_REPORT_v10.md
+TEST_REPORT_v101.md -> docs/releases/v10.1/TEST_REPORT_v101.md
+TEST_REPORT_v102.md -> docs/releases/v10.2/TEST_REPORT_v102.md
+TEST_REPORT_v72c.md -> docs/releases/v7.2c/TEST_REPORT_v72c.md
+TEST_REPORT_v73c.md -> docs/releases/v7.3c/TEST_REPORT_v73c.md
+TEST_REPORT_v74c.md -> docs/releases/v7.4c/TEST_REPORT_v74c.md
+TEST_REPORT_v75c.md -> docs/releases/v7.5c/TEST_REPORT_v75c.md
+TEST_REPORT_v76c.md -> docs/releases/v7.6c/TEST_REPORT_v76c.md
+TEST_REPORT_v8.md -> docs/releases/v8.2/TEST_REPORT_v8.md
+TEST_REPORT_v9.md -> docs/releases/v9.0/TEST_REPORT_v9.md
+USER_GUIDE.md -> docs/history/guides/USER_GUIDE.md
+VOLTAGE_MODEL_v75c.json -> docs/evidence/VOLTAGE_MODEL_v75c.json
+acceptance.ps1 -> tools/launchers/acceptance.ps1
+docs/ADAPTIVE_V05.md -> docs/science/ADAPTIVE_V05.md
+docs/BACKEND_BENCHMARK_v06_2.md -> docs/performance/BACKEND_BENCHMARK_v06_2.md
+docs/BASELINES_v06.md -> docs/history/BASELINES_v06.md
+docs/COMMISSION_R03.md -> docs/releases/r03/COMMISSION_R03.md
+docs/CSA_gain_typical.webp -> docs/science/csa/CSA_gain_typical.webp
+docs/CSA_reference_v8.3.md -> docs/science/csa/CSA_reference_v8.3.md
+docs/CSA_report_source.txt -> docs/science/csa/CSA_report_source.txt
+docs/CTRL_BURST_V201.md -> docs/hardware/CTRL_BURST_V201.md
+docs/FIRST_RUN_R04.md -> docs/releases/r04/FIRST_RUN_R04.md
+docs/FSM_AND_SAFETY.md -> docs/hardware/FSM_AND_SAFETY.md
+docs/HARDWARE_ACCEPTANCE_GUIDE.md -> docs/hardware/HARDWARE_ACCEPTANCE_GUIDE.md
+docs/HARDWARE_ACCEPTANCE_v06.md -> docs/hardware/HARDWARE_ACCEPTANCE_v06.md
+docs/IMPLEMENTATION_REPORT.md -> docs/releases/r04/IMPLEMENTATION_REPORT.md
+docs/LIMITATIONS.md -> docs/architecture/LIMITATIONS.md
+docs/MATRIX_CODEC_VALIDATION.md -> docs/hardware/MATRIX_CODEC_VALIDATION.md
+docs/PERFORMANCE_MODEL.md -> docs/performance/PERFORMANCE_MODEL.md
+docs/PERFORMANCE_R04.md -> docs/performance/PERFORMANCE_R04.md
+docs/PROBES_R04.md -> docs/releases/r04/PROBES_R04.md
+docs/PROTOCOL_SPEC.md -> docs/hardware/PROTOCOL_SPEC.md
+docs/R02_CHANGES.md -> docs/releases/r02/R02_CHANGES.md
+docs/R02_STATIC_ANALYSIS.md -> docs/releases/r02/R02_STATIC_ANALYSIS.md
+docs/R03_CHANGES.md -> docs/releases/r03/R03_CHANGES.md
+docs/R04_CHANGES.md -> docs/releases/r04/R04_CHANGES.md
+docs/REGISTER_MAP_C0FFEE02.md -> docs/hardware/REGISTER_MAP_C0FFEE02.md
+docs/REVERSE_ENGINEERING_REPORT.md -> docs/hardware/REVERSE_ENGINEERING_REPORT.md
+docs/SEQUENCE_TECHNICAL.md -> docs/architecture/SEQUENCE_TECHNICAL.md
+docs/SOURCE_INVENTORY.md -> docs/architecture/SOURCE_INVENTORY.md
+docs/STOCK_EXPORT.md -> docs/hardware/STOCK_EXPORT.md
+docs/TEST_REPORT.md -> docs/releases/r04/TEST_REPORT.md
+docs/TEST_REPORT_v8.0_historical.md -> docs/releases/v8.0/TEST_REPORT_v8.0_historical.md
+docs/TEST_REPORT_v8.1_historical.md -> docs/releases/v8.1/TEST_REPORT_v8.1_historical.md
+docs/TZ_V8_source.md -> docs/history/TZ_V8_source.md
+docs/USER_GUIDE.md -> docs/releases/r04/USER_GUIDE.md
+run_demo.ps1 -> tools/launchers/run_demo.ps1
+run_demo.sh -> tools/launchers/run_demo.sh
+run_hardware_control_v102.py -> run_kpx.py
+start_backend_benchmark.bat -> tools/launchers/start_backend_benchmark.bat
+start_kpx_acceptance.bat -> tools/launchers/start_kpx_acceptance.bat
+start_kpx_v102.bat -> start_kpx.bat
+
+REMOVED
+MO_cfg.py
+SOURCE_CHECKSUMS.sha256
+run_hardware_control_v062.py
+run_hardware_control_v063.py
+run_hardware_control_v064.py
+run_hardware_control_v065.py
+run_hardware_control_v066.py
+run_hardware_control_v07.py
+run_hardware_control_v071.py
+run_hardware_control_v10.py
+run_hardware_control_v101.py
+run_hardware_control_v72c.py
+run_hardware_control_v73c.py
+run_hardware_control_v74c.py
+run_hardware_control_v75c.py
+run_hardware_control_v76c.py
+run_hardware_control_v8.py
+run_hardware_control_v9.py
+start_kpx_v06.bat
+start_kpx_v062.bat
+start_kpx_v063.bat
+start_kpx_v064.bat
+start_kpx_v065.bat
+start_kpx_v066.bat
+start_kpx_v07.bat
+start_kpx_v071.bat
+start_kpx_v10.bat
+start_kpx_v101.bat
+start_kpx_v72c.bat
+start_kpx_v73c.bat
+start_kpx_v74c.bat
+start_kpx_v75c.bat
+start_kpx_v76c.bat
+start_kpx_v8.bat
+start_kpx_v9.bat
+
+EDITED OR CREATED
+README.md
+calibration_campaign/analysis.py
+calibration_campaign/campaign.py
+calibration_campaign/csa.py
+calibration_campaign/interfaces.py
+calibration_campaign/release.py
+calibration_campaign/release_v103.json
+comparator_characterization/high_level/README.md
+docs/README.md
+docs/architecture/LIMITATIONS.md
+docs/architecture/SEQUENCE_TECHNICAL.md
+docs/guides/GETTING_STARTED.md
+docs/hardware/CTRL_BURST_V201.md
+docs/hardware/FSM_AND_SAFETY.md
+docs/hardware/HARDWARE_ACCEPTANCE_GUIDE.md
+docs/hardware/HARDWARE_TRIALS_v06_6.md
+docs/hardware/MATRIX_CODEC_VALIDATION.md
+docs/hardware/PROTOCOL_SPEC.md
+docs/hardware/REGISTER_MAP_C0FFEE02.md
+docs/hardware/REVERSE_ENGINEERING_REPORT.md
+docs/history/BASELINES_v06.md
+docs/history/COMPARISON_v05_v06.md
+docs/history/README_before_v10.3.md
+docs/history/REMOVED_LAUNCHERS.md
+docs/history/TZ_V8_source.md
+docs/history/guides/GUI_USER_GUIDE.md
+docs/history/guides/GUI_USER_GUIDE_v04.md
+docs/history/guides/USER_GUIDE.md
+docs/performance/PERFORMANCE_MODEL.md
+docs/performance/PERFORMANCE_R04.md
+docs/releases/r02/R02_CHANGES.md
+docs/releases/r02/R02_STATIC_ANALYSIS.md
+docs/releases/r03/COMMISSION_R03.md
+docs/releases/r03/R03_CHANGES.md
+docs/releases/r04/FIRST_RUN_R04.md
+docs/releases/r04/IMPLEMENTATION_REPORT.md
+docs/releases/r04/PROBES_R04.md
+docs/releases/r04/R04_CHANGES.md
+docs/releases/r04/TEST_REPORT.md
+docs/releases/r04/USER_GUIDE.md
+docs/releases/v01/IMPLEMENTATION_REPORT.md
+docs/releases/v01/RELEASE_NOTES.md
+docs/releases/v01/TEST_REPORT.md
+docs/releases/v02/COMPATIBILITY_REPORT_v01_v02.md
+docs/releases/v02/IMPLEMENTATION_REPORT_v02.md
+docs/releases/v02/MIGRATION_GUIDE_v01_v02.md
+docs/releases/v02/TEST_REPORT_v02.md
+docs/releases/v03/COMPATIBILITY_REPORT_v01_v02_v03.md
+docs/releases/v03/IMPLEMENTATION_REPORT_v03.md
+docs/releases/v03/MIGRATION_GUIDE_v01_v02_v03.md
+docs/releases/v03/TEST_REPORT_v03.md
+docs/releases/v04/COMPATIBILITY_REPORT_v01_v02_v03_v04.md
+docs/releases/v04/IMPLEMENTATION_REPORT_v04.md
+docs/releases/v04/MIGRATION_GUIDE_v04.md
+docs/releases/v04/TEST_REPORT_v04.md
+docs/releases/v05/IMPLEMENTATION_REPORT_v05.md
+docs/releases/v05/TEST_REPORT_v05.md
+docs/releases/v06.2/CHANGES_v06_v06_2.md
+docs/releases/v06.2/FIRST_RUN_WINDOWS_v06_2.md
+docs/releases/v06.3/CHANGES_v06_v06_3.md
+docs/releases/v06.3/FIRST_RUN_WINDOWS_v06_3.md
+docs/releases/v06.4/CHANGES_v06_v06_4.md
+docs/releases/v06.4/FIRST_RUN_WINDOWS_v06_4.md
+docs/releases/v06.4/TEST_REPORT_v06_4.md
+docs/releases/v06.5/CHANGES_v06_v06_5.md
+docs/releases/v06.5/FIRST_RUN_WINDOWS_v06_5.md
+docs/releases/v06.5/TEST_REPORT_v06_5.md
+docs/releases/v06.6/CHANGES_v06_v06_6.md
+docs/releases/v06.6/FIRST_RUN_WINDOWS_v06_6.md
+docs/releases/v06.6/TEST_REPORT_v06_6.md
+docs/releases/v06/FIRST_RUN_WINDOWS_v06.md
+docs/releases/v07.1/FIRST_RUN_WINDOWS_v071.md
+docs/releases/v07.1/TEST_REPORT_v071.md
+docs/releases/v07/CHANGES_v07.md
+docs/releases/v07/FIRST_RUN_WINDOWS_v07.md
+docs/releases/v07/TEST_REPORT_v07.md
+docs/releases/v10.0/CHANGES_v10.md
+docs/releases/v10.0/FIRST_RUN_WINDOWS_v10.md
+docs/releases/v10.0/TEST_REPORT_v10.md
+docs/releases/v10.1/CHANGES_v101.md
+docs/releases/v10.1/FIRST_RUN_WINDOWS_v101.md
+docs/releases/v10.1/TEST_REPORT_v101.md
+docs/releases/v10.2/CHANGES_v102.md
+docs/releases/v10.2/FIRST_RUN_WINDOWS_v102.md
+docs/releases/v10.2/TEST_REPORT_v102.md
+docs/releases/v10.3/CHANGED_FILES_v103.txt
+docs/releases/v10.3/CHANGES_v103.md
+docs/releases/v7.2c/CHANGES_v72c.md
+docs/releases/v7.2c/FIRST_RUN_WINDOWS_v72c.md
+docs/releases/v7.2c/TEST_REPORT_v72c.md
+docs/releases/v7.3c/CHANGES_v73c.md
+docs/releases/v7.3c/FIRST_RUN_WINDOWS_v73c.md
+docs/releases/v7.3c/TEST_REPORT_v73c.md
+docs/releases/v7.4c/CHANGES_v74c.md
+docs/releases/v7.4c/FIRST_RUN_WINDOWS_v74c.md
+docs/releases/v7.4c/TEST_REPORT_v74c.md
+docs/releases/v7.5c/CHANGES_v75c.md
+docs/releases/v7.5c/FIRST_RUN_WINDOWS_v75c.md
+docs/releases/v7.5c/TEST_REPORT_v75c.md
+docs/releases/v7.6c/CHANGES_v76c.md
+docs/releases/v7.6c/FIRST_RUN_WINDOWS_v76c.md
+docs/releases/v7.6c/TEST_REPORT_v76c.md
+docs/releases/v8.0/TEST_REPORT_v8.0_historical.md
+docs/releases/v8.1/TEST_REPORT_v8.1_historical.md
+docs/releases/v8.2/CHANGES_v8.md
+docs/releases/v8.2/FIRST_RUN_WINDOWS_v8.md
+docs/releases/v8.2/TEST_REPORT_v8.md
+docs/releases/v9.0/CHANGES_v9.md
+docs/releases/v9.0/FIRST_RUN_WINDOWS_v9.md
+docs/releases/v9.0/TEST_REPORT_v9.md
+docs/science/ADAPTIVE_V05.md
+docs/science/COMPARATOR_CHARACTERIZATION.md
+docs/science/SCURVE_CONFIGURATION_v05.md
+docs/science/SCURVE_METHOD_v04.md
+kpx_v063/__init__.py
+kpx_v063/gui.py
+kpx_v063/production.py
+kpx_v063/timing.py
+run_kpx.py
+start_kpx.bat
+tools/launchers/acceptance.ps1
+tools/launchers/run_demo.ps1
+tools/launchers/run_demo.sh
+tools/launchers/start_backend_benchmark.bat
+tools/launchers/start_kpx_acceptance.bat
+tools/test_v066.py
+start_kpx_monitor.bat
+
+NEW VALIDATION OUTPUT
+docs/releases/v10.3/TEST_REPORT_v103.md
+validation/v103/adaptive_v102_retry.log
+validation/v103/adaptive_v103_retry.log
+validation/v103/baseline_fixture.log
+validation/v103/direct_unittest.log
+validation/v103/offline_guard_retry.txt
+validation/v103/science_unittest.log

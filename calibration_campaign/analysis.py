@@ -571,7 +571,7 @@ def analyze(path, root, settings, update=False, *, destination=None, profiler=No
             "timing/standalone_costs.csv":phase_costs,"timing/trajectory_actions.csv":traces,
             "diagnostics/maj_targets.csv":profiles,"diagnostics/decisions.csv":diagnostics}
         collect_v04(db,refs,active,volts,Path(spool),tables,settings)
-        if meta.get("software_version") in ("v8.0","v8.1","v8.2","v8.3","v9.0","v10.0","v10.1","v10.2") and oracle:
+        if meta.get("software_version") in ("v8.0","v8.1","v8.2","v8.3","v9.0","v10.0","v10.1","v10.2","v10.3","v10.4") and oracle:
             from .v8_joint import analyze_joint
             tables.update(analyze_joint(oracle,active,tolerance=2.))
         from .analysis_v9 import analyze_v9

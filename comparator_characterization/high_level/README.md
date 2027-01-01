@@ -234,7 +234,7 @@ configuration_v2.json: выбранный тест, блоки настроек,
 В аппаратной GAIN-проверке дополнительно сохранены фактически повторенные
 source-настройки; configuration_v2 содержит пользовательские входные настройки.
 
-Полная методика: [COMPARATOR_CHARACTERIZATION.md](../../COMPARATOR_CHARACTERIZATION.md).
+Полная методика: [COMPARATOR_CHARACTERIZATION.md](../../docs/science/COMPARATOR_CHARACTERIZATION.md).
 Формулы и значения метрик: [METRICS.md](../METRICS.md).
 
 ## Верификация методики калибровки (2.1.0)

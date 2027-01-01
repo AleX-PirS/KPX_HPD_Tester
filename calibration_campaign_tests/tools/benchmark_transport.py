@@ -8,7 +8,7 @@ import time
 
 from calibration_campaign.backend import Stand
 from calibration_campaign.settings import Settings, Limits, prepare
-from calibration_comparison.run import _base_pixels
+from calibration_campaign.preflight import base_pixels
 from comparator_characterization.hardware import MGPDMeasurementBackend, UpoPwmShotExecutor
 from comparator_characterization.models import NoiseScanSettings
 from mgpd import MGPDClient
@@ -46,7 +46,7 @@ def bench(differential=False):
     mg = MGPDClient(timeout=8)
     mg._socket,mg._connected = wire,True
     mg.campaign_counters = Counter()
-    native = MGPDMeasurementBackend(mg,base_pixel_configs=_base_pixels(prepared["config"]),
+    native = MGPDMeasurementBackend(mg,base_pixel_configs=base_pixels(prepared["config"]),
         counter_key="low",noise_settings=NoiseScanSettings(),shot_executor=UpoPwmShotExecutor(prepared["pwm"]))
     advanced = hasattr(Stand,"_read_selected")
     native.differential_tiles = differential

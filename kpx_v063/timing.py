@@ -18,7 +18,7 @@ def describe(values):
 def estimate(profile, *, include_fast=True, observation=None):
     legacy,direct=COUNTS[profile]
     n=dict(LEGACY=legacy*2,DIRECT_COMPAT=direct,DIRECT_FAST=direct if include_fast else 0)
-    archived=read_json(ROOT/"HARDWARE_QUICK_v07.json",{})
+    archived=read_json(ROOT/"docs"/"evidence"/"HARDWARE_QUICK_v07.json",{})
     observation=observation or archived
     defaults={"LEGACY_A1":[900.,3000.],"LEGACY_A2":[900.,3000.],
               "DIRECT_COMPAT":[128.,350.],"DIRECT_FAST":[128.,350.]}
@@ -67,7 +67,7 @@ def build(quick, comparison=None):
 
 
 def update(path,report,stages):
-    quick=read_json(ROOT/"HARDWARE_QUICK_v07.json")
+    quick=read_json(ROOT/"docs"/"evidence"/"HARDWARE_QUICK_v07.json")
     comparison=dict(run_id=path.name,utc=utc(),status=report["status"],blocks=report["blocks"],
                     wall_seconds=report["elapsed_s"],stages_s={key:describe(values) for key,values in stages.items()})
     model=build(quick,comparison)

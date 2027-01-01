@@ -8,7 +8,7 @@ import numpy as np
 from calibration_campaign.backend import Frame, Stand, INVALID_DECODE, RAW_PRESENT, READ_ERROR, SATURATED, VALID
 from calibration_campaign.settings import Limits, Settings, SPECS, prepare
 from calibration_campaign.storage import Store
-from calibration_comparison.run import _base_pixels
+from calibration_campaign.preflight import base_pixels
 from comparator_characterization.hardware import MGPDMeasurementBackend, ShotExecutionResult
 from comparator_characterization.injection import build_injection_groups
 from comparator_characterization.models import NoiseScanSettings
@@ -95,7 +95,7 @@ class OptimizeTests(TestCase):
         options, limits = Settings(), Limits()
         prep = prepare(options,limits)
         pixels = limits.pixels
-        std = _base_pixels(prep["config"])
+        std = base_pixels(prep["config"])
         gains = dict.fromkeys(pixels,limits.gain)
         images, records = [], []
         for differential in (False,True):

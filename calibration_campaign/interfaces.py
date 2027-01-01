@@ -42,7 +42,7 @@ class LegacyBackend:
     @contextmanager
     def open(self, prepared, settings, limits, **options):
         if settings.fixed_clock_profile or settings.noise_exposure_s is not None:
-            raise ValueError("Fixed production profile requires DIRECT; use start_kpx_v75c.bat")
+            raise ValueError("Fixed production profile requires DIRECT; use start_kpx.bat")
         if not self.confirmed or settings.exposure_us != self.shutter_us:
             raise ValueError("Подтвердите время Auto и профиль POL/DL в штатном MGPDLab")
         with physical_owner(legacy=True), open_stand(prepared, settings, limits, **options) as stand:

@@ -1,0 +1,41 @@
+# Удаленные точки запуска и файлы
+
+В V10.3 единый актуальный запуск: [start_kpx.bat](../../start_kpx.bat). Старые launchers не являются отдельными версиями научных алгоритмов. Для воспроизведения исторического GUI используйте исходный архив соответствующего релиза.
+
+- `MO_cfg.py`
+- `SOURCE_CHECKSUMS.sha256`
+- `run_hardware_control_v062.py`
+- `run_hardware_control_v063.py`
+- `run_hardware_control_v064.py`
+- `run_hardware_control_v065.py`
+- `run_hardware_control_v066.py`
+- `run_hardware_control_v07.py`
+- `run_hardware_control_v071.py`
+- `run_hardware_control_v10.py`
+- `run_hardware_control_v101.py`
+- `run_hardware_control_v102.py`
+- `run_hardware_control_v72c.py`
+- `run_hardware_control_v73c.py`
+- `run_hardware_control_v74c.py`
+- `run_hardware_control_v75c.py`
+- `run_hardware_control_v76c.py`
+- `run_hardware_control_v8.py`
+- `run_hardware_control_v9.py`
+- `start_kpx_v06.bat`
+- `start_kpx_v062.bat`
+- `start_kpx_v063.bat`
+- `start_kpx_v064.bat`
+- `start_kpx_v065.bat`
+- `start_kpx_v066.bat`
+- `start_kpx_v07.bat`
+- `start_kpx_v071.bat`
+- `start_kpx_v10.bat`
+- `start_kpx_v101.bat`
+- `start_kpx_v102.bat`
+- `start_kpx_v72c.bat`
+- `start_kpx_v73c.bat`
+- `start_kpx_v74c.bat`
+- `start_kpx_v75c.bat`
+- `start_kpx_v76c.bat`
+- `start_kpx_v8.bat`
+- `start_kpx_v9.bat`

@@ -7,7 +7,6 @@ from pathlib import Path
 from types import SimpleNamespace
 from unittest import TestCase, mock
 import csv
-import inspect
 import tempfile
 import subprocess
 import sys
@@ -258,17 +257,21 @@ class RegressionTests(TestCase):
         self.assertEqual(len(events),1)
         self.assertTrue(clock["main_fclk_restored_before_get_pixel"])
 
-    def test_old_comparison_and_legacy_imports(self):
-        from calibration_comparison import acquisition
-        from calibration_comparison.run import Experiment
+    def test_shared_preflight_and_legacy_imports(self):
+        from calibration_campaign.preflight import base_pixels
+        from pixel_matrix import PIXEL_CODEC
+        prepared = prepare(Settings(), GRID)
+        matrix = base_pixels(prepared["config"])
+        self.assertTrue(set(GRID.pixels) <= set(matrix))
+        self.assertTrue(all(PIXEL_CODEC.unpack(word)["PX_GAIN"] == prepared["config"].gain_code for word in matrix.values()))
+        self.assertEqual(prepared["nominal_n"], 1000)
+        self.assertFalse((ROOT/"run_calibration_comparison.py").exists())
+        self.assertFalse((ROOT/"calibration_comparison").exists())
         from comparator_characterization.high_level import env_paths
         loader=env_paths.load_paths
         with mock.patch.object(env_paths,"load_paths",side_effect=lambda path, **kw: loader(
                 path if Path(path).exists() else ROOT/".env.example",**kw)):
             from comparator_characterization.high_level import run_noise_scan, run_scurve, run_reference_verification
-        self.assertFalse(hasattr(acquisition,"verify_omr"))
-        self.assertNotIn("omr",inspect.signature(acquisition.Scanner).parameters)
-        self.assertNotIn("verify_omr",inspect.getsource(Experiment))
         for module in (run_noise_scan,run_scurve,run_reference_verification):
             self.assertTrue(callable(module.main))
 

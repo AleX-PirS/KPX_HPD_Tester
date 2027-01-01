@@ -31,10 +31,10 @@ def profile_structure_hash(path):
 
 
 def verify_release(*, science_only=False, allow_user_profiles=False):
-    manifest_path = ROOT / "calibration_campaign" / "release_v102.json"
+    manifest_path = ROOT / "calibration_campaign" / "release_v104.json"
     raw = manifest_path.read_bytes()
     manifest = json.loads(raw)
-    if manifest["contract"] != "kpx-v102-direct-r04" or manifest["historical"] != ["v01","v02","v03","v04","v05"]:
+    if manifest["contract"] != "kpx-v104-direct-r04" or manifest["historical"] != ["v01","v02","v03","v04","v05"]:
         raise ValueError("Неизвестный контракт совместимости KPX")
     exclusions = {"calibration_campaign_config.py"}
     for section in ("science",) if science_only else ("science", "driver"):
@@ -42,12 +42,12 @@ def verify_release(*, science_only=False, allow_user_profiles=False):
         if section == "science":
             actual = {p.relative_to(ROOT).as_posix() for p in (ROOT/"calibration_campaign").glob("*.py")}
             if not actual <= expected.keys():
-                raise ValueError("В научном пакете появились файлы вне контракта V10.2")
+                raise ValueError("В научном пакете появились файлы вне контракта V10.4")
         else:
             actual = {p.relative_to(ROOT).as_posix() for p in (ROOT/"mgpd_direct").glob("*.py")}
             actual |= {p.relative_to(ROOT).as_posix() for p in (ROOT/"kpx_v063").glob("*.py")}
             if actual != {p for p in expected if p.startswith(("mgpd_direct/","kpx_v063/"))}:
-                raise ValueError("Состав аппаратного пакета отличается от контракта V10.2")
+                raise ValueError("Состав аппаратного пакета отличается от контракта V10.4")
         for name, digest in expected.items():
             path = ROOT / name
             if allow_user_profiles and name in manifest.get("editable_profiles",{}):
@@ -57,6 +57,6 @@ def verify_release(*, science_only=False, allow_user_profiles=False):
                     raise ValueError(f"Only default values may be changed: {name}")
                 continue
             if name in exclusions or hashlib.sha256(path.read_bytes()).hexdigest() != digest:
-                raise ValueError(f"Файл отличается от контракта V10.2: {name}")
+                raise ValueError(f"Файл отличается от контракта V10.4: {name}")
     # The signed release identifies the code used to construct campaign signatures.
     return hashlib.sha256(raw).hexdigest()

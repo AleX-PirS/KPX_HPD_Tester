@@ -1,0 +1,2 @@
+PYTHONPATH: tools/test_guard, tools, project root
+test_offline_audit_rejects_network (mgpd_direct_tests.test_core.ProtocolTests.test_offline_audit_rejects_network) ... ok

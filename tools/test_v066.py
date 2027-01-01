@@ -155,7 +155,7 @@ def test_local_legacy_reference_needs_no_direct_receipt(monkeypatch):
 def test_hardware_data_does_not_substitute_for_science_workload():
     from v066_timing import build
     root=Path(__file__).resolve().parents[1]
-    obs=json.loads((root/"HARDWARE_TRIALS_v06_6.json").read_text())
+    obs=json.loads((root/"docs"/"evidence"/"HARDWARE_TRIALS_v06_6.json").read_text())
     model=build(obs)
     assert model["observed"]["avg_frame_ms"]==pytest.approx(127.7952,abs=.0001)
     assert model["observed"]["fifo_transaction_sums_ms"][0]==pytest.approx(25.0074)

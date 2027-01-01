@@ -307,7 +307,7 @@ class Stand:
 def open_stand(prepared, settings, limits, *, profiler=None, tcp_nodelay=False, auto_enable_kipix=True):
     if settings.fixed_clock_profile or settings.noise_exposure_s is not None:
         raise ValueError("Fixed production settings require the v7.5c DIRECT owner")
-    from calibration_comparison.run import _base_pixels
+    from calibration_campaign.preflight import base_pixels
     from comparator_characterization.hardware import MGPDMeasurementBackend, UpoPwmShotExecutor
     from comparator_characterization.models import NoiseScanSettings
     from mgpd import MGPDClient
@@ -338,7 +338,7 @@ def open_stand(prepared, settings, limits, *, profiler=None, tcp_nodelay=False, 
                     auto_enable_kipix=auto_enable_kipix) as client:
         client.campaign_counters = counters
         native = SettledBackend(
-            client, base_pixel_configs=_base_pixels(base), counter_key="low",
+            client, base_pixel_configs=base_pixels(base), counter_key="low",
             noise_settings=noise, shot_executor=UpoPwmShotExecutor(prepared["pwm"]),
             bad_pixel_map=prepared.get("hardware_bad_pixels",prepared["bad_pixel_mask"]))
         failure = False

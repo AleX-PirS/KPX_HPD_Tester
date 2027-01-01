@@ -2,16 +2,25 @@
 from hashlib import sha256
 from pathlib import Path, PurePosixPath
 from tempfile import TemporaryDirectory
+import os
 import zipfile
 
 ROOT = Path(__file__).resolve().parents[1]
-ZIP = ROOT / 'vendor' / 'KPX_HPD_Tester_calibration_campaign_v05.zip'
+ZIP = Path(os.environ.get('KPX_V05_ARCHIVE', ROOT / 'vendor' / 'KPX_HPD_Tester_calibration_campaign_v05.zip')).expanduser()
 DIGEST = 'a97b4014cfc12092f124f6747d4b8a6fb0deac52b33c0672b26c6a5aae8585fa'
 EXPECTED_ROOT = 'KPX_HPD_Tester-master'
 
 
+def _require_archive():
+    if not ZIP.is_file():
+        raise FileNotFoundError(
+            'Historical v05 archive is not bundled. Set KPX_V05_ARCHIVE to the original ZIP path.'
+        )
+
+
 def verify_code_tree(root):
     """Use exactly the shipped scientific and device code for physical acquisition."""
+    _require_archive()
     if sha256(ZIP.read_bytes()).hexdigest() != DIGEST:
         raise ValueError('v05 distribution SHA-256 mismatch')
     root = Path(root)
@@ -25,6 +34,7 @@ def verify_code_tree(root):
 
 
 def unpack(to):
+    _require_archive()
     if sha256(ZIP.read_bytes()).hexdigest() != DIGEST:
         raise ValueError('v05 distribution SHA-256 mismatch')
     to = Path(to).resolve()

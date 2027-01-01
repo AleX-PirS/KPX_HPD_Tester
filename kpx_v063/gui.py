@@ -1103,18 +1103,18 @@ class HardwareWindowV063(HardwareWindow):
         self.message.setText("Историческое сравнение LEGACY завершено. В v7.6c используются постоянные частоты DIRECT.")
 
     def pick_resume(self):
-        item=self.choose_campaign("Кампания V10.2 для продолжения")
+        item=self.choose_campaign("Кампания V10.4 для продолжения")
         if not item: return
         folder,doc=item
         cfg=doc.get("config",{})
-        if doc.get("software_version")!="v10.2" or not cfg.get("version8"):
-            self.message.setText("Кампании прежних версий: продолжайте исходным релизом, V10.2 только для анализа.")
+        if doc.get("software_version")!="v10.4" or not cfg.get("version8"):
+            self.message.setText("Кампании прежних версий: продолжайте исходным релизом, V10.4 только для анализа.")
             return
         if self.owner is not None:
             self.message.setText("Отключите текущий сеанс перед выбором кампании.")
             return
         if (cfg.get("exposure_s"),cfg.get("noise_exposure_s"))!=(self.settings.exposure_s,self.settings.noise_exposure_s):
-            self.message.setText("Экспозиции отличаются: восстановите настройки в calibration_campaign_config.py и перезапустите V10.2.")
+            self.message.setText("Экспозиции отличаются: восстановите настройки в calibration_campaign_config.py и перезапустите V10.4.")
             return
         from comparator_characterization.pixel_masks import normalize_bad_pixel_map
         self.masked_pixels=normalize_bad_pixel_map(doc.get("masked",[]))
@@ -1144,7 +1144,7 @@ class HardwareWindowV063(HardwareWindow):
         from EO_cfg import DEFAULT_FIELD_VALUES,DAC_code_DL
         from pixel_matrix import PX_DEFAULT_FIELD_VALUES
         doc=read_json(Path(folder)/"metadata"/"campaign.json",{})
-        if doc.get("software_version")!="v10.2":
+        if doc.get("software_version")!="v10.4":
             raise ValueError("Продолжение кампании прежней версии запрещено")
         saved=doc.get("config",{})
         if {tuple(p) for p in doc.get("masked",[])} != set(effective_bad_pixels(settings)):
