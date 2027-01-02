@@ -30,6 +30,6 @@ if errorlevel 1 goto failed
 if not errorlevel 1 exit /b 0
 :failed
 echo.
-echo KPX v10.4 could not start. See docs/guides/GETTING_STARTED.md.
+echo KPX v10.5 could not start. See docs/guides/GETTING_STARTED.md.
 pause
 exit /b 1

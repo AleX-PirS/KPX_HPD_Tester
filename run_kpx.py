@@ -1,4 +1,4 @@
-"""Start the Windows operator panel for KPX HPD Tester v10.4."""
+"""Start the Windows operator panel for KPX HPD Tester v10.5."""
 
 import os
 

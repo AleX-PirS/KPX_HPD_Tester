@@ -1,0 +1,16 @@
+MOD README.md
+MOD calibration_campaign/analysis.py
+MOD calibration_campaign/campaign.py
+MOD calibration_campaign/csa.py
+NEW calibration_campaign/paper_validation.py
+MOD calibration_campaign/release.py
+NEW calibration_campaign/release_v105.json
+NEW calibration_campaign_tests/test_v105.py
+NEW docs/releases/v10.5/CHANGES_v105.md
+NEW docs/releases/v10.5/TEST_REPORT_v105.md
+MOD kpx_v063/__init__.py
+MOD kpx_v063/gui.py
+NEW kpx_v063/paper_gui.py
+MOD kpx_v063/production.py
+MOD run_kpx.py
+MOD start_kpx.bat

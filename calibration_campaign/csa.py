@@ -347,7 +347,7 @@ def _run_locked(cfg,backend,refs,preset,limits,prepared,coords,plans,signature,p
         if doc.get("acquisition_status")=="complete": raise ValueError("Кампания уже завершена")
         if not (path/"raw"/"campaign.sqlite").is_file(): raise ValueError("Отсутствует исходная SQLite база")
     else:
-        doc=dict(schema=SCHEMA,software_version="v10.4",id=path.name,mode=preset.lower(),
+        doc=dict(schema=SCHEMA,software_version="v10.5",id=path.name,mode=preset.lower(),
                  acquisition_status="running",analysis_status="pending",created=utc(),config=asdict(cfg),
                  signature=signature,source={str(k):v for k,v in refs.items()},plan=plans,active_pixels=coords,
                  pulses=prepared["pulses"],threshold_voltage_mv={c:[float(v) if np.isfinite(v) else None for v in prepared["voltage"][c]] for c in cfg.comparators},eo_standard=dict(EO_cfg.DEFAULT_FIELD_VALUES),
